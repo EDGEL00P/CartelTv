@@ -71,11 +71,17 @@ object YouTubeLibrary {
         AppPreferences.youTubeHistoryRaw = HttpSupport.json.encodeToString(front(historyEntries(), toEntry(v), HISTORY_CAP) { a, b -> a.id == b.id })
     }
 
+    /** Also drops the video from continue watching, here and in the system Watch Next row. */
     fun removeFromHistory(id: String) {
         AppPreferences.youTubeHistoryRaw = HttpSupport.json.encodeToString(historyEntries().filterNot { it.id == id })
+        AppPreferences.removeRecentByRef("yt:$id")
     }
 
-    fun clearHistory() { AppPreferences.youTubeHistoryRaw = "" }
+    fun clearHistory() {
+        AppPreferences.youTubeHistoryRaw = ""
+        // From recents rather than history, which is capped and may have dropped older ids.
+        AppPreferences.recentEntries().filter { it.ref.startsWith("yt:") }.forEach { AppPreferences.removeRecentByRef(it.ref) }
+    }
 
     fun saved(): List<YouTubeApiClient.YouTubeVideo> = savedEntries().map(::toVideo)
 

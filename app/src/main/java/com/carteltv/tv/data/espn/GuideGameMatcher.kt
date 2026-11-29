@@ -40,9 +40,6 @@ object GuideGameMatcher {
     )
     private val VERSUS_TOKENS = setOf("vs", "v", "at", "versus", "x", "@")
 
-    /** Tokens of text with "@" kept as its own token, so "Celtics @ Lakers" reads as a versus. */
-    private fun words(s: String): List<String> = GameChannelResolver.tokensKeepingAt(s)
-
     private fun teamRuns(game: EspnScoreboardClient.Score) =
         GameChannelResolver.teamTokens(game.nameA, game.abbrA) to GameChannelResolver.teamTokens(game.nameB, game.abbrB)
 
@@ -63,8 +60,8 @@ object GuideGameMatcher {
     fun score(game: EspnScoreboardClient.Score, l: Listing, nowMs: Long): Pair<Int, String> {
         val (teamsA, teamsB) = teamRuns(game)
         if (teamsA.isEmpty() || teamsB.isEmpty()) return 0 to ""
-        val title = words(l.title)
-        val description = words(l.description.orEmpty().take(DESCRIPTION_CHARS))
+        val title = GameChannelResolver.tokensKeepingAt(l.title)
+        val description = GameChannelResolver.tokensKeepingAt(l.description.orEmpty().take(DESCRIPTION_CHARS))
 
         val aTitle = positions(title, teamsA); val bTitle = positions(title, teamsB)
         val aDesc = positions(description, teamsA); val bDesc = positions(description, teamsB)

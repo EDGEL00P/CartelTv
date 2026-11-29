@@ -32,8 +32,8 @@ object XmltvTime {
 object XmltvReader {
     class Programme(val channel: String, val startMs: Long, val stopMs: Long, val title: String, val desc: String?)
 
-    /** [onChannel] hears each `<channel>` (id and display names); guides list them ahead of the programmes. */
-    fun parse(input: InputStream, onProgramme: (Programme) -> Unit, onChannel: ((String, List<String>) -> Unit)? = null) {
+    /** [onChannel] hears each `<channel>` (id, display names, icon link); guides list them ahead of the programmes. */
+    fun parse(input: InputStream, onProgramme: (Programme) -> Unit, onChannel: ((String, List<String>, String?) -> Unit)? = null) {
         val p = Xml.newPullParser()
         p.setInput(input, null)
         var ev = p.eventType
@@ -46,19 +46,23 @@ object XmltvReader {
         }
     }
 
-    private fun readChannel(p: XmlPullParser, cb: (String, List<String>) -> Unit) {
+    private fun readChannel(p: XmlPullParser, cb: (String, List<String>, String?) -> Unit) {
         val id = p.getAttributeValue(null, "id")?.trim().orEmpty()
         val names = ArrayList<String>()
+        var icon: String? = null
         while (true) {
             when (p.next()) {
                 XmlPullParser.END_DOCUMENT -> break
                 XmlPullParser.END_TAG -> if (p.name == "channel") break
                 XmlPullParser.START_TAG -> if (p.name == "display-name") {
                     p.nextText().trim().takeIf { it.isNotEmpty() }?.let { names += it }
-                } else skip(p)
+                } else {
+                    if (p.name == "icon" && icon == null) icon = p.getAttributeValue(null, "src")
+                    skip(p)
+                }
             }
         }
-        if (id.isNotEmpty()) cb(id, names)
+        if (id.isNotEmpty()) cb(id, names, icon)
     }
 
     private fun readProgramme(p: XmlPullParser, cb: (Programme) -> Unit) {

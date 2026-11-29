@@ -17,6 +17,8 @@ data class OnlineTitleInfo(
     val director: List<String>,
     val poster: String?,
     val episodeThumb: String?,
+    /** Transparent title artwork, shown in place of the typed name. */
+    val logo: String?,
 )
 
 object OnlineTitleInfoLoader {
@@ -42,6 +44,7 @@ object OnlineTitleInfoLoader {
             director = meta.director.take(2),
             poster = meta.poster?.takeIf { it.isNotBlank() },
             episodeThumb = episode?.thumbnail?.takeIf { it.isNotBlank() },
+            logo = meta.logo?.takeIf { it.isNotBlank() },
         )
         cache[refId] = info
         return info

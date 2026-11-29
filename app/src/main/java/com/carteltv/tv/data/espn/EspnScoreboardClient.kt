@@ -37,6 +37,10 @@ class EspnScoreboardClient : ScoreboardSource {
         val leaguePath: String? = null,
         /** A real game/highlight image from the scoreboard, when the feed supplies one. */
         val image: String? = null,
+        /** ESPN's id for the game, the key to its summary; null for games from other sources. */
+        val eventId: String? = null,
+        /** ESPN's id for the ground, the key to its photograph. */
+        val venueId: String? = null,
     )
 
     /** [date] is yyyyMMdd; null means today. */
@@ -45,6 +49,8 @@ class EspnScoreboardClient : ScoreboardSource {
 
     /** Null when the request or the document failed; an empty list only when ESPN really lists no games. */
     override suspend fun scoreboardOrNull(sportPath: String, date: String?): List<Score>? = try {
+        // Paths another source assembles (national cricket sides, boxing) are no ESPN league; there is nothing to ask.
+        if (sportPath in CricketInternationalsClient.PATHS || sportPath in BoxingClient.PATHS) return emptyList()
         val body = HttpSupport.get("$BASE_URL/$sportPath/scoreboard${query(sportPath, date)}")
         EspnScoreboardMapper.toScores(body, maxEvents = if (sportPath in COLLEGE_QUERY) MAX_COLLEGE_EVENTS else MAX_EVENTS)
             .map { it.copy(leaguePath = sportPath) }

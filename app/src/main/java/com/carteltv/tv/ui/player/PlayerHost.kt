@@ -35,7 +35,8 @@ import kotlinx.coroutines.flow.collectLatest
 
 /**
  * The deck's state: A shows the video only, B the bar with its transport row, C the bar plus the
- * settings tiles. The host owns it so that it outlives a rebuilt player.
+ * settings tiles. D is the opening look at B: on screen as a title is introduced, but the remote still
+ * behaves as in A and the first key puts it away. The host owns it so that it outlives a rebuilt player.
  */
 @Stable
 class PlayerControlState {
@@ -46,6 +47,7 @@ class PlayerControlState {
         const val HIDDEN = 'A'
         const val BAR = 'B'
         const val TILES = 'C'
+        const val PEEK = 'D'
     }
 }
 
@@ -56,7 +58,7 @@ data class PlayerHandover(val positionMs: Long, val playing: Boolean)
 @Stable
 class PlayerHost {
     /** First look at every key down. True keeps the key, for a prompt that owns the screen. */
-    var intercept: (KeyEvent) -> Boolean = { false }
+    var intercept: (Key) -> Boolean = { false }
 
     /** Next and previous item for the media keys, and for channel keys on live. Null when there is none. */
     var onNext: (() -> Unit)? = null
@@ -64,9 +66,6 @@ class PlayerHost {
 
     /** OK while the deck is hidden. True keeps the key (skip the intro); false shows the deck. */
     var onOk: () -> Boolean = { false }
-
-    /** After any key the remote did not have to ignore, such as waving off a title card. */
-    var onAnyKey: () -> Unit = {}
 
     var upNextVisible: () -> Boolean = { false }
     var onCancelUpNext: () -> Unit = {}
@@ -196,11 +195,15 @@ class PlayerRemote internal constructor(
 
     internal fun preview(ev: KeyEvent): Boolean {
         if (ev.type != KeyEventType.KeyDown) return false
-        if (host.intercept(ev)) return true
+        if (host.intercept(ev.key)) return true
         // The error card and the deck's own dialogs own the remote while they are up; transport still answers.
         if (host.errorUp() || control?.modal == true || host.sheetUp()) return playPauseKey(player, ev.key)
+        // The opening deck has no focus of its own: the key acts as over bare video, and Back only puts it away.
+        if (deck.value == PlayerControlState.PEEK) {
+            deck.value = PlayerControlState.HIDDEN
+            if (ev.key == Key.Back) return true
+        }
         control?.touch()
-        host.onAnyKey()
         val idle = deck.value == PlayerControlState.HIDDEN
         val card = idle && host.upNextVisible()
         // Live TV with a channel list: the idle D-pad zaps and opens the list and guide, as a TV remote does.
@@ -275,7 +278,7 @@ class PlayerRemote internal constructor(
             return
         }
         if (direction < 0) {
-            player.seekTo(((player.currentPosition ?: 0L) - 10_000L).coerceAtLeast(0L))
+            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
             liveOffset = runCatching { player.currentLiveOffset }.getOrDefault(C.TIME_UNSET)
             if (liveOffset == C.TIME_UNSET || (liveOffset ?: 0L) <= LIVE_EDGE_MS) liveOffset = AT_LIVE_EDGE
             return
@@ -314,11 +317,13 @@ class PlayerRemote internal constructor(
         /**
          * MENU for the Activity that shows a player: the deck appears, or goes away, and playback is
          * never left. False when no player is up, so the shell may treat MENU as its own.
+         * Under the guide, the channel list or the error card the press is used up and nothing opens.
          */
         @JvmStatic
         fun toggleActiveDeck(): Boolean {
-            active?.control?.toggle()
-            return active != null
+            val remote = active ?: return false
+            if (!remote.host.intercept(Key.Menu) && !remote.host.sheetUp() && !remote.host.errorUp()) remote.control?.toggle()
+            return true
         }
     }
 }
@@ -376,13 +381,14 @@ fun rememberPlayerRemote(
         }
     }
 
-    val shown = remote.deck.value != PlayerControlState.HIDDEN
+    val shown = remote.deck.value == PlayerControlState.BAR || remote.deck.value == PlayerControlState.TILES
     val covered = remote.control?.modal == true || host.upNextVisible() || host.errorUp() || host.sheetUp()
 
     // Key events only reach a focusable that has focus: at start, whenever asked, and each time the
     // deck hides, the surface takes it.
     LaunchedEffect(remote, remote.surfaceFocusTick, shown) {
-        if (shown) return@LaunchedEffect
+        // The channel list or guide opened from the deck hides it, and keeps the focus it takes.
+        if (shown || host.sheetUp()) return@LaunchedEffect
         suspendRunCatching { remote.surface.awaitFocus() }
     }
 

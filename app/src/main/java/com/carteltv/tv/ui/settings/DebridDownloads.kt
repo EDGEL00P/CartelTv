@@ -1,11 +1,12 @@
 package com.carteltv.tv.ui.settings
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.core.suspendRunCatching
 
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.components.clickableTv
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.tv.material3.Text
 import androidx.compose.runtime.*
@@ -21,11 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.debrid.DebridClient
 import com.carteltv.tv.data.debrid.TorboxClient
@@ -62,6 +60,7 @@ data class CloudDownloadRow(
 @Composable
 fun DebridDownloads() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var provider by remember { mutableStateOf(if (AppPreferences.debridProvider == "tb") "tb" else "rd") }
     var rdToken by remember { mutableStateOf(AppPreferences.debridToken) }
     var tbToken by remember { mutableStateOf(AppPreferences.torboxToken) }
@@ -81,7 +80,7 @@ fun DebridDownloads() {
                 com.carteltv.tv.data.debrid.DebridAuth.ensureFreshOrKeep()
                 val c = DebridClient(AppPreferences.debridToken)
                 val u = c.user()
-                accountLine = "${u.username} · ${if (u.isPremium) "PREMIUM" else "STANDARD"}"
+                accountLine = "${u.username} · ${if (u.isPremium) resources.getString(R.string.settings_premium) else resources.getString(R.string.settings_standard)}"
                 val ts = c.torrents().sortedByDescending { it.ended ?: "" }
                 state = CloudDownloadState.Ready(ts.map { t ->
                     CloudDownloadRow(
@@ -94,7 +93,7 @@ fun DebridDownloads() {
             } else {
                 val c = TorboxClient(AppPreferences.torboxToken)
                 val u = c.user()
-                accountLine = "${u.email ?: "…"} · ${if (u.isPremium) "PREMIUM" else "STANDARD"}"
+                accountLine = "${u.email ?: "…"} · ${if (u.isPremium) resources.getString(R.string.settings_premium) else resources.getString(R.string.settings_standard)}"
                 val ts = c.myList()
                 state = CloudDownloadState.Ready(ts.map { t ->
                     CloudDownloadRow(
@@ -108,7 +107,7 @@ fun DebridDownloads() {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            state = CloudDownloadState.Failed(e.message ?: "Request failed"); accountLine = null
+            state = CloudDownloadState.Failed(e.message ?: resources.getString(R.string.settings_request_failed)); accountLine = null
         }
     }
 
@@ -146,14 +145,14 @@ fun DebridDownloads() {
                     Text(it, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textPrimary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Spacer(Modifier.width(ThemeSpec.Space.md))
                     var autoBusy by remember { mutableStateOf(false) }
-                    ActionButton(if (autoBusy) "Resolving…" else "Play all", filled = !autoBusy) {
+                    ActionButton(if (autoBusy) stringResource(R.string.settings_resolving) else stringResource(R.string.settings_play_all), filled = !autoBusy) {
                         if (autoBusy) return@ActionButton
                         autoBusy = true; err = null
                         scope.launch {
                             suspendRunCatching {
                                 val s0 = state
                                 val ready = (s0 as? CloudDownloadState.Ready)?.rows?.filter { it.ready }.orEmpty()
-                                if (ready.isEmpty()) error("No downloads are ready yet.")
+                                if (ready.isEmpty()) error(resources.getString(R.string.settings_no_downloads_are_ready_yet))
                                 var lastErr: Throwable? = null
                                 for ((tier, candidate) in ready.withIndex()) {
                                     val url = suspendRunCatching { candidate.play() }.getOrNull()
@@ -161,17 +160,17 @@ fun DebridDownloads() {
                                         AppLauncher.player(ctx, url, candidate.name, "debrid:${candidate.id}")
                                         return@suspendRunCatching
                                     }
-                                    lastErr = lastErr ?: RuntimeException("No source was found for download ${tier + 1}")
+                                    lastErr = lastErr ?: RuntimeException(resources.getString(R.string.settings_no_source_was_found_for_download, tier + 1))
                                 }
-                                error(lastErr?.message ?: "No source was found for any download")
+                                error(lastErr?.message ?: resources.getString(R.string.settings_no_source_was_found_for_any))
                             }.onFailure { err = it.message }
                             autoBusy = false
                         }
                     }
                     Spacer(Modifier.width(ThemeSpec.Space.sm))
-                    ActionButton("Refresh", filled = false) { scope.launch { loadLocker() } }
+                    ActionButton(stringResource(R.string.settings_refresh), filled = false) { scope.launch { loadLocker() } }
                     Spacer(Modifier.width(ThemeSpec.Space.sm))
-                    ActionButton("Disconnect", filled = false) {
+                    ActionButton(stringResource(R.string.settings_disconnect), filled = false) {
                         if (provider == "rd") { AppPreferences.debridToken = ""; AppPreferences.debridOauth = null; rdToken = "" } else { AppPreferences.torboxToken = ""; tbToken = "" }
                         tokenRevision++
                         state = CloudDownloadState.Empty; accountLine = null
@@ -186,8 +185,8 @@ fun DebridDownloads() {
                 item(span = fullSpan) {
                     Column {
                         Text(
-                            if (provider == "rd") "Real-Debrid API key · real-debrid.com/apitoken"
-                            else "Torbox API key · torbox.app/settings",
+                            if (provider == "rd") stringResource(R.string.settings_real_debrid_api_key_real_debrid)
+                            else stringResource(R.string.settings_torbox_api_key_torbox_app_settings),
                             fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(ThemeSpec.Space.cozy))
@@ -206,11 +205,11 @@ fun DebridDownloads() {
                             return@Column
                         }
                         if (provider == "rd" || provider == "tb") {
-                            ActionButton("Link with phone", filled = true, modifier = Modifier.focusRequester(focus)) {
+                            ActionButton(stringResource(R.string.settings_link_with_phone), filled = true, modifier = Modifier.focusRequester(focus)) {
                                 if (provider == "rd") rdPairing = true else tbPairing = true
                             }
                             Spacer(Modifier.height(ThemeSpec.Space.cozy))
-                            Text("Or paste a key", fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1)
+                            Text(stringResource(R.string.settings_or_paste_a_key), fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1)
                             Spacer(Modifier.height(ThemeSpec.Space.xs))
                         }
                         TokenField(
@@ -219,7 +218,7 @@ fun DebridDownloads() {
                         )
                         Spacer(Modifier.height(ThemeSpec.Space.cozy))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-                            ActionButton("Authorize", filled = true) {
+                            ActionButton(stringResource(R.string.settings_authorize), filled = true) {
                                 if (provider == "rd") AppPreferences.debridToken = DebridClient.normalizeToken(rdToken)
                                 else AppPreferences.torboxToken = TorboxClient.normalizeToken(tbToken)
                                 tokenRevision++
@@ -241,7 +240,7 @@ fun DebridDownloads() {
             is CloudDownloadState.Ready -> {
                 item(span = fullSpan) {
                     Text(
-                        "Downloads · ${s.rows.size}", fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.accent,
+                        stringResource(R.string.settings_downloads, s.rows.size), fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.accent,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = ThemeSpec.Space.cozy, bottom = ThemeSpec.Space.sm), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
@@ -260,7 +259,7 @@ fun DebridDownloads() {
                             .clickableTv(interactionSource = interaction, enabled = row.ready) {
                                 scope.launch {
                                     suspendRunCatching {
-                                        val url = row.play() ?: error("No source is available for this download")
+                                        val url = row.play() ?: error(resources.getString(R.string.settings_no_source_is_available_for_this))
                                         AppLauncher.player(ctx, url, row.name, "debrid:${row.id}")
                                     }.onFailure { err = it.message }
                                 }
@@ -270,7 +269,7 @@ fun DebridDownloads() {
                     ) {
                         Text(
                             when {
-                                row.ready -> "READY"
+                                row.ready -> stringResource(R.string.settings_ready)
                                 row.progress > 0 -> "%.0f%% %s".format(row.progress * 100, row.statusLabel)
                                 else -> row.statusLabel
                             },
@@ -290,7 +289,7 @@ fun DebridDownloads() {
                     }
                 }
                 if (s.rows.isEmpty()) item(span = fullSpan) {
-                    EmptyState("No downloads yet.")
+                    EmptyState(stringResource(R.string.settings_no_downloads_yet))
                 }
             }
             CloudDownloadState.Empty -> {}

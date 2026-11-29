@@ -55,7 +55,6 @@ class PrivateDnsController(private val context: Context) {
     private val prefs get() = context.getSharedPreferences("dns", Context.MODE_PRIVATE)
 
     val resumeAt: Long get() = prefs.getLong("resumeAt", 0L)
-    val isPaused: Boolean get() = resumeAt > 0L && !isOn
 
     fun pause(minutes: Int) {
         turnOff()
@@ -85,8 +84,7 @@ class PrivateDnsController(private val context: Context) {
         }
     }
 
-    val pauseApps: Set<String> get() = prefs.getStringSet("pause_apps", null) ?: DEFAULT_PAUSE_APPS
-    val autoPaused: Boolean get() = prefs.getBoolean("auto_paused", false)
+
     private fun resumeIntent(): PendingIntent = PendingIntent.getBroadcast(
         context, 1, Intent(context, DnsResumeReceiver::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -125,6 +123,5 @@ class PrivateDnsController(private val context: Context) {
         const val MODE = "private_dns_mode"
         const val SPECIFIER = "private_dns_specifier"
         const val ADGUARD_HOST = "dns.adguard-dns.com"
-        val DEFAULT_PAUSE_APPS = setOf("in.startv.hotstar")
     }
 }

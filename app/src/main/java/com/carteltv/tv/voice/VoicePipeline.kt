@@ -9,10 +9,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.carteltv.tv.AppScope
 import com.carteltv.tv.data.apps.InstalledAppsCache
-import com.carteltv.tv.data.apps.AppsRepository
+import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.xtream.LiveChannels
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.nav.AppLauncher
+import com.carteltv.tv.nav.AppOpen
 import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.ui.settings.CompanionOverlayState
 import com.carteltv.tv.nav.SectionNav
@@ -169,7 +170,7 @@ internal object VoiceActions {
         val i = VoiceMatch.best(query, apps.map { it.label })
         if (i != null) {
             val app = apps[i]
-            if (withContext(Dispatchers.Main) { AppsRepository.launchApp(ctx, app.packageName) }) return "Launching ${app.label}"
+            launchReply(ctx, app)?.let { return it }
         }
         // No such app: a live channel, then the provider on-demand search, covers "open espn", "open breaking bad".
         val client = ProviderSession.current
@@ -183,6 +184,14 @@ internal object VoiceActions {
         }
         return "No app called “$query”"
     }
+
+    /** Spoken reply for an app request; null when the app would not start, so the caller keeps looking. */
+    private suspend fun launchReply(ctx: Context, app: LauncherApp): String? =
+        when (withContext(Dispatchers.Main) { AppLauncher.openApp(ctx, app.packageName) }) {
+            AppOpen.STARTED -> "Launching ${app.label}"
+            AppOpen.LOCKED -> "${app.label} is locked. Enter its PIN on the TV"
+            AppOpen.FAILED -> null
+        }
 
     private suspend fun watchChannel(ctx: Context, query: String): String {
         val client = ProviderSession.current
@@ -205,7 +214,7 @@ internal object VoiceActions {
         val apps = InstalledAppsCache.apps
         VoiceMatch.best(query, apps.map { it.label })?.let { i ->
             val app = apps[i]
-            if (withContext(Dispatchers.Main) { AppsRepository.launchApp(ctx, app.packageName) }) return "Launching ${app.label}"
+            launchReply(ctx, app)?.let { return it }
         }
         return if (client == null) "No TV provider connected, and no app called “$query”" else "No channel called “$query”"
     }

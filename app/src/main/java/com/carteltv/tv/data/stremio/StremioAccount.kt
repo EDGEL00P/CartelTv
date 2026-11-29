@@ -4,8 +4,6 @@ import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.network.isHttpUrl
 
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.simkl.SimklClient
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -13,23 +11,12 @@ import java.net.URL
 /**
  * Stremio cloud account integration (SecretVault-backed).
  *
- * Supports phone-code pairing (`link.stremio.com/api/v2/create` & `read`), email/password
- * sign-in, one-tap `addonCollectionGet` import into `AppPreferences.addons()`, and Continue Watching
- * (`datastoreGet` `libraryItem`) pull + dismiss.
+ * Supports phone-code pairing (`link.stremio.com/api/v2/create` & `read`) and one-tap
+ * `addonCollectionGet` import into `AppPreferences.addons()`.
  */
 object StremioAccount {
 
     data class LinkSession(val code: String, val verifyUrl: String)
-
-    data class CloudProgress(
-        val id: String,
-        val imdbId: String,
-        val season: Int,
-        val episode: Int,
-        val percent: Int,
-        val watchedAtMs: Long,
-        val rawJson: String,
-    )
 
     @Volatile var lastError: String = ""
         private set

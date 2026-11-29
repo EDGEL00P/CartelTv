@@ -39,8 +39,6 @@ class PlaybackStatistics(
         private set
     var measuredKbps = 0L
         private set
-    var frameRate = 0f
-        private set
     private val throughput = ThroughputSampler()
 
     override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
@@ -78,7 +76,6 @@ class PlaybackStatistics(
         decoderReuseEvaluation: DecoderReuseEvaluation?,
     ) {
         videoFormat = describe(format)
-        if (format.frameRate > 0f) frameRate = format.frameRate
         Log.i(TAG, "[$label] video $videoFormat")
     }
 
@@ -149,13 +146,6 @@ class PlaybackStatistics(
         return flat[((flat.size - 1) * 95) / 100]
     }
 
-    /** True when GL processing ate over 75% of the frame budget across a sustained window. */
-    fun enhanceOverBudget(): Boolean {
-        if (fxSamples.isEmpty() || clock() - fxSamples.first().atMs < FX_SUSTAIN_MS) return false
-        val budgetUs = if (frameRate > 0f) (1_000_000f / frameRate).toLong() else DEFAULT_FRAME_BUDGET_US
-        return fxP95Us() > budgetUs * 3 / 4
-    }
-
     override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
         errors++
         Log.w(TAG, "[$label] error ${error.errorCodeName}")
@@ -179,7 +169,5 @@ class PlaybackStatistics(
     private companion object {
         const val TAG = "PLAYBACK_STATS"
         const val FX_WINDOW_MS = 10_000L
-        const val FX_SUSTAIN_MS = 4_000L
-        const val DEFAULT_FRAME_BUDGET_US = 41_666L
     }
 }

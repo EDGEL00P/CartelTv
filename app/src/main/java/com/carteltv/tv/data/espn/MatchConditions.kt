@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,12 +46,7 @@ object MatchConditionsSource {
         val key = "${game.leaguePath}|${game.name}|${game.location}|${if (live) 0 else targetMs / 300_000}"
         cache[key]?.takeIf { nowMs - it.atMs < TTL_MS }?.let { return@withContext it.value }
         val result = suspendRunCatching {
-            val (city, _) = splitLocation(game.location.orEmpty())
-            if (city.isBlank()) return@suspendRunCatching null
-            val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=" +
-                URLEncoder.encode(city, "UTF-8")
-            val place = pickPlace(parseGeo(HttpSupport.get(geoUrl, connectMs = 6_000, readMs = 10_000)), game.location.orEmpty())
-                ?: return@suspendRunCatching null
+            val place = place(game.location.orEmpty()) ?: return@suspendRunCatching null
             val forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
                 "&current=temperature_2m,weather_code,wind_speed_10m" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m" +
@@ -59,6 +55,28 @@ object MatchConditionsSource {
         }.getOrNull()
         cache[key] = Cached(nowMs, result)
         result
+    }
+
+    /**
+     * The ground's own clock, from the geocoded venue city; asked for indoor and finished games too, since the time
+     * at the ground matters whatever the weather. Null when the feed gives no city or the geocoder cannot place it.
+     */
+    suspend fun groundZone(game: EspnScoreboardClient.Score): ZoneId? = withContext(Dispatchers.IO) {
+        val location = game.location?.takeIf { it.isNotBlank() } ?: return@withContext null
+        suspendRunCatching { place(location)?.timezone?.let(ZoneId::of) }.getOrNull()
+    }
+
+    // A ground does not move, so a place found once stands for the session; a failed lookup is not remembered.
+    private val places = ConcurrentHashMap<String, GeoResult>()
+
+    private suspend fun place(location: String): GeoResult? {
+        places[location]?.let { return it }
+        val (city, _) = splitLocation(location)
+        if (city.isBlank()) return null
+        val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=" +
+            URLEncoder.encode(city, "UTF-8")
+        return pickPlace(parseGeo(HttpSupport.get(geoUrl, connectMs = 6_000, readMs = 10_000)), location)
+            ?.also { places[location] = it }
     }
 
     private val US_STATES = mapOf(

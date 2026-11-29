@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
  */
 
 /** The dock's single registry: every section is one entry naming its label and its shell route. */
-enum class AppSection(@StringRes val label: Int, val route: Route) {
+enum class AppSection(@param:StringRes val label: Int, val route: Route) {
     HOME(R.string.nav_home, Route.Home),
     APPS(R.string.nav_apps, Route.Apps),
     LIVE(R.string.nav_live, Route.LiveTv),
@@ -21,7 +21,6 @@ enum class AppSection(@StringRes val label: Int, val route: Route) {
     TV(R.string.nav_tv_shows, Route.SeriesBrowse),
     LIBRARY(R.string.nav_library, Route.Library),
     DISCOVER(R.string.nav_discover, Route.Discover),
-    SHELVES(R.string.nav_shelves, Route.Shelves),
     YOUTUBE(R.string.nav_youtube, Route.YouTube),
     YOUTUBEMUSIC(R.string.nav_music, Route.YouTubeMusic),
     RECENTS(R.string.nav_recents, Route.Recents),
@@ -44,4 +43,11 @@ object SectionNav {
 /** Bumped whenever Home must reset to its top (Back lock, remote HOME press); HomeScreen rebuilds its shelves. */
 object HomeReset {
     var tick by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** Forgets Home's place as well, so a Home composed after this starts at the top too. */
+    fun fire() {
+        com.carteltv.tv.ui.components.FocusMemoryStore.clear("home")
+        tick++
+    }
 }

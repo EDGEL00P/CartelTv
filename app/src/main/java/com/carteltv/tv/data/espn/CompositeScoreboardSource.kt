@@ -33,7 +33,9 @@ class CompositeScoreboardSource(private val sources: List<ScoreboardSource>) : S
     }
 
     companion object {
-        val default: ScoreboardSource by lazy { CompositeScoreboardSource(listOf(EspnScoreboardClient(), NhlScoreboardClient())) }
+        val default: ScoreboardSource by lazy {
+            CompositeScoreboardSource(listOf(EspnScoreboardClient(), NhlScoreboardClient(), CricketInternationalsClient(), BoxingClient()))
+        }
 
         /** Two listings are the same game when the same two team nicknames play within three hours of each other. */
         private const val SAME_GAME_MS = 3 * 60 * 60_000L

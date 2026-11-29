@@ -10,6 +10,8 @@ import com.carteltv.tv.data.weather.Place
  */
 class WeatherPreferences(private val sp: SharedPreferences) {
 
+    /** False until a location is stored; the coordinates below are only a default until then. */
+    val hasWeatherLocation: Boolean get() = sp.contains("wlat")
     var weatherLat: Double
         get() = Double.fromBits(sp.getLong("wlat", (-27.47).toRawBits()))
         set(v) = sp.edit().putLong("wlat", v.toRawBits()).apply()
@@ -20,9 +22,9 @@ class WeatherPreferences(private val sp: SharedPreferences) {
         get() = sp.getString("city", "Brisbane") ?: "Brisbane"
         set(v) = sp.edit().putString("city", v).apply()
 
-    /** Resolve the location from the network (IP) every time the Weather screen opens. */
+    /** Follow where the box is (its own fix, else its IP) on Home and the Weather screen; picking a city turns it off. */
     var weatherAuto: Boolean
-        get() = sp.getBoolean("w_auto", false)
+        get() = sp.getBoolean("w_auto", true)
         set(v) = sp.edit().putBoolean("w_auto", v).apply()
     var weatherFahrenheit: Boolean
         get() = sp.getBoolean("w_f", false)

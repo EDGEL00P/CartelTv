@@ -69,7 +69,7 @@ object ScoreboardModel {
         if (venueZone == null || ms <= 0L) return null
         val at = java.time.Instant.ofEpochMilli(ms)
         if (venueZone.rules.getOffset(at) == viewerZone.rules.getOffset(at)) return null
-        return at.atZone(venueZone).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm zzz", locale))
+        return at.atZone(venueZone).format(java.time.format.DateTimeFormatter.ofPattern("${EspnDateMapper.timePattern()} zzz", locale))
     }
 
     /** The ground and the city, joined; either alone if that is all there is. */
@@ -86,12 +86,12 @@ object ScoreboardModel {
     private fun finalStatus(g: EspnScoreboardClient.Score): String =
         g.shortDetail?.takeIf { it.startsWith("F", ignoreCase = true) && it.length <= 10 }?.uppercase(Locale.ROOT) ?: "FINAL"
 
-    private fun side(abbr: String?, name: String?, logo: String?, score: String?, record: String?, phase: Phase, shielded: Boolean) = Side(
+    private fun side(abbr: String?, name: String?, logo: String?, score: String?, record: String?, phase: Phase, shielded: Boolean, scored: Boolean) = Side(
         abbr = abbr?.takeIf { it.isNotBlank() } ?: name?.take(3)?.uppercase(Locale.ROOT) ?: "?",
         name = name?.takeIf { it.isNotBlank() } ?: abbr ?: "",
         logo = logo,
         score = when {
-            phase == Phase.UPCOMING -> null
+            phase == Phase.UPCOMING || !scored -> null
             shielded -> HIDDEN
             else -> score ?: "0"
         },
@@ -100,8 +100,11 @@ object ScoreboardModel {
 
     fun build(g: EspnScoreboardClient.Score, nowMs: Long, zone: ZoneId, shielded: Boolean = false, locale: Locale = Locale.getDefault()): Bug {
         val phase = phase(g.state)
-        val away = side(g.abbrB, g.nameB, g.logoB, g.scoreB, g.recordB, phase, shielded)
-        val home = side(g.abbrA, g.nameA, g.logoA, g.scoreA, g.recordA, phase, shielded)
+        // A fight keeps no running score, so a bout under way shows nothing rather than "0 - 0"; a game counts from 0.
+        val scored = g.scoreA != null || g.scoreB != null ||
+            g.leaguePath?.let { LeagueCatalog.sportOf(it) } != LeagueCatalog.Sport.FIGHTING
+        val away = side(g.abbrB, g.nameB, g.logoB, g.scoreB, g.recordB, phase, shielded, scored)
+        val home = side(g.abbrA, g.nameA, g.logoA, g.scoreA, g.recordA, phase, shielded, scored)
         val status = when (phase) {
             Phase.LIVE -> liveStatus(g)
             Phase.FINAL -> finalStatus(g)

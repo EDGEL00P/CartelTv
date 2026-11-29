@@ -1,31 +1,13 @@
 package com.carteltv.tv.ui.hero
 
 import android.content.Context
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
 import coil3.BitmapImage
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
-import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -94,90 +76,3 @@ internal suspend fun readArt(
     read?.let { reads[url] = it }
     return read
 }
-
-/** The ground under a poster, or under a title that has no art: one colour rising from the ink where the copy
- *  reads to a glow where the art stands, so the band is never a flat black slab. */
-@Composable
-internal fun ArtField(color: Color) {
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.horizontalGradient(
-                0f to Color.Transparent,
-                0.45f to color.copy(alpha = 0.22f),
-                1f to color.copy(alpha = 0.55f),
-            ),
-        ),
-    )
-}
-
-/** Each team's logo in a disc of its own colour: a mark drawn on transparency still reads as one shape. */
-private val CrestSize = 150.dp
-
-/**
- * Two teams as a matchup: away on the left, home on the right, each on its own colour and under its own logo
- * at banner scale. With no logo from the feed a side keeps only its colour.
- */
-@Composable
-internal fun Matchup(
-    awayLogo: String?,
-    homeLogo: String?,
-    away: Color,
-    home: Color,
-) {
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(0f to away.copy(alpha = 0.34f), 0.5f to Color.Transparent, 1f to home.copy(alpha = 0.34f)),
-            ),
-        )
-        Row(
-            Modifier.align(Alignment.CenterEnd).padding(end = ThemeSpec.Space.xl * 3),
-            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xl * 3),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Crest(awayLogo, away)
-            Crest(homeLogo, home)
-        }
-    }
-}
-
-@Composable
-private fun Crest(
-    logo: String?,
-    color: Color,
-) {
-    if (logo == null) return
-    Box(
-        Modifier
-            .size(CrestSize)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        AsyncImage(
-            model = logo,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(ThemeSpec.Space.lg),
-        )
-    }
-}
-
-/** A league's own mark where an event has no art of its own, at banner scale on the right of its copy. */
-@Composable
-internal fun LeagueCrest(logo: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-        AsyncImage(
-            model = logo,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier =
-                Modifier
-                    .fillMaxHeight(0.45f)
-                    .widthIn(max = LeagueCrestWidth)
-                    .padding(end = ThemeSpec.Space.xl * 4),
-        )
-    }
-}
-
-private val LeagueCrestWidth = 280.dp

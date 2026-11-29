@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,10 +20,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.companion.PhoneCompanionServer
 import com.carteltv.tv.ui.settings.QrCode
 import com.carteltv.tv.ui.theme.ThemeSemantics
@@ -54,6 +57,9 @@ object PhoneTyping {
         }
     }
 }
+
+/** False under a screen that shows its own phone QR, so its fields do not summon a second one. */
+val LocalPhonePill = compositionLocalOf { true }
 
 private const val LINGER_MS = 20_000L
 
@@ -103,7 +109,7 @@ fun PhoneTypePill(modifier: Modifier = Modifier) {
         QrCode(text = link, cellSize = 4.dp)
         Column(Modifier.width(190.dp), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
             Text(
-                "Type on your phone",
+                stringResource(R.string.phone_type_title),
                 fontSize = ThemeSpec.Type.meta,
                 fontWeight = FontWeight.SemiBold,
                 color = ThemeSemantics.textEmphatic,
@@ -111,7 +117,7 @@ fun PhoneTypePill(modifier: Modifier = Modifier) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Scan, then paste or type: $label",
+                stringResource(R.string.phone_type_hint, label),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 3,

@@ -63,7 +63,6 @@ object ScoreboardRepository {
                 result
             } ?: return@withLock cache[key]?.games ?: emptyList()
             cache[key] = Entry(System.currentTimeMillis(), fetched)
-            snapshots?.write(key, fetched)
             fetched
         }
     }

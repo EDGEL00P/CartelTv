@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import android.util.Log
 import android.view.Surface
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -13,25 +14,47 @@ import kotlin.math.roundToInt
  * Android 12+ asks the surface to change rate; Android 11 and earlier switch the display mode directly.
  */
 object RefreshRateSync {
-
-    data class Mode(val id: Int, val width: Int, val height: Int, val rate: Float)
+    data class Mode(
+        val id: Int,
+        val width: Int,
+        val height: Int,
+        val rate: Float,
+    )
 
     /**
-     * Picks the same-resolution mode whose refresh rate is a whole multiple of [fps] (lowest multiple first,
-     * so 24 fps prefers 24 Hz over 48 or 120). Returns null when the panel offers none, leaving the mode alone.
+     * Picks the same-resolution mode whose refresh rate is a whole multiple of [fps].
+     * Film rates keep the lowest multiple (24 fps prefers 24 Hz over 48 or 120), but 25 and 30 prefer
+     * the double (50/60 Hz, the TV convention): a 25 Hz mode is smooth only for true 25 fps, and picking
+     * it halves a 50 fps feed when the frame-rate estimate is low. Falls back to a 1x match when no
+     * double exists. Returns null when the panel offers no whole multiple, leaving the mode alone.
      */
-    fun pickModeId(modes: List<Mode>, curWidth: Int, curHeight: Int, fps: Float): Int? {
+    fun pickModeId(
+        modes: List<Mode>,
+        curWidth: Int,
+        curHeight: Int,
+        fps: Float,
+    ): Int? {
         if (fps < 10f || fps > 120f) return null
-        return modes
-            .filter { it.width == curWidth && it.height == curHeight && it.rate > 0f }
-            .mapNotNull { m ->
-                val ratio = m.rate / fps
-                val whole = ratio.roundToInt()
-                if (whole >= 1 && abs(ratio - whole) <= 0.005f * whole) Triple(m, whole, abs(m.rate - fps * whole)) else null
-            }
+        val minWhole = if (near(fps, 25f) || near(fps, 30f)) 2 else 1
+        val candidates =
+            modes
+                .filter { it.width == curWidth && it.height == curHeight && it.rate > 0f }
+                .mapNotNull { m ->
+                    val ratio = m.rate / fps
+                    val whole = ratio.roundToInt()
+                    if (whole >= 1 && abs(ratio - whole) <= 0.005f * whole) Triple(m, whole, abs(m.rate - fps * whole)) else null
+                }
+        val preferred = candidates.filter { it.second >= minWhole }
+        return (preferred.ifEmpty { candidates })
             .minWithOrNull(compareBy<Triple<Mode, Int, Float>>({ it.second }, { it.third }))
-            ?.first?.id
+            ?.first
+            ?.id
     }
+
+    private fun near(
+        a: Float,
+        b: Float,
+    ): Boolean = abs(a - b) <= b * 0.005f
 
     private fun Context.activity(): Activity? {
         var c: Context? = this
@@ -43,13 +66,18 @@ object RefreshRateSync {
     }
 
     /** Requests [fps] for the playing video. Safe to call repeatedly; failures leave playback untouched. */
-    fun apply(context: Context, surface: Surface?, fps: Float) {
+    fun apply(
+        context: Context,
+        surface: Surface?,
+        fps: Float,
+    ) {
         if (fps <= 0f) return
         val activity = context.activity() ?: return
         runCatching {
             if (surface != null && surface.isValid) {
                 if (Build.VERSION.SDK_INT >= 31) {
                     surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
+                    Log.i(TAG, "surface vote fps=$fps")
                     return
                 }
                 // Android 11 honours the vote only for seamless switches, which TV panels are not:
@@ -57,17 +85,24 @@ object RefreshRateSync {
                 // to the window's preferredDisplayModeId, the switch that actually retunes the TV.
                 surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
             }
-            @Suppress("DEPRECATION")
-            val display = activity.windowManager.defaultDisplay
+            val display = activity.display ?: return
             val cur = display.mode
-            val id = pickModeId(
-                display.supportedModes.map { Mode(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate) },
-                cur.physicalWidth, cur.physicalHeight, fps,
-            ) ?: return
+            val id =
+                pickModeId(
+                    display.supportedModes.map { Mode(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate) },
+                    cur.physicalWidth,
+                    cur.physicalHeight,
+                    fps,
+                ) ?: return
             if (id == cur.modeId) return
             val lp = activity.window.attributes
             lp.preferredDisplayModeId = id
             activity.window.attributes = lp
+            Log.i(TAG, "fps=$fps mode ${cur.modeId}@${cur.refreshRate}Hz -> $id")
+            activity.window.decorView.postDelayed({
+                val now = activity.display?.mode
+                Log.i(TAG, "display now ${now?.modeId}@${now?.refreshRate}Hz")
+            }, 1_500L)
         }
     }
 
@@ -82,4 +117,6 @@ object RefreshRateSync {
             }
         }
     }
+
+    private const val TAG = "RefreshRateSync"
 }

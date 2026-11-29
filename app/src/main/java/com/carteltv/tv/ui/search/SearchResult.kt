@@ -1,6 +1,6 @@
 package com.carteltv.tv.ui.search
 
-private val NON_ALNUM = Regex("[^a-z0-9]")
+import com.carteltv.tv.util.TextRegex
 
 /**
  * One row of a merged search: a local catalog hit or an online lookup result.
@@ -20,10 +20,7 @@ data class SearchResult(
     val source: String,
     val displayName: String,
     val url: String = "",
-    val isLocal: Boolean = false,
-    val cachedAt: Long? = null,
-    val lastUpdated: Long = System.currentTimeMillis(),
 ) {
     /** Lower-cased, punctuation-free title used to de-duplicate merged rows. */
-    fun dedupeKey(): String = title.lowercase().replace(NON_ALNUM, "")
+    fun dedupeKey(): String = title.lowercase().replace(TextRegex.NON_ALNUM, "")
 }

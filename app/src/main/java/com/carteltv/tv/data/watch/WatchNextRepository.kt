@@ -1,7 +1,6 @@
 package com.carteltv.tv.data.watch
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers

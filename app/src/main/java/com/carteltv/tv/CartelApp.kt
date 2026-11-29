@@ -21,19 +21,7 @@ import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.system.SleepTimerState
 
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
-import com.carteltv.tv.data.watch.Scrobble
-/**
- * App singletons. AppScope is the ONLY fire-and-forget IO scope: post-dispose
- * work (scrobble-on-close) launches here, never in ad-hoc anonymous scopes.
- */
-object AppScope {
-    val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-}
-
 class CartelApp : Application(), SingletonImageLoader.Factory {
     private val appScope get() = AppScope.io
 
@@ -51,8 +39,18 @@ class CartelApp : Application(), SingletonImageLoader.Factory {
                 com.carteltv.tv.ui.theme.BroadcastThemes.select(id)
             }
         }
+        // The season, holiday and daylight move on while the app stays open.
+        appScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                com.carteltv.tv.ui.theme.BroadcastThemes.refresh()
+            }
+        }
         com.carteltv.tv.ui.theme.ThemeAccessibility.install(this)
-        com.carteltv.tv.data.xtream.LiveChannels.cacheDir = cacheDir
+        // The viewer's type settings are read once here, then written straight back by the settings rows.
+        com.carteltv.tv.ui.theme.ThemeTypography.setTextScalePercent(AppPreferences.textScalePercent)
+        com.carteltv.tv.ui.theme.ThemeTypography.setTextFace(AppPreferences.textFace)
+        com.carteltv.tv.data.xtream.CatalogDiskCache.dir = cacheDir
         com.carteltv.tv.data.network.OkHttpTransport.cacheDir = cacheDir
         com.carteltv.tv.data.network.Connectivity.start(this)
         ProviderSession.restoreActive()
@@ -91,7 +89,7 @@ class CartelApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             kotlinx.coroutines.delay(20_000)
             while (true) {
-                suspendRunCatching { com.carteltv.tv.update.ReleaseUpdater.check(this@CartelApp) }
+                suspendRunCatching { com.carteltv.tv.update.ReleaseUpdater.check() }
                 kotlinx.coroutines.delay(24 * 60 * 60_000L)
             }
         }
@@ -110,9 +108,7 @@ class CartelApp : Application(), SingletonImageLoader.Factory {
             com.carteltv.tv.recording.RecordingScheduler.dueNow(this@CartelApp).forEach { job ->
                 // Cold starts from the background may not be allowed to start a foreground service (API 31+).
                 try {
-                    com.carteltv.tv.recording.RecordingService.start(
-                        this@CartelApp, job.url, job.title, com.carteltv.tv.recording.RecordingScheduler.captureDuration(job),
-                    )
+                    com.carteltv.tv.recording.RecordingService.start(this@CartelApp, job)
                     com.carteltv.tv.recording.RecordingScheduler.prune(this@CartelApp, job)
                 } catch (_: IllegalStateException) {
                     com.carteltv.tv.recording.RecordingScheduler.retrySoon(this@CartelApp, job)
@@ -122,6 +118,7 @@ class CartelApp : Application(), SingletonImageLoader.Factory {
             // crash/updater/swipe-away restart they stayed dead until a full reboot.
             com.carteltv.tv.alert.KickoffAlertScheduler.rearmAll(this@CartelApp)
             com.carteltv.tv.alert.LiveScoreMonitor.rearmOnBoot(this@CartelApp)
+            com.carteltv.tv.recording.GameRecordings.sync(this@CartelApp)
         }
         // Phase-2a: auto-tune buffer once from real device capabilities.
         appScope.launch {

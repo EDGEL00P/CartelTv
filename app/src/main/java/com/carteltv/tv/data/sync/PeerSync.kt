@@ -8,11 +8,9 @@ import com.carteltv.tv.AppScope
 import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -54,7 +52,7 @@ object PeerSync {
     fun groupOf(key: String): String? = when {
         key in NEVER_SYNC_KEYS -> null
         key.startsWith("glass_") || key in setOf("wp_src", "wp_rot", "wp_blur", "wp_bright", "wp_subreddit", "icon_pack") -> "look"
-        key in setOf("home_rows", "widget_belt", "board_on", "board_spec", "clock24", "cw_columns", "cw_hide_titles", "bar_clusters", "bar_pos", "bar_huf", "bar_tabs", "hidden_apps", "show_watch_next", "show_app_channels") -> "layout"
+        key in setOf("home_row_order", "home_rows_hidden", "widget_belt", "board_on", "board_spec", "clock24", "cw_columns", "cw_hide_titles", "bar_clusters", "bar_pos", "bar_huf", "bar_tabs", "hidden_apps", "show_watch_next", "show_app_channels") -> "layout"
         key in setOf("buf", "dialogue_boost", "yt_sb", "yt_catpreset", "yt_quality", "play_in_streaming_app", "watch_country") -> "playback"
         key == "addons" -> "addons"
         key in setOf("remap_map", "override_home_button", "override_back_button") -> "remote"

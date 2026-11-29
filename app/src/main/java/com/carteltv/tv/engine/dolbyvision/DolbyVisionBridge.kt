@@ -1,62 +1,14 @@
 package com.carteltv.tv.engine.dolbyvision
 
 import android.util.Log
-// BuildConfig shimmed for CartelTV
-import java.util.concurrent.atomic.AtomicLong
 
 object DolbyVisionBridge {
     private const val TAG = "DolbyVisionBridge"
     private const val LIB_NAME = "dovi_bridge"
 
-    data class RealtimeConversionProbe(
-        val supported: Boolean,
-        val reason: String,
-        val bridgeVersion: String?,
-        val extractorHookReady: Boolean,
-        val selfTest: SelfTestResult
-    )
-
-    data class SelfTestResult(
-        val passed: Boolean,
-        val reason: String,
-        val inputBytes: Int,
-        val outputBytes: Int
-    )
-
     private val nativeLoaded: Boolean by lazy { loadNativeLibrary() }
-    private var cachedSelfTestResult: SelfTestResult? = null
-    private val conversionCallCount = AtomicLong(0L)
-    private val conversionSuccessCount = AtomicLong(0L)
 
-    val isNativeEnabledInBuild: Boolean
-        get() = true
-
-    val isExtractorHookReadyInBuild: Boolean
-        get() = true
-
-    val isLibraryLoaded: Boolean
-        get() = nativeLoaded
-
-    fun isAvailable(): Boolean = isNativeEnabledInBuild && nativeLoaded
-
-    fun getBridgeVersionOrNull(): String? {
-        if (!isAvailable()) return null
-        return runCatching { nativeGetBridgeVersion() }
-            .onFailure { Log.w(TAG, "Failed to read bridge version: ${it.message}") }
-            .getOrNull()
-    }
-
-    fun convertDv7RpuToDv81(payload: ByteArray, mode: Int = 1): ByteArray? {
-        if (!isAvailable() || payload.isEmpty()) return null
-        conversionCallCount.incrementAndGet()
-        val converted = runCatching { nativeConvertDv7RpuToDv81(payload, mode) }
-            .onFailure { Log.w(TAG, "Conversion failed: ${it.message}") }
-            .getOrNull()
-        if (converted != null && converted.isNotEmpty()) {
-            conversionSuccessCount.incrementAndGet()
-        }
-        return converted
-    }
+    fun isAvailable(): Boolean = nativeLoaded
 
     /**
      * Output buffer for the non-allocating native paths. Each track output and transformer owns one and reads it on
@@ -167,15 +119,7 @@ object DolbyVisionBridge {
         val level2Count: Int,
         val level8Count: Int,
         val level10Count: Int
-    ) {
-        fun hasLevel(level: Int): Boolean = when (level) {
-            in 1..11 -> levels and (1 shl level) != 0
-            254 -> levels and (1 shl 12) != 0
-            255 -> levels and (1 shl 13) != 0
-            else -> false
-        }
-
-    }
+    )
 
     @Volatile private var dmInfoUnavailable = false
 
@@ -249,7 +193,6 @@ object DolbyVisionBridge {
         out: Scratch
     ): Int {
         if (!isAvailable() || len <= 0) return 0
-        conversionCallCount.incrementAndGet()
         var written = runCatching {
             nativeConvertDv7RpuToDv81NonAllocating(sample, offset, len, out.buffer, mode)
         }.onFailure { Log.w(TAG, "Non-allocating conversion failed: ${it.message}") }
@@ -261,9 +204,6 @@ object DolbyVisionBridge {
                 nativeConvertDv7RpuToDv81NonAllocating(sample, offset, len, out.buffer, mode)
             }.onFailure { Log.w(TAG, "Non-allocating retry failed: ${it.message}") }
                 .getOrDefault(0)
-        }
-        if (written > 0) {
-            conversionSuccessCount.incrementAndGet()
         }
         return written
     }
@@ -326,9 +266,6 @@ object DolbyVisionBridge {
     }
 
     private fun loadNativeLibrary(): Boolean {
-        if (!isNativeEnabledInBuild) {
-            return false
-        }
         return try {
             System.loadLibrary(LIB_NAME)
             Log.i(TAG, "Loaded native library: $LIB_NAME")
@@ -338,19 +275,6 @@ object DolbyVisionBridge {
             false
         }
     }
-
-    private fun String.safeHost(): String {
-        return runCatching { android.net.Uri.parse(this).host ?: "unknown" }.getOrDefault("unknown")
-    }
-
-    @JvmStatic
-    private external fun nativeGetBridgeVersion(): String
-
-    @JvmStatic
-    private external fun nativeIsConversionPathReady(): Boolean
-
-    @JvmStatic
-    private external fun nativeConvertDv7RpuToDv81(payload: ByteArray, mode: Int): ByteArray?
 
     private external fun nativeDetectRpuElType(sample: ByteArray, offset: Int, length: Int): Int
 

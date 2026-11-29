@@ -1,11 +1,9 @@
 package com.carteltv.tv.recording
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
-import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 

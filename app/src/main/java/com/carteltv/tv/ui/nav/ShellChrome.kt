@@ -1,11 +1,10 @@
 package com.carteltv.tv.ui.nav
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -15,23 +14,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -42,50 +50,67 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import com.carteltv.tv.R
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.weather.Place
+import com.carteltv.tv.data.weather.WeatherService
+import com.carteltv.tv.data.weather.WeatherUnits
+import com.carteltv.tv.data.youtube.YouTubeSession
 import com.carteltv.tv.nav.AppSection
+import com.carteltv.tv.nav.Nav
+import com.carteltv.tv.nav.SectionNav
+import com.carteltv.tv.ui.catalog.CatalogMedia
+import com.carteltv.tv.ui.catalog.CatalogNav
+import com.carteltv.tv.ui.catalog.CatalogSort
 import com.carteltv.tv.ui.components.ClockFormat
+import com.carteltv.tv.ui.components.OverlayCoordinator
 import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.rememberClock
 import com.carteltv.tv.ui.components.tryFocus
+import com.carteltv.tv.ui.sports.SportsNav
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.controlSurface
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusRing
 import com.carteltv.tv.ui.theme.focusScaleState
 import com.carteltv.tv.ui.theme.glassPane
-import kotlin.math.cos
-import kotlin.math.sin
+import com.carteltv.tv.ui.theme.glassPanel
+import com.carteltv.tv.ui.youtube.YouTubeNav
+import com.carteltv.tv.ui.youtube.YouTubeSection
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** Shell state shared by the top bar and the screens beneath it. */
+/** Shell state shared by the top bar and the screens under it. */
 object ShellChrome {
     var barHidden by mutableStateOf(false)
     var barFocused by mutableStateOf(false)
 
-    /** Attached to the current section; however focus enters the top bar, it lands here. */
+    /** Attached to the current section; however focus enters the bar, it lands here. */
     val barFocus = FocusRequester()
 
-    /** Last focused content node; Down from the top bar returns here. */
+    /** Last focused content node; Down from the bar returns here. */
     var lastContentFocus: FocusRequester? = null
 }
 
@@ -109,7 +134,7 @@ object MenuKeyHub {
     fun tryHandle(): Boolean = handler?.invoke() ?: false
 }
 
-/** Hides the rail for as long as the caller stays in composition: full-screen playback and similar surfaces. */
+/** Hides the bar for as long as the caller stays in composition: full-screen playback and similar surfaces. */
 @Composable
 fun HideBarWhile() {
     DisposableEffect(Unit) {
@@ -118,53 +143,49 @@ fun HideBarWhile() {
     }
 }
 
-/** Lets a backdrop run under the top navigation and, when requested, the shell's start inset. */
-internal fun Modifier.bleedUnderShell(
-    underBar: Boolean = true,
-    underStart: Boolean = true,
-): Modifier =
-    layout { measurable, constraints ->
-        val left = if (underStart) ShellInsetStart.roundToPx() else 0
-        val top = if (underBar) TopBarClearance.roundToPx() else OverscanV.roundToPx()
-        val placeable =
-            measurable.measure(
-                Constraints.fixed(constraints.maxWidth + left, constraints.maxHeight + top),
-            )
-        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(-left, -top) }
-    }
+/** The top bar: where its pill sits and how tall it is. */
+private val BarTop = 18.dp
+private val BarInset = 36.dp
+private val BarHeight = 40.dp
 
-/** Overscan-safe top inset (5% of a 540dp-high TV), per Android's TV layout guidance. */
-internal val OverscanV = ThemeSpec.Safe.vertical
+/** The bar belongs to the sections and their title pages; full-screen surfaces and other full-page routes hide it. */
+internal val barShown: Boolean
+    get() = !ShellChrome.barHidden && Nav.barSection != null
 
-/** The main navigation row's height. */
-internal val BarHeight = 60.dp
+/** [barShown] is the page layout's question; a modal over the page takes the bar down without moving the page. */
+internal val barDrawn: Boolean
+    get() = barShown && OverlayCoordinator.modals == 0
 
-/** Air between the top bar and page content. */
-private val BarGap = 12.dp
+/** Where page copy and rows start from the screen's left edge. */
+internal val ShellStart: Dp
+    get() = ThemeSpec.Safe.horizontal
 
-/** What a screen leaves free along its top edge for the always-visible navigation. A bar-hidden screen keeps the overscan-safe top inset so its own header never rides the bezel. */
-internal val TopBarClearance: Dp
-    get() = if (ShellChrome.barHidden) ThemeSpec.Safe.vertical else ThemeSpec.Safe.vertical + BarHeight + BarGap
+/** Where page content starts: below the bar, or on the safe margin where there is no bar. */
+internal val ShellTop: Dp
+    get() = if (barShown) BarTop + BarHeight + ThemeSpec.Space.sm else ThemeSpec.Safe.vertical
 
 /**
- * What a screen adds to its left so its own gutter lands on the safe margin. Zero while the bar is hidden: a
- * full-surface app (YouTube) lays out its own edges.
+ * What a screen adds to its left so its own [ThemeSpec.Space.margin] gutter lands on [ShellStart]. Zero while the bar
+ * is hidden: a full-surface app (YouTube) lays out its own edges.
  */
 internal val ShellInsetStart: Dp
-    get() = if (ShellChrome.barHidden) 0.dp else ThemeSpec.Safe.horizontal - ThemeSpec.Space.margin
+    get() = if (ShellChrome.barHidden) 0.dp else ShellStart - ThemeSpec.Space.margin
 
-/** A title on the bar: a section, or a folder whose sections open as a second row above the bar. */
-private sealed interface BarItem {
-    data class Tab(
-        val section: AppSection,
-    ) : BarItem
+/** Out of sight above its place but still composed and focusable, so Up reaches it. Takes no height while tucked. */
+internal fun Modifier.tuckedAbove(tucked: Boolean): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, if (tucked) 0 else placeable.height) {
+            placeable.place(0, if (tucked) -placeable.height else 0)
+        }
+    }
 
-    /** [goesToFirst]: Select on the folder opens its first section, since the folder itself is a real place (Movies & TV). */
-    data class Folder(
-        val label: Int,
-        val children: List<AppSection>,
-        val goesToFirst: Boolean,
-    ) : BarItem
+/** A title on the bar: one section, or a folder whose first section Select opens and whose rest sit in its panel. */
+private data class BarItem(
+    val label: Int,
+    val sections: List<AppSection>,
+) {
+    val id: AppSection get() = sections.first()
 }
 
 /**
@@ -172,7 +193,7 @@ private sealed interface BarItem {
  * them regardless. While any of them is open and not promoted, Apps is the selected title.
  */
 internal val OverflowTabs =
-    listOf(AppSection.YOUTUBE, AppSection.YOUTUBEMUSIC, AppSection.WEATHER, AppSection.SETUP)
+    listOf(AppSection.YOUTUBEMUSIC, AppSection.WEATHER, AppSection.SETUP)
 
 /** Visits before an overflow section earns its own title on the bar. */
 private const val PROMOTE_AFTER = 5
@@ -186,28 +207,25 @@ internal fun promotedOverflow(
         .filter { (visits[it.name] ?: 0) >= PROMOTE_AFTER }
         .maxByOrNull { visits[it.name] ?: 0 }
 
-private fun barGroups(promoted: AppSection?): List<List<BarItem>> =
-    listOf(
-        listOf(BarItem.Tab(AppSection.SEARCH), BarItem.Tab(AppSection.HOME)),
-        listOf(
-            BarItem.Tab(AppSection.LIVE),
-            BarItem.Tab(AppSection.SPORTS),
-            BarItem.Folder(
-                R.string.nav_movies_tv,
-                listOf(AppSection.MOVIES, AppSection.TV, AppSection.LIBRARY, AppSection.DISCOVER, AppSection.SHELVES),
-                goesToFirst = true,
-            ),
-        ),
-        listOfNotNull(
-            BarItem.Tab(AppSection.APPS),
-            promoted?.let { BarItem.Tab(it) },
-        ),
+private fun barItems(promoted: AppSection?): List<BarItem> {
+    fun tab(section: AppSection) = BarItem(section.label, listOf(section))
+    return listOfNotNull(
+        tab(AppSection.SEARCH),
+        tab(AppSection.HOME),
+        tab(AppSection.LIVE),
+        tab(AppSection.SPORTS),
+        BarItem(R.string.nav_movies_tv, listOf(AppSection.MOVIES, AppSection.TV, AppSection.LIBRARY, AppSection.DISCOVER)),
+        tab(AppSection.YOUTUBE),
+        tab(AppSection.APPS),
+        promoted?.let(::tab),
     )
+}
 
 /**
- * Always-visible top navigation: one row of peer sections; the overflow sections sit on the Apps page, and a
- * frequent one can earn a direct shortcut. Folders open beneath the main row.
- * Down returns to the last content stop.
+ * The top navigation: one glass pill holding the titles and the clock. A highlight slides to the
+ * focused title (accent) or rests on the current section. Up from the page lands here and Down returns. Folders
+ * drop a panel under their title while the bar is being browsed, or on a second Select of the current one, so
+ * Down straight from the page goes back to it.
  */
 @Composable
 internal fun TopBar(
@@ -219,7 +237,7 @@ internal fun TopBar(
         com.carteltv.tv.data.preferences.Profiles.state.value
             .isNotEmpty()
     val visits = remember(current) { AppPreferences.sectionVisits() }
-    // Without profiles the bar's end button is Settings itself, so Settings never also earns a bar title.
+    // Without profiles the bar's end button is Settings itself, so Settings never also earns a title.
     val promoted =
         remember(visits, hasProfiles) {
             promotedOverflow(if (hasProfiles) OverflowTabs else OverflowTabs - AppSection.SETUP, visits)
@@ -227,159 +245,491 @@ internal fun TopBar(
     // With no profiles the end button is Settings, so Settings is current there rather than under Apps.
     val settingsButtonCurrent = !hasProfiles && navSlot(current) == AppSection.SETUP
     val slot = navSlot(current).let { if (it in OverflowTabs && it != promoted && !settingsButtonCurrent) AppSection.APPS else it }
+    val items = remember(promoted) { barItems(promoted) }
     var hasFocus by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf<BarItem.Folder?>(null) }
+    // Set by Left or Right inside the bar: only then does landing on a folder open its panel.
+    var browsing by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<AppSection?>(null) }
+    var focusedTitle by remember { mutableStateOf<AppSection?>(null) }
+    val spans = remember { mutableStateMapOf<AppSection, Pair<Float, Float>>() }
+    var capsuleX by remember { mutableFloatStateOf(0f) }
     val go = { tab: AppSection ->
         AppPreferences.bumpSectionVisit(tab.name)
+        open = null
         onGo(tab)
     }
+    // A panel pick removes the focused row. A new section takes focus itself; staying put has to hand it back.
+    val toPage = {
+        ShellChrome.lastContentFocus?.tryFocus()
+        open = null
+    }
+    val currentId = items.firstOrNull { slot in it.sections }?.id
     Column(
         modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to ThemeSemantics.stage.copy(alpha = 0.98f),
-                    0.7f to ThemeSemantics.stage.copy(alpha = 0.88f),
-                    1f to Color.Transparent,
-                ),
-            ).padding(start = ThemeSpec.Safe.horizontal, end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical)
-            .onFocusChanged {
+            .onPreviewKeyEvent {
+                if (it.type == KeyEventType.KeyDown && (it.key == Key.DirectionLeft || it.key == Key.DirectionRight)) browsing = true
+                false
+            }.onFocusChanged {
                 hasFocus = it.hasFocus
                 ShellChrome.barFocused = it.hasFocus
-                if (!it.hasFocus) open = null
+                if (!it.hasFocus) {
+                    open = null
+                    browsing = false
+                }
             }.focusProperties {
-                // However focus enters the bar, it lands on the current section, not whichever title sits above.
-                onEnter = { ShellChrome.barFocus.tryFocus() }
+                // The bar is entered from below, and however focus enters it lands on the current section.
+                onEnter = {
+                    when (requestedFocusDirection) {
+                        FocusDirection.Left, FocusDirection.Right, FocusDirection.Down -> cancelFocusChange()
+                        else -> ShellChrome.barFocus.tryFocus()
+                    }
+                }
                 onExit = {
-                    if (requestedFocusDirection == FocusDirection.Down && open == null) {
-                        ShellChrome.lastContentFocus?.let { runCatching { it.requestFocus() } }
+                    when (requestedFocusDirection) {
+                        FocusDirection.Up, FocusDirection.Left, FocusDirection.Right -> cancelFocusChange()
+                        FocusDirection.Down -> ShellChrome.lastContentFocus?.let { runCatching { it.requestFocus() } }
+                        else -> Unit
                     }
                 }
             }.focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
     ) {
+        val stage = ThemeSemantics.stage
         Row(
-            Modifier.fillMaxWidth().height(BarHeight),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-        ) {
-            barGroups(promoted).forEachIndexed { i, group ->
-                if (i >
-                    0
-                ) {
-                    Box(
-                        Modifier
-                            .padding(horizontal = ThemeSpec.Space.xs)
-                            .width(1.dp)
-                            .height(20.dp)
-                            .background(ThemeSemantics.hairline),
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    // Keeps the bar readable over artwork and over rows that scroll beneath it.
+                    val fade = 72.dp.toPx()
+                    drawRect(
+                        Brush.verticalGradient(listOf(stage.copy(alpha = 0.85f), Color.Transparent), endY = fade),
+                        size = Size(size.width, fade),
                     )
+                }.padding(start = BarInset, top = BarTop, end = BarInset)
+                .height(BarHeight)
+                .glassPanel(CircleShape)
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val target = spans[focusedTitle ?: open ?: currentId]
+            val pillX = remember { Animatable(0f) }
+            val pillW = remember { Animatable(0f) }
+            LaunchedEffect(target) {
+                val (x, w) = target ?: (0f to 0f)
+                if (pillW.value == 0f || w == 0f) {
+                    pillX.snapTo(x)
+                    pillW.snapTo(w)
+                } else {
+                    launch { pillX.animateTo(x, ThemeSpec.Motion.tweenSlow()) }
+                    pillW.animateTo(w, ThemeSpec.Motion.tweenSlow())
                 }
-                group.forEach { item ->
-                    when (item) {
-                        is BarItem.Tab -> {
-                            BarTitle(
-                                stringResource(item.section.label),
-                                if (item.section ==
-                                    AppSection.SEARCH
-                                ) {
-                                    navIcon(item.section)
-                                } else {
-                                    null
-                                },
-                                selected = item.section == slot,
-                                anchor =
-                                    item.section == slot,
-                                onFocused = { open = null },
-                                onClick = { go(item.section) },
-                            )
+            }
+            val lit = focusedTitle != null
+            val litFill = ThemeSemantics.accentFill
+            val restFill = listOf(ThemeSemantics.signature.copy(alpha = 0.26f), ThemeSemantics.signature.copy(alpha = 0.10f))
+            Row(
+                Modifier
+                    .onGloballyPositioned { capsuleX = it.positionInRoot().x }
+                    .fillMaxHeight()
+                    .drawBehind {
+                        if (pillW.value > 0f) {
+                            val h = 32.dp.toPx()
+                            val topLeft = Offset(pillX.value, (size.height - h) / 2f)
+                            val pill = Size(pillW.value, h)
+                            val radius = CornerRadius(h / 2f)
+                            if (lit) {
+                                drawRoundRect(
+                                    Brush.verticalGradient(
+                                        litFill,
+                                        startY = topLeft.y,
+                                        endY = topLeft.y + h,
+                                    ),
+                                    topLeft,
+                                    pill,
+                                    radius,
+                                )
+                            } else {
+                                drawRoundRect(
+                                    Brush.verticalGradient(restFill, startY = topLeft.y, endY = topLeft.y + h),
+                                    topLeft,
+                                    pill,
+                                    radius,
+                                )
+                            }
                         }
-
-                        is BarItem.Folder -> {
-                            val inside = slot in item.children
-                            BarTitle(
-                                stringResource(item.label),
-                                null,
-                                selected = inside && promoted != slot,
-                                anchor = inside && promoted != slot,
-                                onFocused = {
-                                    open = item
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEach { item ->
+                    val id = item.id
+                    // The Sports and YouTube titles drop their own pages the way a folder drops its sections.
+                    val hasPanel =
+                        item.sections.size > 1 ||
+                            id == AppSection.YOUTUBE ||
+                            (id == AppSection.SPORTS && SportsNav.leagues.isNotEmpty())
+                    TopTitle(
+                        label = stringResource(item.label),
+                        icon = if (id == AppSection.SEARCH) navIcon(id) else null,
+                        selected = id == currentId,
+                        modifier =
+                            Modifier
+                                .then(if (id == currentId) Modifier.focusRequester(ShellChrome.barFocus) else Modifier)
+                                .onGloballyPositioned {
+                                    spans[id] = it.positionInParent().x to it.size.width.toFloat()
                                 },
-                                onClick = {
-                                    if (item.goesToFirst &&
-                                        !inside
-                                    ) {
-                                        go(item.children.first())
-                                    } else {
-                                        open = if (open == item) null else item
-                                    }
-                                },
-                            )
-                        }
-                    }
+                        onFocus = { focused ->
+                            if (focused) {
+                                focusedTitle = id
+                                open = if (browsing && hasPanel) id else null
+                            } else if (focusedTitle == id) {
+                                focusedTitle = null
+                            }
+                        },
+                        onClick = {
+                            if (hasPanel && slot in item.sections) {
+                                open = if (open == id) null else id
+                            } else {
+                                // The title itself is the whole board; a league is picked from the panel.
+                                if (id == AppSection.SPORTS) SportsNav.league = null
+                                go(id)
+                            }
+                        },
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
-            BarClock()
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
-            // One job per glyph: the person opens the profile picker; with no profiles yet the button is Settings.
-            if (hasProfiles) {
-                ScreenActionButton(R.drawable.ph_user, "Profiles") {
-                    com.carteltv.tv.data.preferences.Profiles.pickerShown = true
+            StatusCapsule(
+                showTemp = current != AppSection.HOME,
+                hasProfiles = hasProfiles,
+                settingsCurrent = settingsButtonCurrent,
+                onSettings = { go(AppSection.SETUP) },
+            )
+        }
+        // Gated on bar focus: a pick removes the focused title, and the parent title can be focused for a frame on
+        // the way back to the page, which would reopen its panel after the bar has already let go.
+        val panel = items.firstOrNull { it.id == open }?.takeIf { hasFocus }
+        if (panel != null) {
+            val (x, w) = spans[panel.id] ?: (0f to 0f)
+            val panelModifier =
+                Modifier
+                    .padding(top = ThemeSpec.Space.sm)
+                    .offset { IntOffset((capsuleX + x + w / 2f - BarPanelWidth.toPx() / 2f).roundToInt(), 0) }
+            if (panel.id == AppSection.SPORTS) {
+                SportsLeaguePanel(onBoard = slot == AppSection.SPORTS, modifier = panelModifier) {
+                    if (slot == AppSection.SPORTS) toPage() else go(AppSection.SPORTS)
+                }
+            } else if (panel.id == AppSection.YOUTUBE) {
+                YouTubePanel(onPage = slot == AppSection.YOUTUBE, modifier = panelModifier) {
+                    if (slot == AppSection.YOUTUBE) toPage() else go(AppSection.YOUTUBE)
                 }
             } else {
-                ScreenActionButton(
-                    navIcon(AppSection.SETUP),
-                    stringResource(AppSection.SETUP.label),
-                    modifier = if (settingsButtonCurrent) Modifier.focusRequester(ShellChrome.barFocus) else Modifier,
-                    selected = settingsButtonCurrent,
-                ) { go(AppSection.SETUP) }
-            }
-        }
-        open?.let { folder ->
-            Row(
-                Modifier
-                    .height(BarHeight)
-                    .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .padding(horizontal = ThemeSpec.Space.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-            ) {
-                folder.children.forEach { tab ->
-                    BarTitle(
-                        stringResource(tab.label),
-                        navIcon(tab),
-                        selected = tab == slot,
-                        anchor = false,
-                        onFocused = { },
-                        onClick = {
-                            open = null
-                            go(tab)
-                        },
-                    )
+                // On a Movies, Shows or Discover page the folder's panel also carries that page's picks.
+                val catalog =
+                    CatalogNav.active?.takeIf {
+                        slot in panel.sections && (slot == AppSection.MOVIES || slot == AppSection.TV || slot == AppSection.DISCOVER)
+                    }
+                val surprise = CatalogNav.surprise
+                BarPanel(panelModifier) {
+                    items(panel.sections, key = { it.name }) { tab ->
+                        BarRow(stringResource(tab.label), navIcon(tab), selected = tab == slot) {
+                            // From a title page the section's own row leads back to the section.
+                            if (tab == slot && SectionNav.tabOf(Nav.current) != null) toPage() else go(tab)
+                        }
+                    }
+                    if (catalog != null) catalogFilters(catalog, surprise) { toPage() }
                 }
             }
         }
     }
 }
 
-/**
- * One title: icon and label in a capsule pill. The current section rests on a raised glass pill; focus brightens
- * it and adds a focus ring, so the two never look alike when they sit on different titles.
- * [anchor] marks the title focus lands on when it enters the bar.
- */
+/** One title in the capsule. The sliding highlight behind it is the indicator, so only its ink changes here. */
 @Composable
-private fun BarTitle(
+private fun TopTitle(
     label: String,
     @DrawableRes icon: Int?,
     selected: Boolean,
-    anchor: Boolean,
-    onFocused: () -> Unit,
+    modifier: Modifier,
+    onFocus: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    LaunchedEffect(focused) { if (focused) onFocused() }
+    val ink by animateColorAsState(
+        when {
+            focused -> ThemeSemantics.textInverse
+            selected -> ThemeSemantics.textEmphatic
+            else -> ThemeSemantics.textSecondary
+        },
+        ThemeSpec.Motion.tweenMid(),
+        label = "topInk",
+    )
+    Box(
+        modifier
+            .onFocusChanged { onFocus(it.isFocused) }
+            .semantics { contentDescription = label }
+            .height(32.dp)
+            .clickableNoIndication(interaction, onClick)
+            .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) {
+            PhosphorIcon(icon, ink, 16.dp)
+        } else {
+            Text(
+                label,
+                fontSize = ThemeSpec.Type.micro,
+                fontFamily = ThemeSpec.Font.broadcast,
+                fontWeight = if (focused || selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = ink,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** Temperature (off Home), the time in the person's 12- or 24-hour choice, and the profile (or Settings) button. */
+@Composable
+private fun StatusCapsule(
+    showTemp: Boolean,
+    hasProfiles: Boolean,
+    settingsCurrent: Boolean,
+    onSettings: () -> Unit,
+) {
+    val now = rememberClock(30_000L)
+    val place = remember(AppPreferences.weatherLat, AppPreferences.weatherLon) { Place.current() }
+    var temp by remember(place) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(place) {
+        while (true) {
+            // Shared and cached with Home and Weather, so this adds no request of its own while they are fresh.
+            WeatherService.forecast(place.lat, place.lon)?.let { temp = it.now.tempC }
+            delay(AppPreferences.weatherRefreshMin * 60_000L)
+        }
+    }
+    val profile =
+        com.carteltv.tv.data.preferences.Profiles
+            .active()
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val label = stringResource(if (hasProfiles) R.string.nav_profiles else AppSection.SETUP.label)
+    // Tabular figures keep the digits from shifting as the minutes turn.
+    val figures = TextStyle(fontFeatureSettings = "tnum")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        // Home shows the weather in full just below, so the bar does not repeat it there.
+        temp?.takeIf { showTemp }?.let {
+            Text(
+                WeatherUnits.temp(it),
+                fontSize = ThemeSpec.Type.micro,
+                fontFamily = ThemeSpec.Font.broadcast,
+                color = ThemeSemantics.textSecondary,
+                style = figures,
+                maxLines = 1,
+            )
+        }
+        Text(
+            ClockFormat.time(now.time, AppPreferences.clock24),
+            fontSize = ThemeSpec.Type.micro,
+            fontFamily = ThemeSpec.Font.broadcast,
+            fontWeight = FontWeight.Bold,
+            color = ThemeSemantics.textEmphatic,
+            style = figures,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Box(
+            Modifier
+                .then(if (settingsCurrent) Modifier.focusRequester(ShellChrome.barFocus) else Modifier)
+                .size(30.dp)
+                .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact))
+                .clip(CircleShape)
+                .background(if (settingsCurrent) ThemeSemantics.accent else ThemeSemantics.textEmphatic.copy(alpha = 0.12f))
+                .border(2.dp, if (focused) ThemeSemantics.focusRing else Color.Transparent, CircleShape)
+                .semantics { contentDescription = label }
+                .clickableNoIndication(interaction) {
+                    if (hasProfiles) {
+                        com.carteltv.tv.data.preferences.Profiles.pickerShown = true
+                    } else {
+                        onSettings()
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hasProfiles) {
+                Text(profile?.emoji ?: "", fontSize = ThemeSpec.Type.label)
+            } else {
+                PhosphorIcon(
+                    navIcon(AppSection.SETUP),
+                    if (settingsCurrent) ThemeSemantics.textInverse else ThemeSemantics.textEmphatic,
+                    16.dp,
+                )
+            }
+        }
+    }
+}
+
+/** The panel under a title: a folder's sections, or the sports leagues. */
+@Composable
+private fun BarPanel(
+    modifier: Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    LazyColumn(
+        modifier
+            .width(BarPanelWidth)
+            .heightIn(max = 420.dp)
+            // The bar is outside the screen's blur source: the tint alone has to keep rows legible over artwork.
+            .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+            .padding(ThemeSpec.Space.xs),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+        content = content,
+    )
+}
+
+private val BarPanelWidth = 220.dp
+
+/** A hairline between the groups of a panel. */
+@Composable
+private fun BarRule() {
+    Box(
+        Modifier
+            .padding(horizontal = ThemeSpec.Space.lg)
+            .width(24.dp)
+            .height(1.dp)
+            .background(ThemeSemantics.hairline),
+    )
+}
+
+/**
+ * The On Demand row's catalog half, after the sections: the sort orders (Discover: the media kinds), then All genres
+ * and each genre the page offers. Only a pick off the default is marked, so the resting row lights the section alone.
+ */
+private fun LazyListScope.catalogFilters(
+    catalog: String,
+    surprise: (() -> Unit)?,
+    onPick: () -> Unit,
+) {
+    if (surprise != null) {
+        item(key = "surprise") {
+            BarRow(stringResource(R.string.catalog_surprise), null, selected = false) {
+                onPick()
+                surprise()
+            }
+        }
+        item(key = "surprise-rule") { BarRule() }
+    }
+    item(key = "sort-rule") { BarRule() }
+    if (catalog == CatalogNav.DISCOVER) {
+        items(CatalogMedia.entries, key = { "media:${it.name}" }) { m ->
+            BarRow(stringResource(m.label), null, selected = m != CatalogMedia.MIXED && CatalogNav.filterFor(catalog).media == m) {
+                CatalogNav.update(catalog) { it.copy(media = m) }
+                onPick()
+            }
+        }
+    } else {
+        items(CatalogSort.entries, key = { "sort:${it.name}" }) { s ->
+            BarRow(stringResource(s.label), null, selected = s != CatalogSort.NEWEST && CatalogNav.filterFor(catalog).sort == s) {
+                CatalogNav.update(catalog) { it.copy(sort = s) }
+                onPick()
+            }
+        }
+    }
+    if (CatalogNav.genres.isEmpty()) return
+    item(key = "genre-rule") { BarRule() }
+    item(key = "genre:all") {
+        BarRow(stringResource(R.string.catalog_all_genres), null, selected = false) {
+            CatalogNav.update(catalog) { it.copy(genre = null) }
+            onPick()
+        }
+    }
+    items(CatalogNav.genres, key = { "genre:$it" }) { g ->
+        BarRow(g, null, selected = CatalogNav.filterFor(catalog).genre == g) {
+            CatalogNav.update(catalog) { it.copy(genre = g) }
+            onPick()
+        }
+    }
+}
+
+/** The Sports title's panel: every league on the board with its crest, then the league picker. */
+@Composable
+private fun SportsLeaguePanel(
+    onBoard: Boolean,
+    modifier: Modifier,
+    onPick: () -> Unit,
+) {
+    BarPanel(modifier) {
+        item(key = "all") {
+            BarRow(stringResource(R.string.sports_all), null, selected = onBoard && SportsNav.league == null) {
+                SportsNav.league = null
+                onPick()
+            }
+        }
+        items(SportsNav.leagues, key = { it.key }) { lg ->
+            BarRow(lg.label, null, selected = onBoard && SportsNav.league == lg.key, logo = lg.logo) {
+                SportsNav.league = lg.key
+                onPick()
+            }
+        }
+        item(key = "rule") { BarRule() }
+        item(key = "manage") {
+            BarRow(stringResource(R.string.sports_leagues), null, selected = false) {
+                SportsNav.manageRequested = true
+                onPick()
+            }
+        }
+    }
+}
+
+/** The YouTube title's panel: its pages, then its account. */
+@Composable
+private fun YouTubePanel(
+    onPage: Boolean,
+    modifier: Modifier,
+    onPick: () -> Unit,
+) {
+    val signedIn = remember { YouTubeSession.signedIn() }
+    BarPanel(modifier) {
+        items(YouTubeSection.entries, key = { it.name }) { section ->
+            if (section == YouTubeSection.ACCOUNT) BarRule()
+            val label =
+                when {
+                    section == YouTubeSection.ACCOUNT && signedIn -> {
+                        stringResource(R.string.youtube_sign_out)
+                    }
+
+                    section == YouTubeSection.SUBS && YouTubeNav.unseenSubs > 0 -> {
+                        "${stringResource(section.labelRes)} (${YouTubeNav.unseenSubs})"
+                    }
+
+                    else -> {
+                        stringResource(section.labelRes)
+                    }
+                }
+            BarRow(label, null, selected = onPage && YouTubeNav.current == section) {
+                YouTubeNav.request = section
+                onPick()
+            }
+        }
+    }
+}
+
+/**
+ * One panel row: icon and label in a capsule pill. The current entry rests on an accent pill; focus turns it
+ * white and adds a ring, so the two never look alike when they sit on different rows.
+ */
+@Composable
+private fun BarRow(
+    label: String,
+    @DrawableRes icon: Int?,
+    selected: Boolean,
+    logo: String? = null,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val scale = focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed = pressed)
     val spec = tween<Color>(ThemeSpec.Motion.DUR_MID, easing = ThemeSpec.Motion.easeEnter)
@@ -403,21 +753,24 @@ private fun BarTitle(
     )
     Row(
         Modifier
-            .then(if (anchor) Modifier.focusRequester(ShellChrome.barFocus) else Modifier)
-            .height(48.dp)
+            .fillMaxWidth()
+            .semantics { contentDescription = label }
+            .height(40.dp)
             .focusLift(scale)
             .clip(CircleShape)
             .background(pill)
             .focusRing(focused, CircleShape)
             .clickableNoIndication(interaction, onClick)
-            .padding(horizontal = ThemeSpec.Space.lg),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs + 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
     ) {
-        icon?.let { PhosphorIcon(it, ink, 20.dp) }
+        icon?.let { PhosphorIcon(it, ink, 18.dp) }
+        // A crest keeps its own colours; it is the league's mark, not a glyph to tint.
+        logo?.let { AsyncImage(model = it, contentDescription = null, modifier = Modifier.size(22.dp)) }
         Text(
             label,
-            fontSize = ThemeSpec.Type.body,
+            fontSize = ThemeSpec.Type.label,
             fontFamily = ThemeSpec.Font.broadcast,
             fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Normal,
             color = ink,
@@ -457,12 +810,16 @@ internal fun navSlot(tab: AppSection): AppSection = if (tab == AppSection.GUIDE)
 internal fun streamingApps(apps: List<LauncherApp>): List<LauncherApp> {
     val hidden = AppPreferences.hiddenApps()
     val launchCounts = AppPreferences.launchCounts()
+    val favourites = AppPreferences.favouriteApps().withIndex().associate { it.value to it.index }
     return apps
         .filter { it.packageName !in hidden }
         .filter { app ->
             val hay = (app.label + " " + app.packageName).lowercase()
             STREAMING_HINTS.any { it in hay }
-        }.sortedByDescending { launchCounts[it.packageName] ?: 0 }
+        }.sortedWith(
+            compareBy<LauncherApp> { favourites[it.packageName] ?: Int.MAX_VALUE }
+                .thenByDescending { launchCounts[it.packageName] ?: 0 },
+        )
 }
 
 internal fun navIcon(tab: AppSection): Int =
@@ -477,52 +834,9 @@ internal fun navIcon(tab: AppSection): Int =
         AppSection.TV -> R.drawable.ph_monitor_play
         AppSection.LIBRARY -> R.drawable.ph_bookmark_simple
         AppSection.DISCOVER -> R.drawable.ph_magnifying_glass
-        AppSection.SHELVES -> R.drawable.ph_stack
         AppSection.YOUTUBE -> R.drawable.ph_youtube_logo
         AppSection.YOUTUBEMUSIC -> R.drawable.ph_music_notes
         AppSection.RECENTS -> R.drawable.ph_clock_counter_clockwise
         AppSection.SEARCH -> R.drawable.ph_magnifying_glass
         AppSection.SETUP -> R.drawable.ph_gear_six
     }
-
-/** A real masthead action: large enough for the remote, labelled for accessibility, and visibly focused. */
-@Composable
-internal fun ScreenActionButton(
-    @DrawableRes icon: Int,
-    label: String,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    // The app's one control language: a glass capsule at rest, the accent while its section is current (as the
-    // bar's pills are), the white key light under focus.
-    Box(
-        modifier
-            .size(48.dp)
-            .semantics { contentDescription = label }
-            .controlSurface(focused, selected, pressed)
-            .clickableNoIndication(interaction, onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        PhosphorIcon(icon, ThemeSemantics.controlInk(focused, selected), 22.dp)
-    }
-}
-
-/** The time of day at the bar's end, beside Profiles or Settings, in the person's 12- or 24-hour choice. */
-@Composable
-private fun BarClock() {
-    val now = rememberClock(30_000L)
-    Text(
-        ClockFormat.time(now.time, AppPreferences.clock24),
-        fontSize = ThemeSpec.Type.meta,
-        fontFamily = ThemeSpec.Font.broadcast,
-        fontWeight = FontWeight.Bold,
-        color = ThemeSemantics.textSecondary,
-        // Tabular figures keep the digits from shifting as the minutes turn.
-        style = TextStyle(fontFeatureSettings = "tnum"),
-        maxLines = 1,
-    )
-}

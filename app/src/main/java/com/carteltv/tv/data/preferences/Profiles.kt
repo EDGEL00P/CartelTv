@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.launch
 import com.carteltv.tv.data.network.HttpSupport
 
@@ -163,7 +162,7 @@ object Profiles {
     fun attach(app: Application) {
         app.registerActivityLifecycleCallbacks(object :
             android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: android.app.Activity) { resumed++; ensureTicker(app) }
+            override fun onActivityResumed(a: android.app.Activity) { resumed++; ensureTicker() }
             override fun onActivityPaused(a: android.app.Activity) { resumed = (resumed - 1).coerceAtLeast(0) }
             override fun onActivityCreated(a: android.app.Activity, b: Bundle?) {}
             override fun onActivityStarted(a: android.app.Activity) {}
@@ -175,7 +174,7 @@ object Profiles {
 
     private var ticking = false
 
-    private fun ensureTicker(app: Application) {
+    private fun ensureTicker() {
         if (ticking) return
         ticking = true
         com.carteltv.tv.AppScope.io.launch {

@@ -14,7 +14,6 @@ object SystemCaptions {
         /** Language code of the system caption locale, or null when the system has none set. */
         val locale: String? = null,
         val fontScale: Float = 1f,
-        val style: CaptioningManager.CaptionStyle? = null,
     )
 
     fun defaults(context: Context): Defaults {
@@ -23,7 +22,6 @@ object SystemCaptions {
             enabled = cm.isEnabled,
             locale = cm.locale?.language,
             fontScale = cm.fontScale,
-            style = runCatching { cm.userStyle }.getOrNull(),
         )
     }
 

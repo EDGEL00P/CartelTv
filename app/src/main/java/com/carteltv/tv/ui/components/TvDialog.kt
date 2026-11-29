@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +53,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
-import com.carteltv.tv.ui.nav.ShellChrome
+import com.carteltv.tv.R
 import com.carteltv.tv.ui.nav.cardSurface
 import com.carteltv.tv.ui.theme.controlSurface
 import com.carteltv.tv.ui.theme.ThemeSemantics
@@ -77,7 +78,7 @@ class TvMenuSpec(
     override val title: String,
     override val message: String?,
     val items: List<String>,
-    val cancelLabel: String,
+    val cancelLabel: String?,
     override val onCancel: (() -> Unit)?,
     val onPick: (Int) -> Unit,
 ) : TvDialogSpec
@@ -85,8 +86,8 @@ class TvMenuSpec(
 class TvConfirmSpec(
     override val title: String,
     override val message: String?,
-    val confirmLabel: String,
-    val cancelLabel: String,
+    val confirmLabel: String?,
+    val cancelLabel: String?,
     val destructive: Boolean,
     override val onCancel: (() -> Unit)?,
     val onConfirm: () -> Unit,
@@ -97,8 +98,8 @@ class TvInputSpec(
     override val message: String?,
     val initial: String,
     val hint: String,
-    val confirmLabel: String,
-    val cancelLabel: String,
+    val confirmLabel: String?,
+    val cancelLabel: String?,
     val extraLabel: String?,
     val onExtra: (() -> Unit)?,
     override val onCancel: (() -> Unit)?,
@@ -110,8 +111,8 @@ class TvChoiceSpec(
     override val message: String?,
     val items: List<String>,
     val selected: Set<Int>,
-    val confirmLabel: String,
-    val cancelLabel: String,
+    val confirmLabel: String?,
+    val cancelLabel: String?,
     override val onCancel: (() -> Unit)?,
     val onSave: (Set<Int>) -> Unit,
 ) : TvDialogSpec
@@ -119,7 +120,7 @@ class TvChoiceSpec(
 class TvInfoSpec(
     override val title: String,
     override val message: String?,
-    val okLabel: String,
+    val okLabel: String?,
 ) : TvDialogSpec {
     override val onCancel: (() -> Unit)? = null
 }
@@ -138,7 +139,7 @@ object TvDialogs {
         title: String,
         items: List<String>,
         message: String? = null,
-        cancelLabel: String = "Cancel",
+        cancelLabel: String? = null,
         onCancel: (() -> Unit)? = null,
         onPick: (Int) -> Unit,
     ) {
@@ -148,9 +149,9 @@ object TvDialogs {
     fun confirm(
         title: String,
         message: String? = null,
-        confirmLabel: String = "OK",
+        confirmLabel: String? = null,
         destructive: Boolean = false,
-        cancelLabel: String = "Cancel",
+        cancelLabel: String? = null,
         onCancel: (() -> Unit)? = null,
         onConfirm: () -> Unit,
     ) {
@@ -162,8 +163,8 @@ object TvDialogs {
         initial: String = "",
         hint: String = "",
         message: String? = null,
-        confirmLabel: String = "Save",
-        cancelLabel: String = "Cancel",
+        confirmLabel: String? = null,
+        cancelLabel: String? = null,
         extraLabel: String? = null,
         onExtra: (() -> Unit)? = null,
         onCancel: (() -> Unit)? = null,
@@ -177,8 +178,8 @@ object TvDialogs {
         items: List<String>,
         selected: Set<Int>,
         message: String? = null,
-        confirmLabel: String = "Save",
-        cancelLabel: String = "Cancel",
+        confirmLabel: String? = null,
+        cancelLabel: String? = null,
         onCancel: (() -> Unit)? = null,
         onSave: (Set<Int>) -> Unit,
     ) {
@@ -188,7 +189,7 @@ object TvDialogs {
     fun info(
         title: String,
         message: String?,
-        okLabel: String = "OK",
+        okLabel: String? = null,
     ) {
         current = TvInfoSpec(title, message, okLabel)
     }
@@ -293,7 +294,8 @@ fun TvDialogHost() {
                     .trapFocus()
                     .widthIn(max = 680.dp)
                     .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .padding(ThemeSpec.Space.lg),
+                    // Wide enough at the sides that a full-width row's focus lift stays inside the pane.
+                    .padding(horizontal = ThemeSpec.Space.xl, vertical = ThemeSpec.Space.lg),
                 verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
             ) {
                 Text(
@@ -342,7 +344,7 @@ private fun MenuBody(
             }
         }
     }
-    DialogAction(spec.cancelLabel, Emphasis.Quiet, selected = sel == spec.items.size) { TvDialogs.cancel() }
+    DialogAction(spec.cancelLabel ?: stringResource(R.string.common_cancel), Emphasis.Quiet, selected = sel == spec.items.size) { TvDialogs.cancel() }
 }
 
 @Composable
@@ -352,20 +354,20 @@ private fun ConfirmBody(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
         DialogAction(
-            spec.confirmLabel,
+            spec.confirmLabel ?: stringResource(R.string.common_ok),
             if (spec.destructive) Emphasis.Danger else Emphasis.Primary,
             selected = sel == 0,
         ) {
             TvDialogs.close()
             spec.onConfirm()
         }
-        DialogAction(spec.cancelLabel, Emphasis.Quiet, selected = sel == 1) { TvDialogs.cancel() }
+        DialogAction(spec.cancelLabel ?: stringResource(R.string.common_cancel), Emphasis.Quiet, selected = sel == 1) { TvDialogs.cancel() }
     }
 }
 
 @Composable
 private fun InfoBody(spec: TvInfoSpec) {
-    DialogAction(spec.okLabel, Emphasis.Primary, selected = true) { TvDialogs.close() }
+    DialogAction(spec.okLabel ?: stringResource(R.string.common_ok), Emphasis.Primary, selected = true) { TvDialogs.close() }
 }
 
 /**
@@ -387,6 +389,8 @@ fun TvTextField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val self = remember { Any() }
+    val thisField = stringResource(R.string.phone_this_field)
+    val pillLabel = phoneLabel.takeIf { LocalPhonePill.current }
     val shape = RoundedCornerShape(ThemeSpec.Card.corner)
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -417,7 +421,7 @@ fun TvTextField(
                 .fillMaxWidth()
                 .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
                 // A single-line field swallows Up/Down to move its caret, which traps the remote once the
-                // keyboard is closed. They leave the field instead; Up past the top of a page reaches the bar.
+                // keyboard is closed. They leave the field instead.
                 .onPreviewKeyEvent { ev ->
                     val ok = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
                     if (ok && ev.type == KeyEventType.KeyUp) {
@@ -433,9 +437,7 @@ fun TvTextField(
                         }
                         Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
                         Key.DirectionUp -> {
-                            // Entering the bar lands on the current section, never whichever title sits geometrically above.
                             focusManager.moveFocus(FocusDirection.Up)
-                            if ((focused || ShellChrome.barFocused) && TvDialogs.current == null) ShellChrome.barFocus.tryFocus()
                             true
                         }
                         else -> false
@@ -443,8 +445,8 @@ fun TvTextField(
                 }.onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused && !keyboardOnFocus) keyboard?.hide()
-                    if (phoneLabel == null) return@onFocusChanged
-                    if (it.isFocused) PhoneTyping.enter(self, phoneLabel.ifBlank { "this field" }) else PhoneTyping.leave(self)
+                    if (pillLabel == null) return@onFocusChanged
+                    if (it.isFocused) PhoneTyping.enter(self, pillLabel.ifBlank { thisField }) else PhoneTyping.leave(self)
                 }.clip(shape)
                 .background(if (focused) ThemeSemantics.surfaceFocus else ThemeSemantics.surfaceRaised)
                 .focusRing(focused, shape, idle = ThemeSemantics.hairline)
@@ -470,8 +472,8 @@ private fun InputBody(spec: TvInputSpec) {
         requester = field,
     )
     Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-        DialogAction(spec.confirmLabel, Emphasis.Primary) { submit() }
-        DialogAction(spec.cancelLabel, Emphasis.Quiet) { TvDialogs.cancel() }
+        DialogAction(spec.confirmLabel ?: stringResource(R.string.common_save), Emphasis.Primary) { submit() }
+        DialogAction(spec.cancelLabel ?: stringResource(R.string.common_cancel), Emphasis.Quiet) { TvDialogs.cancel() }
         if (spec.extraLabel != null) {
             DialogAction(spec.extraLabel, Emphasis.Quiet) {
                 TvDialogs.close()
@@ -500,11 +502,11 @@ private fun ChoiceBody(spec: TvChoiceSpec) {
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-        DialogAction(spec.confirmLabel, Emphasis.Primary) {
+        DialogAction(spec.confirmLabel ?: stringResource(R.string.common_save), Emphasis.Primary) {
             TvDialogs.close()
             spec.onSave(picked.indices.filter { picked[it] }.toSet())
         }
-        DialogAction(spec.cancelLabel, Emphasis.Quiet) { TvDialogs.cancel() }
+        DialogAction(spec.cancelLabel ?: stringResource(R.string.common_cancel), Emphasis.Quiet) { TvDialogs.cancel() }
     }
 }
 

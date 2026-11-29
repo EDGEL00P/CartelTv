@@ -5,7 +5,6 @@ import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -102,7 +101,7 @@ object ReleaseUpdater {
     var feedUrl: String = ""
 
     /** Check the feed for a newer release. */
-    suspend fun check(ctx: Context): Release? = withContext(Dispatchers.IO) {
+    suspend fun check(): Release? = withContext(Dispatchers.IO) {
         if (feedUrl.isBlank()) {
             status = "No update feed configured"
             return@withContext null
@@ -159,7 +158,11 @@ object ReleaseUpdater {
             latest = null
             status = "Up to date"
             null
-        }.onFailure { status = "Check failed: ${it.message}" }.getOrNull()
+        }.onFailure {
+            // HttpURLConnection reports a 404 as the bare URL, which is not a message.
+            val reason = if (it is java.io.FileNotFoundException) "no published release found" else it.message
+            status = "Check failed: $reason"
+        }.getOrNull()
     }
 
     /** Download the APK via system DownloadManager. */

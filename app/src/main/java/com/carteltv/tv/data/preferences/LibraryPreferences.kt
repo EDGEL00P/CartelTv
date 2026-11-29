@@ -61,8 +61,6 @@ class LibraryPreferences(
 
     fun has(id: String): Boolean = read().any { it.id == id }
 
-    fun isType(type: String): Boolean = read().any { it.type == type }
-
     fun add(entry: Entry): Boolean {
         val cur = read()
         if (cur.any { it.id == entry.id }) return false
@@ -82,11 +80,6 @@ class LibraryPreferences(
     /** Adds when absent, removes when saved; returns the new saved state. */
     fun toggle(entry: Entry): Boolean =
         if (has(entry.id)) { remove(entry.id); false } else { add(entry); true }
-
-    fun clear() {
-        read().forEach { mirrorFav(it.id, add = false) }
-        write(emptyList())
-    }
 
     private fun mirrorFav(id: String, add: Boolean) {
         val cur = (sp.getStringSet("favs", emptySet()) ?: emptySet()).toMutableSet()

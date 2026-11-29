@@ -14,7 +14,7 @@ object BroadcastThemePreferences {
 
     fun selectedId(context: Context): Flow<String> =
         context.applicationContext.broadcastThemeDataStore.data.map { preferences ->
-            preferences[selectedThemeId] ?: "espn"
+            preferences[selectedThemeId] ?: "seasonal"
         }
 
     suspend fun setSelectedId(context: Context, id: String) {

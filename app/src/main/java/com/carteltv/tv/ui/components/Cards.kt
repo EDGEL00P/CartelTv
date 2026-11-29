@@ -1,4 +1,5 @@
 package com.carteltv.tv.ui.components
+
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -20,12 +21,13 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,8 +42,11 @@ import com.carteltv.tv.ui.nav.cardSurface
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.util.TextRegex
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -131,33 +136,36 @@ fun rememberClock(periodMs: Long = 10_000L): Date {
     return now
 }
 
-/** Shared time-of-day formatting. ThreadLocal formatters avoid per-call allocation and are thread-safe. */
+/** Shared time-of-day formatting in the device's zone. DateTimeFormatter is immutable, so one instance serves every thread. */
 object ClockFormat {
-    private val time24 = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    private val time12 = ThreadLocal.withInitial { SimpleDateFormat("h:mm a", Locale.getDefault()) }
-    private val hour24 = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    private val hour12 = ThreadLocal.withInitial { SimpleDateFormat("h a", Locale.getDefault()) }
-    private val dayTime24 = ThreadLocal.withInitial { SimpleDateFormat("EEE HH:mm", Locale.getDefault()) }
-    private val dayTime12 = ThreadLocal.withInitial { SimpleDateFormat("EEE h:mm a", Locale.getDefault()) }
-    private val mediumDateFormat = ThreadLocal.withInitial { SimpleDateFormat("EEE d MMM", Locale.getDefault()) }
+    private fun pattern(p: String) = DateTimeFormatter.ofPattern(p, Locale.getDefault())
+
+    private val time24 = pattern("HH:mm")
+    private val time12 = pattern("h:mm a")
+    private val hour12 = pattern("h a")
+    private val dayTime24 = pattern("EEE HH:mm")
+    private val dayTime12 = pattern("EEE h:mm a")
+    private val mediumDateFormat = pattern("EEE d MMM")
+
+    private fun DateTimeFormatter.at(ms: Long): String = format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 
     fun time(
         ms: Long,
         clock24: Boolean,
-    ): String = (if (clock24) time24.get() else time12.get()).format(Date(ms))
+    ): String = (if (clock24) time24 else time12).at(ms)
 
     /** Hour-only label — "15:00" / "3 PM" — for a column of hours. */
     fun hour(
         ms: Long,
         clock24: Boolean,
-    ): String = (if (clock24) hour24.get() else hour12.get()).format(Date(ms))
+    ): String = (if (clock24) time24 else hour12).at(ms)
 
     fun dayTime(
         ms: Long,
         clock24: Boolean,
-    ): String = (if (clock24) dayTime24.get() else dayTime12.get()).format(Date(ms))
+    ): String = (if (clock24) dayTime24 else dayTime12).at(ms)
 
-    fun dateMedium(ms: Long): String = mediumDateFormat.get().format(Date(ms))
+    fun dateMedium(ms: Long): String = mediumDateFormat.at(ms)
 }
 
 /** What a focused card tells the screen above it (e.g. the Home hero). */
@@ -174,9 +182,35 @@ data class TitleFocus(
 /** Provided by screens that want to follow card focus; null elsewhere. */
 val LocalTitleFocus = staticCompositionLocalOf<((TitleFocus?) -> Unit)?> { null }
 
+/** Up to two initials from the words of [title] that start with a letter or digit ("Breaking Bad" -> "BB"). */
+internal fun monogram(title: String): String =
+    title
+        .split(' ', '\t', '\n')
+        .mapNotNull { word -> word.firstOrNull()?.takeIf(Char::isLetterOrDigit) }
+        .take(2)
+        .joinToString("") { it.uppercase() }
+
 /**
- * Card artwork with a quiet ground while loading, a crossfade on arrival, and a readable title
- * fallback when art is missing or the source fails, so no tile is ever a blank rectangle.
+ * The wash behind a monogram: the active preset's signature or accent, mixed into [ground] by an
+ * amount fixed per title. Every artless card stays inside the preset's palette and repaints with it,
+ * while neighbours still differ, and a title keeps the same tone across launches and rows.
+ */
+internal fun monogramWash(
+    title: String,
+    ground: Color,
+    signature: Color,
+    accent: Color,
+): Color {
+    val bucket = (title.hashCode() and 0x7fffffff) % 6
+    val tone = if (bucket % 2 == 0) signature else accent
+    return lerp(ground, tone, 0.18f + 0.09f * (bucket / 2))
+}
+
+/**
+ * Card artwork with a quiet ground while loading, a crossfade on arrival, and a monogram when art
+ * is missing or the source fails, so no tile is ever a blank rectangle. The monogram sits on a
+ * diagonal wash of the active preset's tones (see [monogramWash]), set flush-left in the Swiss manner,
+ * so a row of artless cards reads as generated key art, not empty slots. It stands in for the art, not the caption: callers already print the title.
  * Fills its parent; call from a clipped Box.
  */
 @Composable
@@ -185,6 +219,8 @@ fun CardArtwork(
     title: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    onFailed: () -> Unit = {},
+    alignment: Alignment = Alignment.Center,
 ) {
     var failed by remember(url) { mutableStateOf(false) }
     Box(modifier) {
@@ -194,16 +230,48 @@ fun CardArtwork(
             ),
         )
         if (url.isNullOrBlank() || failed) {
-            Box(Modifier.fillMaxSize().padding(ThemeSpec.Space.xl), contentAlignment = Alignment.Center) {
+            val ground = ThemeSemantics.mediaInk
+            BoxWithConstraints(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        0f to monogramWash(title, ground, ThemeSemantics.signature, ThemeSemantics.accent),
+                        1f to ground,
+                    ),
+                ),
+            ) {
+                // Swiss layout: one accent rule as the grid mark top-left, initials set flush-left on the
+                // bottom margin at half the short side, tracked tight like a display face. A hero-wide frame sets
+                // its own title over the bottom-left, so there the initials move to the top-right corner.
+                val inset = ThemeSpec.Space.lg
+                val wide = maxWidth > maxHeight * 2
+                val size =
+                    with(LocalDensity.current) { (minOf(maxWidth, maxHeight) * 0.5f).toSp() }
+                        .value
+                        .coerceIn(ThemeSpec.Type.cardTitle.value, 112f)
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(inset)
+                        .width(ThemeSpec.Space.lg * 2)
+                        .height(3.dp)
+                        .background(ThemeSemantics.accent),
+                )
                 Text(
-                    title,
-                    fontSize = ThemeSpec.Type.cardTitle,
-                    fontFamily = ThemeSpec.Font.broadcast,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ThemeSemantics.onMediaMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    monogram(title),
+                    modifier =
+                        if (wide) {
+                            Modifier.align(Alignment.TopEnd).padding(top = inset, end = inset)
+                        } else {
+                            Modifier.align(Alignment.BottomStart).padding(start = inset, bottom = inset * 0.5f)
+                        },
+                    fontSize = size.sp,
+                    lineHeight = size.sp,
+                    fontFamily = ThemeSpec.Font.display,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.04f * size).sp,
+                    color = ThemeSemantics.onMedia.copy(alpha = 0.86f),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         } else {
@@ -216,7 +284,11 @@ fun CardArtwork(
                         .build(),
                 contentDescription = title,
                 contentScale = contentScale,
-                onState = { state -> failed = state is AsyncImagePainter.State.Error },
+                alignment = alignment,
+                onState = { state ->
+                    failed = state is AsyncImagePainter.State.Error
+                    if (failed) onFailed()
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -239,6 +311,8 @@ fun PosterCard(
     badge: String? = null,
     modifier: Modifier = Modifier,
     captionOnFocus: Boolean = true,
+    /** The card's focus lift; the default is the compact row lift, browse rails pass the poster's. */
+    lift: Float = ThemeSpec.Focus.liftCompact,
     /** False where the caller writes the title beneath the tile, so it is not said twice. */
     titled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
@@ -271,7 +345,7 @@ fun PosterCard(
             modifier
                 .width(width)
                 .height(height)
-                .cardSurface(focused, pressed = pressed)
+                .cardSurface(focused, lift = lift, pressed = pressed)
                 .focusZLift(focused)
                 .then(clickMod),
     ) {
@@ -511,35 +585,8 @@ fun PosterTile(
                 ),
         ) {
             CardArtwork(imageUrl, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            badge?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    it,
-                    fontSize = ThemeSpec.Type.label,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = ThemeSpec.Font.broadcast,
-                    color = onAccent(ThemeSemantics.accent),
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .padding(ThemeSpec.Space.sm)
-                            .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                            .background(ThemeSemantics.accent)
-                            .padding(horizontal = ThemeSpec.Space.sm, vertical = ThemeSpec.Space.xs),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-            if (progress > 0f) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(ThemeSemantics.progressTrack),
-                ) {
-                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(ThemeSemantics.accent))
-                }
-            }
+            badge?.takeIf { it.isNotBlank() }?.let { TileBadge(it, Modifier.align(Alignment.TopStart)) }
+            if (progress > 0f) TileProgress(progress, Modifier.align(Alignment.BottomStart))
         }
         // The reveal: the focused-card caption. Only the focused tile names itself, so a
         // row at rest is pure poster art.
@@ -580,17 +627,52 @@ fun PosterTile(
     }
 }
 
-/** Provider names arrive as "[EN] DISNEY": drop the bracket tag and sentence-case the shouting. */
+/** The accent tag a tile's art carries in its top corner (a rating, a kind). */
+@Composable
+private fun TileBadge(
+    text: String,
+    modifier: Modifier,
+) {
+    Text(
+        text,
+        fontSize = ThemeSpec.Type.label,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = ThemeSpec.Font.broadcast,
+        color = onAccent(ThemeSemantics.accent),
+        modifier =
+            modifier
+                .padding(ThemeSpec.Space.sm)
+                .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
+                .background(ThemeSemantics.accent)
+                .padding(horizontal = ThemeSpec.Space.sm, vertical = ThemeSpec.Space.xs),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Resume progress along the foot of a tile's art. */
+@Composable
+private fun TileProgress(
+    progress: Float,
+    modifier: Modifier,
+) {
+    Box(modifier.fillMaxWidth().height(3.dp).background(ThemeSemantics.progressTrack)) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(ThemeSemantics.accent))
+    }
+}
+
+/** Provider names arrive as "[EN] DISNEY" or "EN| DISNEY": drop the tag and sentence-case the shouting. */
 internal fun tidyRailTitle(raw: String): String {
     val t =
         raw
             .replace(LEADING_BRACKET_TAG, "")
-            .replace(WHITESPACE_RUN, " ")
+            .replace(TextRegex.WHITESPACE, " ")
             .trim()
             .ifEmpty { raw }
     if (t.any { it.isLowerCase() }) return t
     return t.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 }
 
-private val LEADING_BRACKET_TAG = Regex("^\\s*\\[[^\\]]*\\]\\s*")
-private val WHITESPACE_RUN = Regex("\\s+")
+/** The tags providers prefix names with: "[EN]", "|EN|", "EN |", "EN:", and "EN - " for known language codes only. */
+private val LEADING_BRACKET_TAG =
+    Regex("^\\s*(?:\\[[^\\]]*\\]|\\|[^|]*\\||[A-Z]{2,3}\\s*[|:]|(?:EN|UK|US|FR|DE|ES|IT|NL|PT|AR)\\s+-\\s)\\s*")

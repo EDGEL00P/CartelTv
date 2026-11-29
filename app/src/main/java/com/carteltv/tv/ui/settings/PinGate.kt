@@ -1,12 +1,15 @@
 package com.carteltv.tv.ui.settings
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 
+import com.carteltv.tv.ui.components.dismissScrim
+import com.carteltv.tv.ui.components.swallowTaps
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.tv.material3.Text
@@ -26,12 +29,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.catalog.ActionButton
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.nav.cardSurface
 
@@ -114,7 +115,7 @@ fun PinGate(
                     else -> false
                 }
             }
-            .clickableTv(hoverEffect = false, showHand = false) { onCancel() },
+            .dismissScrim { onCancel() },
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -124,14 +125,14 @@ fun PinGate(
                 .background(ThemeSemantics.surfaceModal)
                 .glassLight()
                 .border(1.dp, if (error) ThemeSemantics.danger else ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                .clickableTv(hoverEffect = false, showHand = false) { }
+                .swallowTaps()
                 .padding(ThemeSpec.Space.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("•  •  •", fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(
-                "Parent PIN · $title",
+                stringResource(R.string.settings_parent_pin, title),
                 fontSize = ThemeSpec.Type.body,
                 fontWeight = FontWeight.Bold,
                 color = if (error) ThemeSemantics.danger else ThemeSemantics.textEmphatic,
@@ -140,8 +141,8 @@ fun PinGate(
             Spacer(Modifier.height(ThemeSpec.Space.xs))
             Text(
                 if (error) {
-                    if (lockSec > 0) "Too many attempts. Try again in ${lockSec} s" else "Incorrect PIN"
-                } else "Enter PIN",
+                    if (lockSec > 0) stringResource(R.string.settings_too_many_attempts_try_again_in, lockSec) else stringResource(R.string.settings_incorrect_pin)
+                } else stringResource(R.string.settings_enter_pin),
                 fontSize = ThemeSpec.Type.label,
                 color = if (error) ThemeSemantics.danger else ThemeSemantics.textSecondary,
             )
@@ -156,8 +157,8 @@ fun PinGate(
             )
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-                ActionButton("Cancel", filled = false) { onCancel() }
-                ActionButton("Enter", filled = true) { submit() }
+                ActionButton(stringResource(R.string.common_cancel), filled = false) { onCancel() }
+                ActionButton(stringResource(R.string.settings_enter), filled = true) { submit() }
             }
         }
     }

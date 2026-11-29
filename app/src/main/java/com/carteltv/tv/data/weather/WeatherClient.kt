@@ -25,8 +25,9 @@ class WeatherClient : WeatherSource {
         val air: AirQuality? = null,
         /** Open-Meteo's live offset for this location, including its current daylight-saving state. */
         val utcOffsetSec: Int = 0,
-        /** The WMO weather code; [Sky.describe] names it and [Sky.of] picks the matching art. */
+        /** The WMO weather code; [Sky.describeRes] names it and [Sky.of] picks the matching art. */
         val code: Int = 3,
+        val fetchedAtMs: Long = System.currentTimeMillis(),
     ) {
         val sky: Sky get() = Sky.of(code)
     }
@@ -78,3 +79,4 @@ class WeatherClient : WeatherSource {
         }
     }
 }
+

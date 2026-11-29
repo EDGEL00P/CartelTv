@@ -1,5 +1,8 @@
 package com.carteltv.tv.data.weather
 
+import androidx.annotation.StringRes
+import com.carteltv.tv.R
+
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -27,7 +30,7 @@ object SunMoonTimes {
     )
 
     data class MoonDay(
-        val phaseDeg: Double, val illumination: Double, val ageDays: Double, val name: String,
+        val phaseDeg: Double, val illumination: Double, val ageDays: Double, @StringRes val nameRes: Int,
         val moonrise: Int?, val moonset: Int?, val altNowDeg: Double, val nextFullMs: Long, val nextNewMs: Long,
         val springTides: Boolean, val waxing: Boolean,
     )
@@ -159,7 +162,7 @@ object SunMoonTimes {
         val toNew = nextPhase(nowMs, 0.0)
         val nearSyzygy = minOf(abs(d - 180.0), if (d > 180) 360 - d else d).let { it < 24.0 }
         return MoonDay(
-            phaseDeg = d, illumination = (1 - cos(d * DEG)) / 2, ageDays = d / 360.0 * SYNODIC_DAYS, name = phaseName(d),
+            phaseDeg = d, illumination = (1 - cos(d * DEG)) / 2, ageDays = d / 360.0 * SYNODIC_DAYS, nameRes = phaseName(d),
             moonrise = rise, moonset = set, altNowDeg = moonPos(nowMs, lat, lon).altDeg,
             nextFullMs = toFull, nextNewMs = toNew, springTides = nearSyzygy, waxing = d < 180.0,
         )
@@ -174,14 +177,19 @@ object SunMoonTimes {
         return t
     }
 
-    fun phaseName(d: Double) = when {
-        d < 22.5 || d >= 337.5 -> "New Moon"
-        d < 67.5 -> "Waxing Crescent"
-        d < 112.5 -> "First Quarter"
-        d < 157.5 -> "Waxing Gibbous"
-        d < 202.5 -> "Full Moon"
-        d < 247.5 -> "Waning Gibbous"
-        d < 292.5 -> "Last Quarter"
-        else -> "Waning Crescent"
+    @StringRes
+    fun phaseName(d: Double): Int = when {
+        d < 22.5 || d >= 337.5 -> R.string.moon_new
+        d < 67.5 -> R.string.moon_waxing_crescent
+        d < 112.5 -> R.string.moon_first_quarter
+        d < 157.5 -> R.string.moon_waxing_gibbous
+        d < 202.5 -> R.string.moon_full
+        d < 247.5 -> R.string.moon_waning_gibbous
+        d < 292.5 -> R.string.moon_last_quarter
+        else -> R.string.moon_waning_crescent
     }
 }
+
+
+
+

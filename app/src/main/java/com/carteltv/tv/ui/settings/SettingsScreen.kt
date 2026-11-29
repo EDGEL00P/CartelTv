@@ -1,34 +1,23 @@
 package com.carteltv.tv.ui.settings
 
-import com.carteltv.tv.ui.components.TransientStatus
-import com.carteltv.tv.nav.AppLauncher
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.ThemeSemantics
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.tv.material3.Text
@@ -37,58 +26,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.update.ReleaseUpdater
-import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
-import com.carteltv.tv.engine.stability.NotificationMirror
-import com.carteltv.tv.data.trakt.TraktAuth
-import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.nav.Nav
-import com.carteltv.tv.system.SleepTimerState
 import com.carteltv.tv.ui.theme.*
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyCode
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalFocusManager
 import com.carteltv.tv.ui.catalog.ActionButton
-import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.TvTextField
-import com.carteltv.tv.ui.components.OverlayCoordinator
-import com.carteltv.tv.data.events.Holidays
-import com.carteltv.tv.ui.home.NowOn
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.cardSurface
 import com.carteltv.tv.ui.components.glassRow
 import com.carteltv.tv.ui.components.glassRowDim
-import com.carteltv.tv.ui.components.glassRowText
+import com.carteltv.tv.ui.components.trapFocus
+import com.carteltv.tv.ui.nav.cardSurface
 
 internal enum class SettingsPage {
     ROOT, PLAYBACK, PROVIDER, LAUNCHER, YOUTUBE, RECORDINGS,
@@ -108,8 +74,6 @@ internal object SettingsDeepLink {
     var recordings = false
 }
 
-private const val ROOT_ROWS = 13   // keep in sync with rootEntries()
-
 @Composable
 fun SettingsScreen() {
     var page by rememberSaveable {
@@ -124,11 +88,15 @@ fun SettingsScreen() {
             SettingsDeepLink.recordings = false
         }
     }
+    // Settings opens on the chooser (Cartel's pages or the TV's own); a deep link goes straight to its page.
+    var cartelOpen by rememberSaveable { mutableStateOf(page != SettingsPage.ROOT) }
     var rootSel by rememberSaveable { mutableIntStateOf(0) }
     // The row the user last opened. Unlike rootSel it is only set by opening a page, so an incidental focus event on
     // the list when it returns cannot overwrite where Back should land.
     var openedRow by rememberSaveable { mutableIntStateOf(0) }
-    val rootFocusers = remember { List(ROOT_ROWS) { FocusRequester() } }
+    // One focus target per category row, numbered in rail order; the count comes from the groups, so a row added
+    // there cannot leave this list short.
+    val rootFocusers = remember { List(rootGroups().sumOf { it.rows.size }) { FocusRequester() } }
     val pageFocus = remember { FocusRequester() }
 
     // dialog state (Shield overlays these on top of the column)
@@ -144,6 +112,8 @@ fun SettingsScreen() {
 
     /* BACK law, Shield-exact: dialog → page → root. Later handlers win. */
     BackHandler(enabled = page != SettingsPage.ROOT) { page = parentOf(page) }
+    // From the top of Cartel's pages, Back returns to the chooser rather than leaving Settings.
+    BackHandler(enabled = cartelOpen && page == SettingsPage.ROOT) { cartelOpen = false }
     BackHandler(enabled = showTrakt) { showTrakt = false }
     BackHandler(enabled = showDebrid) { showDebrid = false }
     BackHandler(enabled = pinPrompt != null) { pinPrompt = null }
@@ -159,7 +129,7 @@ fun SettingsScreen() {
     // Door PIN overlay: check BEFORE mounting SettingsColumn so focus never leaks underneath.
     if (doorArmed && !doorOpen && pinPrompt == null) {
         PinGate(
-            title = "Settings",
+            title = stringResource(R.string.nav_settings),
             onOk = { pin ->
                 if (AppPreferences.settingsPinVerify(pin)) { PinLatch.open("settings"); true } else false
             },
@@ -169,34 +139,39 @@ fun SettingsScreen() {
     }
 
     Box(Modifier.fillMaxSize()) {
-        SettingsColumn(page, rootSel, openedRow, rootFocusers, pageFocus, cfg,
-            onRootSelect = { i -> rootSel = i },
-            onOpen = { p -> openedRow = rootSel; page = p },
-            onTrakt = { showTrakt = true },
-            onDebrid = { showDebrid = true },
-        )
+        if (cartelOpen) {
+            SettingsColumn(page, rootSel, openedRow, rootFocusers, pageFocus, cfg,
+                onRootSelect = { i -> rootSel = i },
+                onOpen = { p -> openedRow = rootSel; page = p },
+                onTrakt = { showTrakt = true },
+                onDebrid = { showDebrid = true },
+            )
+        } else {
+            SettingsHub(onCartel = { cartelOpen = true })
+        }
     }
 
-    val cfgCtx = androidx.compose.ui.platform.LocalContext.current
+    val cfgCtx = LocalContext.current
+    val resources = LocalResources.current
     cfg.code?.let { code ->
-        SettingsCodeDialog(heading = "Configuration code", initial = code, readOnly = true, primary = "Copy") {
+        SettingsCodeDialog(heading = stringResource(R.string.settings_configuration_code), initial = code, readOnly = true, primary = stringResource(R.string.settings_copy)) {
             cfg.code = null
             if (it.isBlank()) return@SettingsCodeDialog
             val cm = cfgCtx.getSystemService(android.content.ClipboardManager::class.java)
             runCatching { cm?.setPrimaryClip(android.content.ClipData.newPlainText("cartel", code)) }
-            cfg.status = "Copied to the clipboard."
+            cfg.status = resources.getString(R.string.settings_copied_to_the_clipboard)
         }
     }
     if (cfg.import) {
-        SettingsCodeDialog(heading = "Import configuration code", initial = "", readOnly = false, primary = "Apply") { pasted ->
+        SettingsCodeDialog(heading = stringResource(R.string.settings_import_configuration_code), initial = "", readOnly = false, primary = stringResource(R.string.settings_apply)) { pasted ->
             cfg.import = false
             if (pasted.isNotBlank()) {
                 runCatching {
                     val snap = com.carteltv.tv.data.setup.SetupCodec.decode(pasted)
                     cfg.snapshot = com.carteltv.tv.data.setup.SetupCodec.apply(snap)
                     cfg.canUndo = true
-                    cfg.status = "Imported. You can revert to the previous configuration."
-                }.onFailure { cfg.status = "The code is not valid: ${it.message ?: "it is malformed"}" }
+                    cfg.status = resources.getString(R.string.settings_imported_you_can_revert_to_the)
+                }.onFailure { cfg.status = resources.getString(R.string.settings_the_code_is_not_valid, it.message ?: resources.getString(R.string.settings_it_is_malformed)) }
             }
         }
     }
@@ -207,7 +182,7 @@ fun SettingsScreen() {
     }
     if (pinPrompt == "set") {
         PinGate(
-            title = "Choose a new PIN",
+            title = stringResource(R.string.settings_choose_a_new_pin),
             onOk = { pin ->
                 if (pin.length in 1..8) {
                     AppPreferences.settingsPinSet(pin)
@@ -269,36 +244,23 @@ private fun SettingsColumn(
     onDebrid: () -> Unit,
 ) {
     val scroll = rememberLazyListState()
-    val rootGrid = rememberLazyGridState()
     val remap = remember { RemapUiState() }
-    // Back from a page: bring the remembered row back into the list before asking for its focus, because a
-    // row that has scrolled out of a lazy list has no focus target and the request would fail without a sound.
+    // Back from a page (and the first entry from the chooser): the remembered row wins even if an incidental focus
+    // event already moved the list. Select it first, then ask frame by frame, so the pane has time to compose its group.
     LaunchedEffect(page) {
         if (page == SettingsPage.ROOT) {
-            val row = restoreSel.coerceIn(0, ROOT_ROWS - 1)
+            val row = restoreSel.coerceIn(rootFocusers.indices)
             onRootSelect(row)
-            rootGrid.scrollToItem((rootListIndex(row) - 2).coerceAtLeast(0))
-            rootFocusers[row].awaitFocus()
+            suspendRunCatching { rootFocusers[row].awaitFocus() }
         } else {
             // The list state is shared with the root list, so a page would open scrolled to wherever the root was,
             // with its first row, and its focus target, out of the list.
             scroll.scrollToItem(0)
         }
     }
-    Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize()) {
     if (page == SettingsPage.ROOT) {
-        // Categories are cards in a two-column grid that owns the full width; each card carries its own description,
-        // so there is no separate detail pane.
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            state = rootGrid,
-            modifier = Modifier.fillMaxSize().restoreRowFocus().focusGroup(),
-            contentPadding = com.carteltv.tv.ui.nav.PagePadding,
-            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-        ) {
-            rootRows(this, rootFocusers, rootSel, onRootSelect, onOpen)
-        }
+        SettingsRoot(rootSel, rootFocusers, onRootSelect, onOpen)
     } else
     // Pages are flowing forms (sections, captions, rows in one item), so they stay a single wide column.
     LazyColumn(
@@ -328,10 +290,9 @@ private fun SettingsColumn(
         }
     }
     }
-    }
 
     // remap capture overlay rides above everything
-    val captureCtx = androidx.compose.ui.platform.LocalContext.current
+    val captureCtx = LocalContext.current
     remap.capturePending?.let { flavor ->
         KeyCaptureOverlay(
             onCaptured = { fl, code -> remap.onCaptured(captureCtx, fl, code) },
@@ -360,89 +321,323 @@ internal class RemapUiState {
     }
 }
 
-/** Root page: Shield opens with the bare list — categories only, no title. */
-private fun rootRows(
-    scope: LazyGridScope,
-    focusers: List<FocusRequester>,
-    sel: Int,
-    onSelect: (Int) -> Unit,
-    onOpen: (SettingsPage) -> Unit,
+/**
+ * The chooser Settings opens on, Shield-shaped: Cartel's own pages and the TV's own settings app are peers, so
+ * neither has to hide inside the other.
+ */
+@Composable
+private fun SettingsHub(onCartel: () -> Unit) {
+    val ctx = LocalContext.current
+    val resources = LocalResources.current
+    val cards = remember { List(2) { FocusRequester() } }
+    var note by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { suspendRunCatching { cards[0].awaitFocus() } }
+    Column(
+        Modifier.fillMaxSize().padding(
+            start = ThemeSpec.Space.margin,
+            end = ThemeSpec.Safe.horizontal,
+            top = ThemeSpec.Space.lg,
+        ),
+    ) {
+        // The bar already names the section, so the chooser asks its question instead of repeating the title.
+        Text(
+            stringResource(R.string.settings_what_do_you_want_to_change),
+            fontSize = ThemeSpec.Type.titleL, fontFamily = ThemeSpec.Font.display,
+            fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.xl),
+            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
+        ) {
+            HubCard(
+                eyebrow = "Cartel",
+                title = stringResource(R.string.settings_carteltv_settings),
+                desc = stringResource(R.string.settings_provider_playback_appearance_sports_add_ons),
+                icon = com.carteltv.tv.R.drawable.ph_gear_six,
+                focus = cards[0],
+                modifier = Modifier.weight(1f),
+                onClick = onCartel,
+            )
+            HubCard(
+                eyebrow = stringResource(R.string.settings_this_tv),
+                title = stringResource(R.string.settings_device_settings),
+                desc = stringResource(R.string.settings_display_and_sound_network_accounts_and, android.os.Build.MODEL),
+                icon = com.carteltv.tv.R.drawable.ph_monitor_play,
+                focus = cards[1],
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    note = ""
+                    if (!openDeviceSettings(ctx)) note = resources.getString(R.string.settings_this_tv_does_not_expose_a)
+                },
+            )
+        }
+        if (note.isNotBlank()) {
+            Text(
+                note, fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary,
+                modifier = Modifier.padding(start = ThemeSpec.Space.md, top = ThemeSpec.Space.md),
+            )
+        }
+    }
+}
+
+/** One door of the chooser: an icon plate, the title and a summary of what is behind it. */
+@Composable
+private fun HubCard(
+    eyebrow: String,
+    title: String,
+    desc: String,
+    icon: Int,
+    focus: FocusRequester,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
-    var n = 0
-    rootEntries().forEach { (heading, rows) ->
-        scope.item(key = "h_$heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") { Section(heading) }
-        val base = n
-        n += rows.size
-        scope.items(rows.size, key = { "c_${base + it}" }, contentType = { "card" }) { j ->
-            val i = base + j
-            val r = rows[j]
-            CatRow(
-                r.ico, androidx.compose.ui.res.stringResource(r.title),
-                r.detail,
-                modifier = Modifier.focusRequester(focusers[i]),
-                status = r.status,
-                focused = sel == i,
-                onFocusGained = { onSelect(i) },
-            ) { onSelect(i); onOpen(r.page) }
+    var here by remember { mutableStateOf(false) }
+    Column(
+        modifier.height(228.dp).cardSurface(here)
+            .focusRequester(focus)
+            .onFocusChanged { here = it.isFocused }
+            .clickableTv(showHand = false) { onClick() }
+            .padding(ThemeSpec.Space.xl),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(56.dp).clip(RoundedCornerShape(ThemeSpec.Card.corner)).background(
+                    if (here) ThemeSemantics.textEmphatic.copy(alpha = 0.16f) else ThemeSemantics.accent.copy(alpha = 0.18f),
+                ),
+                contentAlignment = Alignment.Center,
+            ) { PhosphorIcon(icon, if (here) ThemeSemantics.textEmphatic else ThemeSemantics.accent, 28.dp) }
+            Spacer(Modifier.width(ThemeSpec.Space.lg))
+            Text(
+                eyebrow.uppercase(), fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Bold,
+                color = ThemeSemantics.accent, letterSpacing = ThemeSpec.Type.trackCaps, maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(ThemeSpec.Space.lg))
+        Text(
+            title, fontSize = ThemeSpec.Type.title, fontFamily = ThemeSpec.Font.display,
+            fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        Text(
+            desc, fontSize = ThemeSpec.Type.meta, color = glassRowDim(here),
+            lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f),
+            modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+            maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.settings_open), fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Bold,
+                color = ThemeSemantics.textEmphatic, letterSpacing = ThemeSpec.Type.trackCaps,
+            )
+            Chevron(glassRowDim(here))
         }
     }
 }
 
 /**
- * Position in the root grid of category [sel]. Grid item indices count items in order regardless of column count,
- * and each group adds one full-span heading item before its cards, so the mapping is column-independent.
+ * Opens the TV's own settings app. Shield, Google TV and AOSP all answer `com.android.tv.settings/.MainSettings`
+ * (exported on every TvSettings build); the plain action covers the panels that register only for it. False means
+ * the TV has neither, so the caller can say so instead of leaving the button silent.
  */
-private fun rootListIndex(sel: Int): Int {
-    var rows = 0
-    var headings = 0
-    for ((_, group) in rootEntries()) {
-        headings++
-        if (sel < rows + group.size) return headings + sel
-        rows += group.size
+private fun openDeviceSettings(ctx: Context): Boolean {
+    val intents =
+        listOf(
+            Intent(Intent.ACTION_MAIN).setComponent(
+                ComponentName("com.android.tv.settings", "com.android.tv.settings.MainSettings"),
+            ),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+    for (intent in intents) {
+        // A settings app belongs in its own task: Back from it returns here, and a non-Activity context needs the flag.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ctx.startActivity(intent)
+            return true
+        } catch (_: android.content.ActivityNotFoundException) {
+            // Next candidate.
+        } catch (_: SecurityException) {
+            // A locked-down panel can refuse it; fall through to the next candidate.
+        }
     }
-    return headings + rows - 1
+    return false
 }
 
-/** One settings category: its row in the list and the text the detail pane shows while it has focus. */
-private class RootEntry(val ico: SettingsIcon, @androidx.annotation.StringRes val title: Int, val status: String, val detail: String, val page: SettingsPage)
+/**
+ * Shield's settings home: the groups stand in a column on the left, the rows of the focused group in the pane to the
+ * right. Right/OK on a header enters the pane; Left off a row returns to the header of the group on show.
+ */
+@Composable
+private fun SettingsRoot(
+    sel: Int,
+    rowFocusers: List<FocusRequester>,
+    onSelect: (Int) -> Unit,
+    onOpen: (SettingsPage) -> Unit,
+) {
+    val groups = rootGroups()
+    // Global index of each group's first row, so a rail header and its pane rows share one numbering.
+    val starts = groups.scan(0) { n, g -> n + g.rows.size }.dropLast(1)
+    val groupSel = starts.indexOfLast { it <= sel }.coerceAtLeast(0)
+    val railFocus = remember { List(groups.size) { FocusRequester() } }
+    val paneScroll = rememberLazyListState()
+    LaunchedEffect(groupSel) { paneScroll.scrollToItem(0) }
+    Row(Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.width(300.dp).fillMaxHeight().focusGroup(),
+            contentPadding =
+                PaddingValues(
+                    start = ThemeSpec.Space.margin,
+                    end = ThemeSpec.Space.cozy,
+                    top = ThemeSpec.Space.md,
+                    bottom = ThemeSpec.Space.margin,
+                ),
+            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+        ) {
+            items(groups.size, key = { "rail_$it" }) { g ->
+                RailItem(
+                    label = stringResource(groups[g].label),
+                    icon = groups[g].icon,
+                    selected = g == groupSel,
+                    focus = railFocus[g],
+                    onFocused = { onSelect(starts[g]) },
+                )
+            }
+        }
+        // The pane is a flowing form (a section head, then its rows), so it stays a single wide column.
+        LazyColumn(
+            state = paneScroll,
+            modifier = Modifier.weight(1f).fillMaxHeight().widthIn(max = 860.dp).focusGroup(),
+            contentPadding = com.carteltv.tv.ui.nav.PagePadding,
+        ) {
+            item(key = "pane_head_$groupSel") { Section(stringResource(groups[groupSel].label)) }
+            items(groups[groupSel].rows.size, key = { "pane_${starts[groupSel] + it}" }) { j ->
+                val i = starts[groupSel] + j
+                val r = groups[groupSel].rows[j]
+                CatRow(
+                    r.ico,
+                    androidx.compose.ui.res.stringResource(r.title),
+                    stringResource(r.detail),
+                    // Geometry would pick whichever header sits level with the row, and switch groups on the way out.
+                    modifier = Modifier.focusRequester(rowFocusers[i]).focusProperties { left = railFocus[groupSel] },
+                    status = r.status?.let { stringResource(it) }.orEmpty(),
+                    onFocusGained = { onSelect(i) },
+                ) { onOpen(r.page) }
+            }
+        }
+    }
+}
 
-/** The categories in list order. The list and the detail pane both read this, so they cannot drift apart. */
-private fun rootEntries(): List<Pair<String, List<RootEntry>>> {
+/** A header in the left column: the group's face, with the open one marked by an accent tick. */
+@Composable
+private fun RailItem(
+    label: String,
+    icon: SettingsIcon,
+    selected: Boolean,
+    focus: FocusRequester,
+    onFocused: () -> Unit,
+) {
+    var here by remember { mutableStateOf(false) }
+    val lit = selected || here
+    // Right and OK open the group: focus moves sideways to the pane, which is already showing this group.
+    val focusManager = LocalFocusManager.current
+    val enterPane = { focusManager.moveFocus(FocusDirection.Right) }
+    Row(
+        Modifier.fillMaxWidth().height(56.dp)
+            .glassRow(here)
+            .focusRequester(focus)
+            .onFocusChanged {
+                here = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionRight || ev.key == Key.DirectionCenter || ev.key == Key.Enter)
+                ) {
+                    enterPane()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickableTv(showHand = false) { enterPane() }
+            .padding(horizontal = ThemeSpec.Space.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(icon, tint = if (lit) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary, size = 20.dp)
+        Spacer(Modifier.width(ThemeSpec.Space.md))
+        Text(
+            label, fontSize = ThemeSpec.Type.cell,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (lit) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Box(Modifier.width(3.dp).height(24.dp).clip(CircleShape).background(ThemeSemantics.accent))
+        }
+    }
+}
+
+/** One settings category: its row in the pane and the copy the row shows while it has focus. */
+private class RootEntry(val ico: SettingsIcon, @param:androidx.annotation.StringRes val title: Int, @param:androidx.annotation.StringRes val status: Int?, @param:androidx.annotation.StringRes val detail: Int, val page: SettingsPage)
+
+/** A rail header and the categories it holds. The rail and the pane both read this, so they cannot drift apart. */
+private class RootGroup(@param:androidx.annotation.StringRes val label: Int, val icon: SettingsIcon, val rows: List<RootEntry>)
+
+/** The categories in rail order. */
+private fun rootGroups(): List<RootGroup> {
     val connected = AppPreferences.credentials != null
     return listOf(
-        "Account" to listOf(
-            RootEntry(SettingsIcon.PROVIDER, com.carteltv.tv.R.string.set_provider, if (connected) "Connected" else "Not connected",
-                "Your server address, username and password, and the content languages to show.", SettingsPage.PROVIDER),
-            RootEntry(SettingsIcon.NETWORK, com.carteltv.tv.R.string.set_linked_accounts, "",
-                "Trakt, Simkl, Stremio Cloud, your TMDB key and the TV guide source.", SettingsPage.ACCOUNTS),
-            RootEntry(SettingsIcon.PEOPLE, com.carteltv.tv.R.string.set_profiles, "",
-                "Who is watching, which profile opens at startup, and profile rules.", SettingsPage.PROFILES),
+        RootGroup(
+            R.string.settings_account,
+            SettingsIcon.PEOPLE,
+            listOf(
+                RootEntry(SettingsIcon.PROVIDER, com.carteltv.tv.R.string.set_provider, if (connected) R.string.settings_connected else R.string.settings_not_connected,
+                    R.string.settings_your_server_address_username_and_password, SettingsPage.PROVIDER),
+                RootEntry(SettingsIcon.NETWORK, com.carteltv.tv.R.string.set_linked_accounts, null,
+                    R.string.settings_trakt_simkl_stremio_cloud_your_tmdb, SettingsPage.ACCOUNTS),
+                RootEntry(SettingsIcon.PEOPLE, com.carteltv.tv.R.string.set_profiles, null,
+                    R.string.settings_who_is_watching_which_profile_opens, SettingsPage.PROFILES),
+            ),
         ),
-        "Watching" to listOf(
-            RootEntry(SettingsIcon.PLAYBACK, com.carteltv.tv.R.string.set_playback, "",
-                "Display and audio, languages, up next, catch-up and multiview.", SettingsPage.PLAYBACK),
-            RootEntry(SettingsIcon.SPORTS, com.carteltv.tv.R.string.set_sports, "",
-                "Display, privacy, auto-play, time zone, channel matching and goal alerts.", SettingsPage.SPORTS),
-            RootEntry(SettingsIcon.TUBE, com.carteltv.tv.R.string.set_youtube, "",
-                "Direct feed, playback, segment bypass and feed filters.", SettingsPage.YOUTUBE),
-            RootEntry(SettingsIcon.REC, com.carteltv.tv.R.string.set_recordings, "",
-                "Saved and scheduled recordings, and how much extra time to add.", SettingsPage.RECORDINGS),
-            RootEntry(SettingsIcon.ADDON, com.carteltv.tv.R.string.set_addons, "",
-                "Add and manage your add-ons.", SettingsPage.ADDONS),
+        RootGroup(
+            R.string.settings_watching,
+            SettingsIcon.PLAYBACK,
+            listOf(
+                RootEntry(SettingsIcon.PLAYBACK, com.carteltv.tv.R.string.set_playback, null,
+                    R.string.settings_display_and_audio_languages_up_next, SettingsPage.PLAYBACK),
+                RootEntry(SettingsIcon.SPORTS, com.carteltv.tv.R.string.set_sports, null,
+                    R.string.settings_display_privacy_auto_play_time_zone, SettingsPage.SPORTS),
+                RootEntry(SettingsIcon.TUBE, com.carteltv.tv.R.string.set_youtube, null,
+                    R.string.settings_direct_feed_playback_segment_bypass_and, SettingsPage.YOUTUBE),
+                RootEntry(SettingsIcon.REC, com.carteltv.tv.R.string.set_recordings, null,
+                    R.string.settings_saved_and_scheduled_recordings_and_how, SettingsPage.RECORDINGS),
+                RootEntry(SettingsIcon.ADDON, com.carteltv.tv.R.string.set_addons, null,
+                    R.string.settings_add_and_manage_your_add_ons, SettingsPage.ADDONS),
+            ),
         ),
-        "Appearance" to listOf(
-            RootEntry(SettingsIcon.GRID, com.carteltv.tv.R.string.set_theme, "",
-                "Color themes, glass transparency, security, app channels, icon pack, sound and time format.", SettingsPage.LAUNCHER),
-            RootEntry(SettingsIcon.MOON, com.carteltv.tv.R.string.set_standby, "",
-                "What the TV shows while it is idle.", SettingsPage.SCREENSAVER),
+        RootGroup(
+            R.string.settings_appearance,
+            SettingsIcon.GRID,
+            listOf(
+                RootEntry(SettingsIcon.GRID, com.carteltv.tv.R.string.set_theme, null,
+                    R.string.settings_color_themes_glass_transparency_security_app, SettingsPage.LAUNCHER),
+                RootEntry(SettingsIcon.MOON, com.carteltv.tv.R.string.set_standby, null,
+                    R.string.settings_what_the_tv_shows_while_it, SettingsPage.SCREENSAVER),
+            ),
         ),
-        "System" to listOf(
-            RootEntry(SettingsIcon.MIC, com.carteltv.tv.R.string.set_assistant, "",
-                "Open Cartel with the remote mic button for apps, channels, playback and chained commands.", SettingsPage.ASSISTANT),
-            RootEntry(SettingsIcon.TOOLS, com.carteltv.tv.R.string.set_advanced, "",
-                "Buffering, display, audio, controls, DNS blocking, backup and diagnostics.", SettingsPage.ADVANCED),
-            RootEntry(SettingsIcon.INFO, com.carteltv.tv.R.string.set_about, "",
-                "System information and updates.", SettingsPage.ABOUT),
+        RootGroup(
+            R.string.settings_system,
+            SettingsIcon.TOOLS,
+            listOf(
+                RootEntry(SettingsIcon.MIC, com.carteltv.tv.R.string.set_assistant, null,
+                    R.string.settings_open_cartel_with_the_remote_mic, SettingsPage.ASSISTANT),
+                RootEntry(SettingsIcon.TOOLS, com.carteltv.tv.R.string.set_advanced, null,
+                    R.string.settings_buffering_display_audio_controls_dns_blockin, SettingsPage.ADVANCED),
+                RootEntry(SettingsIcon.INFO, com.carteltv.tv.R.string.set_about, null,
+                    R.string.settings_system_information_and_updates, SettingsPage.ABOUT),
+            ),
         ),
     )
 }
@@ -465,7 +660,7 @@ internal fun SettingsCodeDialog(
     BackHandler(enabled = true) { onDone("") }
     Box(
         Modifier.fillMaxSize().trapFocus().background(ThemeSemantics.scrimModal)
-            .clickableTv(hoverEffect = false, showHand = false) { onDone("") },
+            .dismissScrim { onDone("") },
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -484,7 +679,7 @@ internal fun SettingsCodeDialog(
                 readOnly = readOnly,
                 textStyle = TextStyle(
                     fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textEmphatic,
-                    fontFamily = ThemeSpec.Font.mono,
+                    fontFamily = ThemeSpec.Font.body,
                 ),
                 cursorBrush = SolidColor(ThemeSemantics.accent),
                 modifier = Modifier
@@ -505,12 +700,12 @@ internal fun SettingsCodeDialog(
                     filled = true,
                     modifier = if (readOnly) Modifier.focusRequester(primaryFocus) else Modifier,
                 ) { onDone(text) }
-                ActionButton("Close", filled = false) { onDone("") }
-                if (onClear != null) ActionButton("Clear", filled = false) { onClear() }
+                ActionButton(stringResource(R.string.settings_close_2), filled = false) { onDone("") }
+                if (onClear != null) ActionButton(stringResource(R.string.settings_clear), filled = false) { onClear() }
             }
             if (readOnly) {
                 Spacer(Modifier.height(ThemeSpec.Space.sm))
-                Text("Credentials are excluded and remain local.",
+                Text(stringResource(R.string.settings_credentials_are_excluded_and_remain_local),
                     fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }

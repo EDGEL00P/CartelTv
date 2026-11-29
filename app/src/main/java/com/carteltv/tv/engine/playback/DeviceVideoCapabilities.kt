@@ -8,7 +8,6 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.os.Build
 import android.view.Display
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import com.carteltv.tv.engine.dolbyvision.DolbyVisionConversionConfig
 
@@ -47,7 +46,6 @@ internal object DeviceVideoCapabilities {
         types.toSet()
     }.getOrNull()
 
-    @OptIn(UnstableApi::class)
     private fun probeDecoderProfiles(): Set<Int>? = runCatching {
         MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, /* requiresSecureDecoder = */ false, /* requiresTunnelingDecoder = */ false)
             .asSequence()

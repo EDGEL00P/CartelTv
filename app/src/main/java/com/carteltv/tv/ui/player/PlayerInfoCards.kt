@@ -39,11 +39,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.ui.catalog.ActionButton
 import com.carteltv.tv.ui.components.awaitFocus
@@ -109,7 +111,7 @@ fun UpNextCard(
                 contentAlignment = Alignment.Center,
             ) {
                 if (thumbUrl.isNullOrBlank()) {
-                    Text("NEXT", fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.player_next_3), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, fontWeight = FontWeight.Bold)
                 } else {
                     coil3.compose.AsyncImage(
                         model = thumbUrl,
@@ -121,7 +123,7 @@ fun UpNextCard(
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Up next",
+                    stringResource(R.string.player_up_next),
                     fontSize = ThemeSpec.Type.label,
                     fontWeight = FontWeight.Bold,
                     color = ThemeSemantics.accentBright,
@@ -146,7 +148,7 @@ fun UpNextCard(
                     maxLines = 1,
                 )
                 Text(
-                    if (collapsed) "Expand" else "Collapse",
+                    if (collapsed) stringResource(R.string.player_expand) else stringResource(R.string.player_collapse),
                     fontSize = ThemeSpec.Type.micro,
                     fontWeight = FontWeight.SemiBold,
                     color = if (collapseFocused) PlayerChrome.ink else PlayerChrome.inkDim,
@@ -202,10 +204,10 @@ fun UpNextCard(
                     .clip(RoundedCornerShape(2.dp))
                     .background(PlayerChrome.track),
             ) {
-                Box(Modifier.fillMaxWidth((secondsLeft / 30f).coerceIn(0f, 1f)).fillMaxHeight().background(ThemeSemantics.accent))
+                Box(Modifier.fillMaxWidth((secondsLeft / 30f).coerceIn(0f, 1f)).fillMaxHeight().playerLit())
             }
             ActionButton(
-                "Play now",
+                stringResource(R.string.player_play_now),
                 filled = true,
                 modifier = Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.md).focusRequester(playFocus),
             ) {
@@ -217,11 +219,11 @@ fun UpNextCard(
             ) {
                 onSetReminder?.let { set ->
                     Box(Modifier.weight(1f)) {
-                        ActionButton("Set Reminder", filled = false, modifier = Modifier.fillMaxWidth()) { set() }
+                        ActionButton(stringResource(R.string.player_set_reminder), filled = false, modifier = Modifier.fillMaxWidth()) { set() }
                     }
                 }
                 Box(Modifier.weight(1f)) {
-                    ActionButton("Cancel", filled = false, modifier = Modifier.fillMaxWidth()) { onCancel() }
+                    ActionButton(stringResource(R.string.common_cancel), filled = false, modifier = Modifier.fillMaxWidth()) { onCancel() }
                 }
             }
         }
@@ -240,7 +242,7 @@ fun PlayerErrorCard(
     onRetry: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    retryLabel: String = "Retry",
+    retryLabel: String = stringResource(R.string.catalog_retry),
 ) {
     val retryFocus = remember { FocusRequester() }
     LaunchedEffect(message) { suspendRunCatching { retryFocus.awaitFocus() } }
@@ -270,7 +272,7 @@ fun PlayerErrorCard(
             }
             Spacer(Modifier.height(ThemeSpec.Space.md))
             Text(
-                "Unable to play this video",
+                stringResource(R.string.player_unable_to_play_this_video),
                 fontSize = ThemeSpec.Type.titleL,
                 fontWeight = FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.broadcast,
@@ -290,7 +292,7 @@ fun PlayerErrorCard(
             Spacer(Modifier.height(ThemeSpec.Space.lg))
             Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
                 ActionButton(retryLabel, filled = true, modifier = Modifier.widthIn(min = 150.dp).focusRequester(retryFocus)) { onRetry() }
-                ActionButton("Close", filled = false, modifier = Modifier.widthIn(min = 150.dp)) { onClose() }
+                ActionButton(stringResource(R.string.settings_close_2), filled = false, modifier = Modifier.widthIn(min = 150.dp)) { onClose() }
             }
             if (detail != null) {
                 var onDetails by remember { mutableStateOf(false) }
@@ -309,7 +311,7 @@ fun PlayerErrorCard(
                 ) {
                     PlayerGlyphIcon(PlayerGlyph.INFO, if (onDetails) PlayerChrome.onFocusFill else PlayerChrome.ink, 22.dp)
                     Text(
-                        "Details",
+                        stringResource(R.string.player_details),
                         fontSize = ThemeSpec.Type.meta,
                         fontWeight = FontWeight.Medium,
                         color = if (onDetails) PlayerChrome.onFocusFill else PlayerChrome.ink,
@@ -327,7 +329,7 @@ fun PlayerErrorCard(
                 }
             }
             Text(
-                "Press Back to close.",
+                stringResource(R.string.player_press_back_to_close),
                 fontSize = ThemeSpec.Type.label,
                 color = PlayerChrome.inkDim,
                 maxLines = 1,
@@ -371,7 +373,7 @@ internal fun SeekHud(
             modifier =
                 Modifier
                     .padding(start = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Safe.vertical + ThemeSpec.Space.xs)
-                    .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill), elevation = 14.dp)
+                    .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill))
                     .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -383,7 +385,7 @@ internal fun SeekHud(
                 .height(5.dp)
                 .background(PlayerChrome.track),
         ) {
-            Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(ThemeSemantics.accent))
+            Box(Modifier.fillMaxWidth(frac).fillMaxHeight().playerLit())
             BoxWithConstraints(Modifier.fillMaxWidth().height(5.dp)) {
                 Box(
                     Modifier
@@ -405,7 +407,7 @@ internal fun LiveOffsetPill(
 ) {
     Row(
         modifier
-            .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill), elevation = 14.dp)
+            .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill))
             .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
@@ -418,7 +420,7 @@ internal fun LiveOffsetPill(
             Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(PlayerChrome.inkDim))
         }
         Text(
-            if (behindMs < 0) "Watching live" else "%s behind live".format(deckClock(behindMs)),
+            if (behindMs < 0) stringResource(R.string.player_watching_live) else stringResource(R.string.player_s_behind_live).format(deckClock(behindMs)),
             fontSize = ThemeSpec.Type.meta,
             fontWeight = FontWeight.Bold,
             color = PlayerChrome.ink,
@@ -432,7 +434,7 @@ internal fun LiveOffsetPill(
 internal fun BufferingPill(modifier: Modifier = Modifier) {
     Row(
         modifier
-            .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill), elevation = 14.dp)
+            .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill))
             .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
@@ -443,7 +445,7 @@ internal fun BufferingPill(modifier: Modifier = Modifier) {
             color = ThemeSemantics.accentBright,
             strokeWidth = 3.dp,
         )
-        Text("Buffering", fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.SemiBold, color = PlayerChrome.ink, maxLines = 1)
+        Text(stringResource(R.string.settings_section_buffering), fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.SemiBold, color = PlayerChrome.ink, maxLines = 1)
     }
 }
 

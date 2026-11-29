@@ -76,6 +76,7 @@ nav button.on{color:var(--ac2);background:var(--s2)}
 <div class="grid"><button data-k="back">Back</button><button data-c="home">Home</button><button data-c="mute">Mute</button>
 <button class="big" data-c="volume down">&minus;</button><button class="big" data-c="play">&#9654;</button><button class="big" data-c="volume up">+</button></div>
 <div class="chips"><button data-c="pause">Pause</button><button data-c="live tv">Live TV</button><button data-c="sports">Sports</button><button data-c="sleep in 30 minutes">Sleep 30 min</button></div>
+<div class="chips"><button data-k="guide">Guide</button><button data-k="channel up">Ch +</button><button data-k="channel down">Ch -</button><button data-k="last channel">Last</button><button data-k="play/pause">Play pause</button></div>
 </section>
 
 <section id="type">

@@ -1,12 +1,7 @@
 package com.carteltv.tv.update
 
 import android.content.Context
-import android.content.IntentSender
-import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
-import android.content.pm.PackageManager
-import android.os.Build
-import java.io.File
 
 /**
  * Sideload self-updater using `PackageInstaller.Session` with embedded `.dm` ART profile

@@ -1,7 +1,6 @@
 package com.carteltv.tv.recording
 
 import com.carteltv.tv.data.network.HttpSupport
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -54,12 +53,10 @@ class HlsCapture(
     @Volatile var segmentsWritten = 0; private set
     private val startedAt = System.currentTimeMillis()
     private var lastStatusFlush = 0L
-    private var lastMeter = System.currentTimeMillis()
-    private var lastMeterBytes = 0L
+    @Volatile private var limitMs = 0L
 
-    /** hm0/gm0, consumable form: throughput is metered off the
-     *  write path (the future watch-while-recording player taps in here). */
-    private val meterLock = Any()
+    /** Lengthens a running capture to [durationMs] from its start; it never shortens one. */
+    fun extendTo(durationMs: Long) { limitMs = maxOf(limitMs, durationMs) }
 
     suspend fun run(
         maxDurationMs: Long = 60_000L,
@@ -68,14 +65,15 @@ class HlsCapture(
         stallTimeoutMs: Long = 10_000,
     ): CaptureEnd = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
+        extendTo(maxDurationMs)
         flushStatus("recording")
         try {
             val stream = openSink() ?: return@withContext CaptureEnd.NetworkFallback
             if (isRawStreamUrl(playlistUrl)) {
-                return@withContext runRawStream(stream, start, maxDurationMs, minFreeBytes, maxBytes)
+                return@withContext runRawStream(stream, start, minFreeBytes, maxBytes)
             }
             val window = SegmentWindow()
-            while (!cancelled && System.currentTimeMillis() - start < maxDurationMs) {
+            while (!cancelled && System.currentTimeMillis() - start < limitMs) {
                 pollOnce(stream, window, minFreeBytes, maxBytes, stallTimeoutMs)?.let { return@withContext it }
             }
             flushStatus("finished")
@@ -203,7 +201,6 @@ class HlsCapture(
     private suspend fun runRawStream(
         stream: OutputStream,
         start: Long,
-        maxDurationMs: Long,
         minFreeBytes: Long,
         maxBytes: Long,
     ): CaptureEnd {
@@ -211,7 +208,7 @@ class HlsCapture(
         val policy = StreamReconnectPolicy(jitter = 0.25)
         val buf = ByteArray(64 * 1024)
         var lastSpaceCheck = 0L
-        fun live() = !cancelled && System.currentTimeMillis() - start < maxDurationMs
+        fun live() = !cancelled && System.currentTimeMillis() - start < limitMs
         while (live()) {
             val conn = URL(playlistUrl).openConnection() as HttpURLConnection
             try {
@@ -270,8 +267,6 @@ class HlsCapture(
     private class SinkFailure(cause: java.io.IOException) : RuntimeException(cause.message, cause)
 
     fun stop() { cancelled = true }
-
-    @Volatile private var lastThroughput = 0f
 
     /** Atomic status sidecar: tmp-write + rename, ≥5 s cadence. */
     private fun flushStatus(state: String) {

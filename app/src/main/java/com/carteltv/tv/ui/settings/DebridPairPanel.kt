@@ -15,10 +15,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.debrid.DebridAuth
 import com.carteltv.tv.data.debrid.TorboxAuth
 import com.carteltv.tv.ui.catalog.ActionButton
@@ -26,6 +28,8 @@ import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import androidx.compose.ui.text.TextStyle
+import com.carteltv.tv.ui.components.TABULAR
 
 /**
  * Real-Debrid linking without typing a key: the TV shows a short code and a QR to the approval page,
@@ -79,6 +83,8 @@ private fun DeviceCodePanel(
     onLinked: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val linkCtx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var device by remember { mutableStateOf<DeviceCodeView?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -94,17 +100,17 @@ private fun DeviceCodePanel(
                     return@LaunchedEffect
                 }
             }
-            error = "The code expired. Try again."
+            error = resources.getString(R.string.settings_the_code_expired_try_again)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: "Could not link $provider."
+            error = e.message ?: resources.getString(R.string.settings_could_not_link, provider)
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
         Text(
-            "On your phone, open the link below, sign in and enter this code.",
+            stringResource(R.string.settings_on_your_phone_open_the_link),
             fontSize = ThemeSpec.Type.meta,
             color = ThemeSemantics.textSecondary,
             maxLines = 2,
@@ -118,7 +124,7 @@ private fun DeviceCodePanel(
                     fontSize = ThemeSpec.Type.display,
                     fontWeight = FontWeight.Bold,
                     color = ThemeSemantics.accentBright,
-                    fontFamily = ThemeSpec.Font.mono,
+                    fontFamily = ThemeSpec.Font.broadcast, letterSpacing = ThemeSpec.Type.trackCaps, style = TextStyle(fontFeatureSettings = TABULAR),
                     maxLines = 1,
                     modifier =
                         Modifier
@@ -127,7 +133,7 @@ private fun DeviceCodePanel(
                             .padding(horizontal = ThemeSpec.Space.xl, vertical = ThemeSpec.Space.md),
                 )
                 Text(
-                    device?.verificationUrl ?: "Contacting $provider…",
+                    device?.verificationUrl ?: stringResource(R.string.settings_contacting, provider),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textSecondary,
                     maxLines = 1,
@@ -144,6 +150,6 @@ private fun DeviceCodePanel(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        ActionButton("Cancel", filled = false) { onCancel() }
+        ActionButton(stringResource(R.string.common_cancel), filled = false) { onCancel() }
     }
 }

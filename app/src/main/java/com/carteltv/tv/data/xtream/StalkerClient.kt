@@ -185,10 +185,7 @@ class StalkerClient(
 
     @Volatile private var episodes: Map<String, StalkerParser.Episode> = emptyMap()
 
-    private fun keepVod(
-        name: String,
-        categoryId: String?,
-    ): Boolean = !AppPreferences.englishOnly || LanguageFilter.keep(name, AppPreferences.contentLanguages)
+    private fun keepVod(name: String): Boolean = !AppPreferences.englishOnly || LanguageFilter.keep(name, AppPreferences.contentLanguages)
 
     override suspend fun movieCategories(): List<Category> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -206,7 +203,7 @@ class StalkerClient(
             all
                 .asSequence()
                 .filter { categoryId == null || it.categoryId == categoryId }
-                .filter { keepVod(it.name, it.categoryId) }
+                .filter { keepVod(it.name) }
                 .map {
                     VodStream(
                         name = it.name,
@@ -273,7 +270,7 @@ class StalkerClient(
             all
                 .asSequence()
                 .filter { categoryId == null || it.categoryId == categoryId }
-                .filter { keepVod(it.name, it.categoryId) }
+                .filter { keepVod(it.name) }
                 .map {
                     Series(
                         seriesId = it.longId,

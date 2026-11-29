@@ -1,7 +1,6 @@
 package com.carteltv.tv.data.preferences
 
 import android.content.SharedPreferences
-import kotlinx.serialization.Serializable
 
 /**
  * Playback preferences: title memory (speed/resume/subtitle scale), buffer preset, dialogue boost,
@@ -72,6 +71,25 @@ class PlaybackPreferences(private val sp: SharedPreferences) {
     fun setTitleSubtitleScale(ref: String, pct: Int) =
         titleMemoryPut(ref, "subscale", pct.coerceIn(50, 300).toString())
 
+    /** Per-title subtitle timing correction in milliseconds, positive is later; 0 when unset. */
+    fun titleSubtitleOffsetMs(ref: String): Int =
+        titleMemoryGet(ref, "suboffset")?.toIntOrNull() ?: 0
+
+    fun setTitleSubtitleOffsetMs(ref: String, ms: Int) =
+        titleMemoryPut(ref, "suboffset", ms.toString())
+
+    /** Cache file name of the online subtitle this title was last shown with; null when it has none. */
+    fun titleOnlineSubtitle(ref: String): String? =
+        titleMemoryGet(ref, "onlinesub")?.takeIf { it.isNotBlank() }
+
+    fun setTitleOnlineSubtitle(ref: String, fileName: String) =
+        titleMemoryPut(ref, "onlinesub", fileName)
+
+    /** Sound against picture in milliseconds, positive plays the sound later. One value for the whole setup. */
+    var audioSyncMs: Int
+        get() = sp.getInt("audio_sync_ms", 0)
+        set(v) = sp.edit().putInt("audio_sync_ms", v).apply()
+
     var cwHideTitles: Boolean
         get() = sp.getBoolean("cw_hide_titles", false)
         set(v) = sp.edit().putBoolean("cw_hide_titles", v).apply()
@@ -95,6 +113,11 @@ class PlaybackPreferences(private val sp: SharedPreferences) {
     var dialogueBoost: Int
         get() = sp.getInt("dialogue_boost", 0)
         set(v) = sp.edit().putInt("dialogue_boost", v.coerceIn(0, 3)).apply()
+
+    /** Night mode: quiet scenes up, loud ones down, on decoded audio. */
+    var nightMode: Boolean
+        get() = sp.getBoolean("night_mode", false)
+        set(v) = sp.edit().putBoolean("night_mode", v).apply()
 
     /** resume-card columns; continueWatchingCardColumns */
     var cwColumns: Int

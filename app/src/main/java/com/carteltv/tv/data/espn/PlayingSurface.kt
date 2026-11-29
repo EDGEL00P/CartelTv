@@ -1,5 +1,4 @@
 package com.carteltv.tv.data.espn
-import com.carteltv.tv.data.espn.EspnScoreboardClient
 
 /** Where a sport is played; the hero's backdrop draws it, as the turf behind a network's bug. */
 internal enum class PlayingSurface { FOOTBALL, PITCH, DIAMOND, COURT, ICE, TENNIS, CAGE, RING, TRACK, GOLF, CRICKET, POOL }
@@ -13,6 +12,7 @@ internal fun surfaceForPath(path: String): PlayingSurface? = when (path.substrin
     "hockey" -> PlayingSurface.ICE
     "tennis" -> PlayingSurface.TENNIS
     "mma" -> PlayingSurface.CAGE
+    "boxing" -> PlayingSurface.RING
     "golf" -> PlayingSurface.GOLF
     "racing" -> PlayingSurface.TRACK
     "cricket" -> PlayingSurface.CRICKET

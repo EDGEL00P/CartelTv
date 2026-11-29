@@ -3,11 +3,7 @@ package com.carteltv.tv.engine.stability
 import android.os.Process
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -25,13 +21,11 @@ object BackgroundWorkScheduler {
 
     private val playbackCount = MutableStateFlow(0)
     private val _playbackActive = MutableStateFlow(false)
-    val playbackActive: StateFlow<Boolean> = _playbackActive.asStateFlow()
 
     val isPlaybackActive: Boolean get() = _playbackActive.value
 
     @Volatile private var seekQuietUntilNanos = 0L
     @Volatile private var lastNavigationNanos = Long.MIN_VALUE / 2
-    private val navPause = NavigationPause()
 
     val heavyJobs = MutableStateFlow(0)
 
@@ -77,7 +71,6 @@ object BackgroundWorkScheduler {
 
     fun onNavigation(nowNanos: Long = System.nanoTime()) {
         lastNavigationNanos = nowNanos
-        navPause.onNavigation(nowNanos)
     }
 
     /** Call between batches on a worker thread (never Main) to yield during active D-pad scroll. */
@@ -110,26 +103,5 @@ object BackgroundWorkScheduler {
         seekQuietUntilNanos = 0L
         lastNavigationNanos = Long.MIN_VALUE / 2
         heavyJobs.value = 0
-        navPause.reset()
-    }
-}
-
-internal class NavigationPause(
-    private val idleWindowNs: Long = 2_000_000_000L,
-    private val nanoTime: () -> Long = System::nanoTime,
-) {
-    @Volatile private var lastNavigation = Long.MIN_VALUE / 2
-
-    fun onNavigation(nowNanos: Long = nanoTime()) {
-        lastNavigation = nowNanos
-    }
-
-    fun remainingMs(nowNanos: Long = nanoTime()): Long {
-        val remaining = idleWindowNs - (nowNanos - lastNavigation)
-        return if (remaining <= 0L) 0L else (remaining / 1_000_000L).coerceAtLeast(1L)
-    }
-
-    fun reset() {
-        lastNavigation = Long.MIN_VALUE / 2
     }
 }

@@ -1,5 +1,8 @@
 package com.carteltv.tv.ui.live
 
+import com.carteltv.tv.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -16,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.xtream.ProviderSession
@@ -39,13 +41,13 @@ fun ProviderStatusBanner() {
     val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(Date())
 
     val (msg, danger) = when {
-        h.isWarning -> "Your ${p.name} account is ${h.status?.lowercase()}. Streams may be refused, so check with your provider." to true
+        h.isWarning -> stringResource(R.string.provider_account_warning, p.name, h.status?.lowercase().orEmpty()) to true
         (h.maxCons ?: 0) > 0 && (h.activeCons ?: 0) > (h.maxCons ?: 0) ->
-            "All ${h.maxCons} connections are in use, so streams may stutter." to true
+            stringResource(R.string.provider_connections_warning, h.maxCons ?: 0) to true
         h.expiryMs > 0 && h.daysLeft in 0..7 -> {
             if (AppPreferences.providerExpiryNoticeDay == today) return
-            val when_ = if (h.daysLeft == 0) "ends today" else "ends in ${h.daysLeft} day${if (h.daysLeft == 1) "" else "s"}"
-            "${p.name} subscription $when_ (${DateFormat.getDateInstance().format(Date(h.expiryMs))})" to false
+            val until = DateFormat.getDateInstance().format(Date(h.expiryMs))
+            (if (h.daysLeft == 0) stringResource(R.string.provider_expiry_today, p.name, until) else pluralStringResource(R.plurals.provider_subscription_expiry_days, h.daysLeft, p.name, until, h.daysLeft)) to false
         }
         else -> return
     }

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -41,18 +42,20 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.carteltv.tv.data.preferences.AppPreferences
+import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.weather.Place
 import com.carteltv.tv.data.weather.RadarFeed
 import com.carteltv.tv.data.weather.TileCache
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.theme.ThemeSemantics
+import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusRing
 import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.ThemeSemantics
-import com.carteltv.tv.ui.theme.ThemeSpec
 import io.github.sceneview.SceneView
 import io.github.sceneview.math.Position
 import io.github.sceneview.math.Rotation
@@ -62,6 +65,10 @@ import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberMaterialLoader
 import io.github.sceneview.rememberModelLoader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.max
@@ -91,16 +98,75 @@ private const val DEFAULT_PITCH = 38f
 /** The ground plane spans 10 world units so pillar sizes stay independent of zoom. */
 private const val PLANE_UNITS = 10f
 
-private val GroundDarken = ColorMatrix(
-    floatArrayOf(0.36f, 0f, 0f, 0f, 0f, 0f, 0.38f, 0f, 0f, 0f, 0f, 0f, 0.42f, 0f, 2f, 0f, 0f, 0f, 1f, 0f),
-)
+private val GroundDarken =
+    ColorMatrix(
+        floatArrayOf(0.36f, 0f, 0f, 0f, 0f, 0f, 0.38f, 0f, 0f, 0f, 0f, 0f, 0.42f, 0f, 2f, 0f, 0f, 0f, 1f, 0f),
+    )
 
 private fun clockFmt(timeSec: Long): String = clockText(timeSec * 1000)
 
 /** One frame of the diorama: the composited ground texture and the pillars mined from it. */
-private class Diorama(val ground: Bitmap, val pillars: List<Pillar>) {
-    class Pillar(val u: Float, val v: Float, val level: Int, val height: Float)
+private class Diorama(
+    val ground: Bitmap,
+    val pillars: List<Pillar>,
+) {
+    class Pillar(
+        val u: Float,
+        val v: Float,
+        val level: Int,
+        val height: Float,
+    )
 }
+
+/** The visual inputs of one diorama. Camera orbit is deliberately absent: it needs no rebuild. */
+internal data class DioramaKey(
+    val index: Int,
+    val zoom: Int,
+    val centerLat: Double,
+    val centerLon: Double,
+    val tileVersion: Int,
+    val opacity: Int,
+)
+
+internal fun dioramaKey(
+    index: Int,
+    zoom: Int,
+    centerLat: Double,
+    centerLon: Double,
+    tileVersion: Int,
+    opacity: Int,
+): DioramaKey = DioramaKey(index, zoom, centerLat, centerLon, tileVersion, opacity)
+
+/** One rebuild at most per interval, keeping only the newest state when many changes arrive together. */
+internal class DioramaThrottle(
+    private val minIntervalMs: Long,
+) {
+    private var lastAcceptedMs: Long? = null
+    private var pending: DioramaKey? = null
+
+    fun seed(nowMs: Long) {
+        lastAcceptedMs = nowMs
+    }
+
+    fun offer(
+        key: DioramaKey,
+        nowMs: Long,
+    ): DioramaKey? {
+        pending = key
+        return take(nowMs)
+    }
+
+    fun tick(nowMs: Long): DioramaKey? = take(nowMs)
+
+    private fun take(nowMs: Long): DioramaKey? {
+        val last = lastAcceptedMs
+        if (last != null && nowMs - last < minIntervalMs) return null
+        lastAcceptedMs = nowMs
+        return pending.also { pending = null }
+    }
+}
+
+private const val DIORAMA_MIN_INTERVAL_MS = 250L
 
 /**
  * Off-main composite of basemap + radar overlay for one frame into a single texture, then a coarse
@@ -114,49 +180,54 @@ private suspend fun buildDiorama(
     centerTileX: Double,
     centerTileY: Double,
     opacity: Float,
-): Diorama? = withContext(Dispatchers.Default) {
-    val n = 1 shl z
-    val t0x = (centerTileX - SPAN_TILES / 2.0).roundToInt()
-    val t0y = (centerTileY - SPAN_TILES / 2.0).roundToInt()
-    val perTile = TEX_PX / SPAN_TILES
+): Diorama? =
+    withContext(Dispatchers.Default) {
+        val n = 1 shl z
+        val t0x = (centerTileX - SPAN_TILES / 2.0).roundToInt()
+        val t0y = (centerTileY - SPAN_TILES / 2.0).roundToInt()
+        val perTile = TEX_PX / SPAN_TILES
 
-    val ground = Bitmap.createBitmap(TEX_PX, TEX_PX, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(ground)
-    val mapPaint = Paint().apply { colorFilter = ColorMatrixColorFilter(GroundDarken) }
-    val radarPaint = Paint().apply { alpha = (opacity * 255).roundToInt().coerceIn(0, 255) }
+        val ground = Bitmap.createBitmap(TEX_PX, TEX_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(ground)
+        val mapPaint = Paint().apply { colorFilter = ColorMatrixColorFilter(GroundDarken) }
+        val radarPaint = Paint().apply { alpha = (opacity * 255).roundToInt().coerceIn(0, 255) }
 
-    val f = m.frames.getOrNull(frameIdx) ?: return@withContext null
-    val tileAt = { i: Int -> ((i % n) + n) % n }
-    for (ty in 0 until SPAN_TILES) for (tx in 0 until SPAN_TILES) {
-        val gx = tileAt(t0x + tx)
-        val gy = tileAt(t0y + ty)
-        val dstX = tx * perTile
-        val dstY = ty * perTile
-        val dst = android.graphics.Rect(dstX, dstY, dstX + perTile, dstY + perTile)
-        TileCache.peek(RadarFeed.baseUrl(z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, mapPaint) }
-        TileCache.peek(RadarFeed.radarUrl(m, f, z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, radarPaint) }
+        val f = m.frames.getOrNull(frameIdx) ?: return@withContext null
+        val tileAt = { i: Int -> ((i % n) + n) % n }
+        for (ty in 0 until SPAN_TILES) {
+            for (tx in 0 until SPAN_TILES) {
+                val gx = tileAt(t0x + tx)
+                val gy = tileAt(t0y + ty)
+                val dstX = tx * perTile
+                val dstY = ty * perTile
+                val dst = android.graphics.Rect(dstX, dstY, dstX + perTile, dstY + perTile)
+                TileCache.peek(RadarFeed.baseUrl(z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, mapPaint) }
+                TileCache.peek(RadarFeed.radarUrl(m, f, z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, radarPaint) }
+            }
+        }
+
+        // Coarse scan on a SCAN_GRID lattice, keeping the strongest echoes (level 7+ is heavy rain and
+        // up). Nearest legend colour gives the pillar tint; height grows with dBZ.
+        val pixels = IntArray(SCAN_GRID * SCAN_GRID)
+        ground.getPixels(pixels, 0, SCAN_GRID, 0, 0, SCAN_GRID, SCAN_GRID)
+        val pillars = ArrayList<Diorama.Pillar>()
+        val minSep = 1.6f / SCAN_GRID
+        for (gy in 0 until SCAN_GRID) {
+            for (gx in 0 until SCAN_GRID) {
+                val level = RadarFeed.level(pixels[gy * SCAN_GRID + gx])
+                if (level < PILLAR_MIN_LEVEL) continue
+                val u = (gx + 0.5f) / SCAN_GRID
+                val v = (gy + 0.5f) / SCAN_GRID
+                // Local-maximum debounce so a wide core doesn't melt into a solid slab of boxes.
+                if (pillars.any { max(Math.abs(it.u - u), Math.abs(it.v - v)) < minSep && it.level >= level }) continue
+                pillars.removeAll { max(Math.abs(it.u - u), Math.abs(it.v - v)) < minSep && it.level < level }
+                val dbz = RadarFeed.dbz(level).toFloat()
+                pillars += Diorama.Pillar(u, v, level, ((dbz - 25f) / 45f).coerceIn(0.12f, 1f))
+                if (pillars.size >= MAX_PILLARS) break
+            }
+        }
+        Diorama(ground, pillars.sortedByDescending { it.height })
     }
-
-    // Coarse scan on a SCAN_GRID lattice, keeping the strongest echoes (level 7+ is heavy rain and
-    // up). Nearest legend colour gives the pillar tint; height grows with dBZ.
-    val pixels = IntArray(SCAN_GRID * SCAN_GRID)
-    ground.getPixels(pixels, 0, SCAN_GRID, 0, 0, SCAN_GRID, SCAN_GRID)
-    val pillars = ArrayList<Diorama.Pillar>()
-    val minSep = 1.6f / SCAN_GRID
-    for (gy in 0 until SCAN_GRID) for (gx in 0 until SCAN_GRID) {
-        val level = RadarFeed.level(pixels[gy * SCAN_GRID + gx])
-        if (level < PILLAR_MIN_LEVEL) continue
-        val u = (gx + 0.5f) / SCAN_GRID
-        val v = (gy + 0.5f) / SCAN_GRID
-        // Local-maximum debounce so a wide core doesn't melt into a solid slab of boxes.
-        if (pillars.any { max(Math.abs(it.u - u), Math.abs(it.v - v)) < minSep && it.level >= level }) continue
-        pillars.removeAll { max(Math.abs(it.u - u), Math.abs(it.v - v)) < minSep && it.level < level }
-        val dbz = RadarFeed.dbz(level).toFloat()
-        pillars += Diorama.Pillar(u, v, level, ((dbz - 25f) / 45f).coerceIn(0.12f, 1f))
-        if (pillars.size >= MAX_PILLARS) break
-    }
-    Diorama(ground, pillars.sortedByDescending { it.height })
-}
 
 /** Full-screen 3D storm view over the radar page; Back or the Close control returns to 2D. */
 @Composable
@@ -178,12 +249,34 @@ fun Storm3DView(
     LaunchedEffect(Unit) { sceneFocus.awaitFocus() }
 
     // The ground texture and pillars track the shared timeline: frame, zoom, pan and loaded tiles.
-    // RadarMap stays composed underneath and keeps prefetching and driving playback.
-    LaunchedEffect(m, z, state.index, state.centerLat, state.centerLon, TileCache.version) {
+    // RadarMap stays composed underneath and keeps prefetching and driving playback. A rebuild at
+    // every timeline tick would allocate a 1024px bitmap per frame, so coalesce changes to one per
+    // interval while still landing on the newest state once a gesture or playback settles.
+    val dioramaThrottle = remember { DioramaThrottle(DIORAMA_MIN_INTERVAL_MS) }
+    LaunchedEffect(m, z) {
         val manifest = m ?: return@LaunchedEffect
-        val cx = worldX(state.centerLon, z)
-        val cy = worldY(state.centerLat, z)
-        diorama = buildDiorama(manifest, state.index, z, cx, cy, state.opacity / 100f)
+
+        fun key() = dioramaKey(state.index, z, state.centerLat, state.centerLon, TileCache.version, state.opacity)
+
+        suspend fun rebuild(k: DioramaKey) {
+            diorama = buildDiorama(manifest, k.index, z, worldX(k.centerLon, z), worldY(k.centerLat, z), k.opacity / 100f)
+        }
+
+        rebuild(key())
+        dioramaThrottle.seed(SystemClock.elapsedRealtime())
+        coroutineScope {
+            launch {
+                snapshotFlow(::key).collect { k ->
+                    dioramaThrottle.offer(k, SystemClock.elapsedRealtime())?.let { rebuild(it) }
+                }
+            }
+            launch {
+                while (isActive) {
+                    delay(DIORAMA_MIN_INTERVAL_MS)
+                    dioramaThrottle.tick(SystemClock.elapsedRealtime())?.let { rebuild(it) }
+                }
+            }
+        }
     }
 
     Box(modifier.fillMaxSize().background(Color.White)) {
@@ -196,26 +289,47 @@ fun Storm3DView(
         val dist = 6f + (12 - z).coerceAtLeast(0) * 0.9f
         val pitchRad = Math.toRadians(pitch.toDouble())
         val yawRad = Math.toRadians(yaw.toDouble())
-        val eye = Position(
-            x = (dist * cos(pitchRad) * sin(yawRad)).toFloat(),
-            y = (dist * sin(pitchRad)).toFloat(),
-            z = (dist * cos(pitchRad) * cos(yawRad)).toFloat(),
-        )
+        val eye =
+            Position(
+                x = (dist * cos(pitchRad) * sin(yawRad)).toFloat(),
+                y = (dist * sin(pitchRad)).toFloat(),
+                z = (dist * cos(pitchRad) * cos(yawRad)).toFloat(),
+            )
 
         SceneView(
-            modifier = Modifier.fillMaxSize()
-                .focusRequester(sceneFocus)
-                .focusable()
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (ev.key) {
-                        Key.DirectionLeft -> { yaw -= 6f; true }
-                        Key.DirectionRight -> { yaw += 6f; true }
-                        Key.DirectionUp -> { pitch = (pitch + 4f).coerceIn(15f, 85f); true }
-                        Key.DirectionDown -> { pitch = (pitch - 4f).coerceIn(15f, 85f); true }
-                        else -> false
-                    }
-                },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .focusRequester(sceneFocus)
+                    .focusable()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionLeft -> {
+                                yaw -= 6f
+                                true
+                            }
+
+                            Key.DirectionRight -> {
+                                yaw += 6f
+                                true
+                            }
+
+                            Key.DirectionUp -> {
+                                pitch = (pitch + 4f).coerceIn(15f, 85f)
+                                true
+                            }
+
+                            Key.DirectionDown -> {
+                                pitch = (pitch - 4f).coerceIn(15f, 85f)
+                                true
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    },
             engine = engine,
             modelLoader = modelLoader,
             cameraNode = cameraNode,
@@ -247,28 +361,33 @@ fun Storm3DView(
 
         // Readout + controls, mirroring the 2D page's glass styling.
         Column(Modifier.align(Alignment.TopStart).padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Safe.vertical)) {
-            MapBadge3D("Storm 3D · ${place.name}", dot = ThemeSemantics.accent)
+            MapBadge3D(stringResource(R.string.storm3d_title, place.name), dot = ThemeSemantics.accent)
             Spacer(Modifier.height(ThemeSpec.Space.sm))
-            MapBadge3D("Press the arrows to rotate the view. Press Back to exit.")
+            MapBadge3D(stringResource(R.string.storm3d_hint))
             if (m != null) {
                 Spacer(Modifier.height(ThemeSpec.Space.sm))
                 MapBadge3D(m.provider.attribution)
             }
         }
         m?.frames?.getOrNull(state.index)?.let { f ->
-            MapBadge3D(clockFmt(f.timeSec), Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical))
+            MapBadge3D(
+                clockFmt(f.timeSec),
+                Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical),
+            )
         }
 
         if (diorama == null) {
             MapBadge3D(
-                if (state.loading) "Loading 3D radar…" else "Waiting for radar data…",
+                if (state.loading) stringResource(R.string.storm3d_loading) else stringResource(R.string.storm3d_waiting),
                 Modifier.align(Alignment.Center),
                 dot = ThemeSemantics.accent,
             )
         }
 
         Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = ThemeSpec.Space.margin)
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = ThemeSpec.Space.margin)
                 .background(ThemeSemantics.scrimChip, RoundedCornerShape(ThemeSpec.Card.pill))
                 .padding(horizontal = ThemeSpec.Space.sm, vertical = ThemeSpec.Space.sm),
             horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
@@ -285,10 +404,15 @@ fun Storm3DView(
 }
 
 @Composable
-private fun MapBadge3D(text: String, modifier: Modifier = Modifier, dot: Color? = null) {
+private fun MapBadge3D(
+    text: String,
+    modifier: Modifier = Modifier,
+    dot: Color? = null,
+) {
     val shape = RoundedCornerShape(ThemeSpec.Card.pill)
     Row(
-        modifier.background(ThemeSemantics.scrimChip, shape)
+        modifier
+            .background(ThemeSemantics.scrimChip, shape)
             .border(1.dp, ThemeSemantics.hairline, shape)
             .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -318,10 +442,13 @@ private fun Control3D(
         (focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftIcon, pressed))
             .background(
-                when { primary -> ThemeSemantics.accent; focused -> ThemeSemantics.onMedia; else -> Color.Transparent },
+                when {
+                    primary -> ThemeSemantics.accent
+                    focused -> ThemeSemantics.onMedia
+                    else -> Color.Transparent
+                },
                 shape,
-            )
-            .focusRing(focused, shape, idle = Color.Transparent)
+            ).focusRing(focused, shape, idle = Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickableNoIndication(interaction, onClick)
             .padding(ThemeSpec.Space.cozy),
@@ -331,9 +458,11 @@ private fun Control3D(
 
 /** One unlit material per NEXRAD level, remembered so pillar rebuilds don't churn materials. */
 @Composable
-private fun rememberPillarMaterial(materialLoader: io.github.sceneview.loaders.MaterialLoader, level: Int) =
-    remember(materialLoader, level) {
-        materialLoader.createUnlitColorInstance(
-            RadarFeed.legend[(level - 1).coerceIn(0, RadarFeed.legend.lastIndex)].toInt(),
-        )
-    }
+private fun rememberPillarMaterial(
+    materialLoader: io.github.sceneview.loaders.MaterialLoader,
+    level: Int,
+) = remember(materialLoader, level) {
+    materialLoader.createUnlitColorInstance(
+        RadarFeed.legend[(level - 1).coerceIn(0, RadarFeed.legend.lastIndex)].toInt(),
+    )
+}

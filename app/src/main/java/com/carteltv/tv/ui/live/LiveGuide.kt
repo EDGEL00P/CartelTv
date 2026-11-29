@@ -1,32 +1,16 @@
 package com.carteltv.tv.ui.live
 
 import android.content.Intent
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -39,11 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,22 +60,15 @@ import com.carteltv.tv.ui.components.PageLoading
 import com.carteltv.tv.ui.components.StagedScreen
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.combinedClickableNoIndication
-import com.carteltv.tv.ui.components.entryFocus
-import com.carteltv.tv.ui.components.keyFocusTarget
-import com.carteltv.tv.ui.components.rememberKeyFocusRegistry
-import com.carteltv.tv.ui.components.restoreKeyFocus
 import com.carteltv.tv.ui.nav.PageChipRow
 import com.carteltv.tv.ui.nav.ScreenPage
+import com.carteltv.tv.ui.nav.ShellInsetStart
+import com.carteltv.tv.ui.nav.ShellTop
+import com.carteltv.tv.ui.nav.tuckedAbove
 import com.carteltv.tv.ui.sports.DialogButton
 import com.carteltv.tv.ui.sports.DialogFrame
-import com.carteltv.tv.ui.theme.GenreTones
-import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusRing
-import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.scaleAlpha
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -103,11 +79,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
-internal fun hhmm(ms: Long): String = ClockFormat.time(ms, clock24 = true)
-
-/** Dense rows lift vertically only, so their focus rings stay inside the guide's clipped panels. */
-@Composable
-private fun Modifier.focusLiftRow(scale: State<Float>): Modifier = graphicsLayer { scaleY = scale.value }
+internal fun hhmm(ms: Long): String = ClockFormat.time(ms, AppPreferences.clock24)
 
 /** Programme listings per channel, fetched lazily as rows scroll into view, a few at a time. */
 internal object GuideData {
@@ -132,6 +104,12 @@ internal object GuideData {
                     inFlight.remove(id)
                 }
             }
+    }
+
+    /** Makes the row for [id] read its schedule again. */
+    fun forget(id: Long) {
+        stamp.remove(id)
+        slots.remove(id)
     }
 
     fun cancelLoads() {
@@ -351,7 +329,7 @@ internal fun GroupChips(
             item(key = b.key) {
                 val gated = !unlocked && GuideCategories.idsFor(b.key, groups).let { it.isNotEmpty() && it.all { id -> id in lockedIds } }
                 FilterChip(
-                    if (gated) "PIN " + b.label else b.label,
+                    if (gated) stringResource(R.string.guide_pinned_category, b.label) else b.label,
                     GuideCategories.parsePick(pick)?.first == b.key,
                     icon = bucketIcon(b.key),
                 ) {
@@ -367,13 +345,17 @@ internal fun GroupChips(
     if (regions.isEmpty()) return
     val label = GuideCategories.all.first { it.key == bucket }.label
     PageChipRow {
-        item { FilterChip("All $label", region == null, icon = R.drawable.ph_squares_four) { request("cat:$bucket", label) } }
+        item {
+            FilterChip(stringResource(R.string.guide_all_category, label), region == null, icon = R.drawable.ph_squares_four) {
+                request("cat:$bucket", label)
+            }
+        }
         regions.forEach { r ->
             item(key = "$bucket:$r") {
                 val gated =
                     !unlocked && GuideCategories.idsFor(bucket, groups, r).let { it.isNotEmpty() && it.all { id -> id in lockedIds } }
                 FilterChip(
-                    if (gated) "PIN $r" else r,
+                    if (gated) stringResource(R.string.guide_pinned_category, r) else r,
                     region == r,
                     icon = R.drawable.ph_navigation_arrow,
                 ) { request("cat:$bucket:$r", "$label $r") }
@@ -470,6 +452,7 @@ internal fun ProgramSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val client =
         ProviderSession.current ?: run {
             onDismiss()
@@ -518,13 +501,13 @@ internal fun ProgramSheet(
         }
         when (phase) {
             GuideModel.Phase.LIVE -> {
-                DialogAction("Tune in", R.drawable.ph_play, GuideModel.leftLabel(slot, now)) { tune() }
+                DialogAction(stringResource(R.string.guide_tune_in), R.drawable.ph_play, GuideModel.leftLabel(slot, now)) { tune() }
                 if (catchupDays > 0 &&
                     now - slot.startMs >= 60_000L
                 ) {
-                    DialogAction("Watch from the start", R.drawable.ph_clock_counter_clockwise) { fromStart(now) }
+                    DialogAction(stringResource(R.string.guide_watch_from_start), R.drawable.ph_clock_counter_clockwise) { fromStart(now) }
                 }
-                DialogAction("Record the rest", R.drawable.ph_record) {
+                DialogAction(stringResource(R.string.guide_record_rest), R.drawable.ph_record) {
                     val pad = AppPreferences.recPadAfterMin * 60_000L
                     RecordingService.start(
                         ctx.applicationContext,
@@ -532,7 +515,7 @@ internal fun ProgramSheet(
                         alertTitle,
                         durationMs = (slot.stopMs - now + pad).coerceAtLeast(60_000L),
                     )
-                    toast("Recording started: ${slot.title}")
+                    toast(resources.getString(R.string.guide_recording_started, slot.title))
                     onDismiss()
                 }
             }
@@ -540,14 +523,18 @@ internal fun ProgramSheet(
             GuideModel.Phase.PAST -> {
                 if (inCatchupWindow) {
                     DialogAction(
-                        "Watch from the start",
+                        stringResource(R.string.guide_watch_from_start),
                         R.drawable.ph_clock_counter_clockwise,
-                        "$catchupDays day${if (catchupDays == 1) "" else "s"} of catch-up",
+                        pluralStringResource(R.plurals.guide_catchup_days, catchupDays, catchupDays),
                     ) {
                         fromStart(slot.stopMs)
                     }
                 } else {
-                    DialogAction("Tune in to the channel", R.drawable.ph_play, "No catch-up on this channel") { tune() }
+                    DialogAction(
+                        stringResource(R.string.guide_tune_channel),
+                        R.drawable.ph_play,
+                        stringResource(R.string.guide_no_catchup),
+                    ) { tune() }
                 }
             }
 
@@ -568,11 +555,11 @@ internal fun ProgramSheet(
                             name,
                         )
                     ) {
-                        toast("Too close to the start to set an alert")
+                        toast(resources.getString(R.string.guide_alert_too_close))
                     }
                     tick++
                 }
-                DialogAction("Record this programme", R.drawable.ph_record) {
+                DialogAction(stringResource(R.string.guide_record_programme), R.drawable.ph_record) {
                     RecordingScheduler.schedule(
                         ctx.applicationContext,
                         alertTitle,
@@ -580,14 +567,14 @@ internal fun ProgramSheet(
                         slot.startMs,
                         (slot.stopMs - slot.startMs).coerceAtLeast(60_000L),
                     )
-                    toast("Scheduled for ${hhmm(slot.startMs)}")
+                    toast(resources.getString(R.string.guide_scheduled_for, hhmm(slot.startMs)))
                     onDismiss()
                 }
-                DialogAction("Tune in to the channel", R.drawable.ph_play) { tune() }
+                DialogAction(stringResource(R.string.guide_tune_channel), R.drawable.ph_play) { tune() }
             }
         }
         if (phase != GuideModel.Phase.PAST) {
-            DialogAction("Record the whole series", R.drawable.ph_record) {
+            DialogAction(stringResource(R.string.guide_record_series), R.drawable.ph_record) {
                 // Series link: schedule every future broadcast of this programme title on this channel.
                 val channelName = name
                 val needle = GuideModel.cleanTitle(slot.title).lowercase()
@@ -617,12 +604,12 @@ internal fun ProgramSheet(
                         )
                     }
                 }
-                toast("Series recording scheduled: ${slot.title}")
+                toast(resources.getString(R.string.guide_series_recording_scheduled, slot.title))
                 onDismiss()
             }
         }
         DialogAction(
-            if (fav) "Remove from favourites" else "Add to favourites",
+            if (fav) stringResource(R.string.guide_remove_favourite) else stringResource(R.string.guide_add_favourite),
             if (fav) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
         ) {
             AppPreferences.toggleFav("live:${stream.streamId}")
@@ -631,91 +618,16 @@ internal fun ProgramSheet(
     }
 }
 
-private val GenreSports = GenreTones.sports
-private val GenreNews = GenreTones.news
-private val GenreMovies = GenreTones.movies
-private val GenreNature = GenreTones.nature
-private val GenreKids = GenreTones.kids
-
-private val SPORT_WORDS =
-    listOf(
-        " vs ",
-        " vs. ",
-        " v ",
-        "nfl",
-        "nba",
-        "nhl",
-        "mlb",
-        "ufc",
-        "football",
-        "soccer",
-        "basketball",
-        "hockey",
-        "baseball",
-        "golf",
-        "tennis",
-        "racing",
-        "formula",
-        "boxing",
-        "wrestling",
-        "sport",
-        "league",
-        "premier",
-        "fifa",
-        "espn",
-    )
-private val NEWS_WORDS = listOf("news", "weather", "politic", "headline", "the brief", "world today")
-private val MOVIE_WORDS = listOf("movie", "film", "cinema")
-private val NATURE_WORDS = listOf("documentary", "nature", "wildlife", "planet", "ocean", "history", "science", "earth")
-private val KIDS_WORDS = listOf("kids", "cartoon", "animation", "toon", "children", "junior")
-
-private enum class GuideGenre { KIDS, SPORTS, NEWS, MOVIES, NATURE }
-
-/** The genre of a programme, read from its title and blurb; null when nothing says what it is. */
-private fun genreOf(
-    title: String,
-    description: String?,
-): GuideGenre? {
-    val text = " ${title.lowercase()} ${description.orEmpty().lowercase().take(120)} "
-    return when {
-        KIDS_WORDS.any { it in text } -> GuideGenre.KIDS
-        SPORT_WORDS.any { it in text } -> GuideGenre.SPORTS
-        NEWS_WORDS.any { it in text } -> GuideGenre.NEWS
-        MOVIE_WORDS.any { it in text } -> GuideGenre.MOVIES
-        NATURE_WORDS.any { it in text } -> GuideGenre.NATURE
-        else -> null
-    }
-}
-
-/** The colour family of a programme; labels are derived from the genre, never from equal colour values. */
-internal fun genreTint(
-    title: String,
-    description: String?,
-): Color? =
-    when (genreOf(title, description)) {
-        GuideGenre.KIDS -> GenreKids
-        GuideGenre.SPORTS -> GenreSports
-        GuideGenre.NEWS -> GenreNews
-        GuideGenre.MOVIES -> GenreMovies
-        GuideGenre.NATURE -> GenreNature
-        null -> null
-    }
-
-internal fun categoryLabel(
-    title: String,
-    description: String?,
-): String? = genreOf(title, description)?.name
-
 @Composable
 internal fun GuideContent() {
     val ctx = LocalContext.current
     val currentClient by ProviderSession.currentFlow.collectAsStateWithLifecycle()
     val client = currentClient
-    ScreenPage {
-        StagedScreen(section = com.carteltv.tv.nav.AppSection.GUIDE) {
-            // The frame draws the masthead; with no provider the notice is the one thing on the page.
+    ScreenPage(bleedTop = true, bleedStart = true) {
+        StagedScreen {
+            // The frame draws the navigation; with no provider the notice is the one thing on the page.
             if (client == null) {
-                NeedProviderNotice()
+                Box(Modifier.fillMaxSize().padding(start = ShellInsetStart, top = ShellTop)) { NeedProviderNotice() }
                 return@StagedScreen
             }
             androidx.compose.runtime.DisposableEffect(Unit) { onDispose { GuideData.cancelLoads() } }
@@ -796,7 +708,8 @@ internal fun GuideContent() {
 
             // Live TV opens as a television does: on the last channel, full screen. The guide and channel
             // list come up over the picture; Back from the picture lands on this page, which stays put.
-            var autoTuned by androidx.compose.runtime.saveable.rememberSaveable(client) { mutableStateOf(false) }
+            var autoTuned by androidx.compose.runtime.saveable
+                .rememberSaveable(client) { mutableStateOf(false) }
             LaunchedEffect(channelsLoaded) {
                 if (autoTuned || !channelsLoaded) return@LaunchedEffect
                 autoTuned = true
@@ -817,581 +730,106 @@ internal fun GuideContent() {
                 )
             }
 
-            Column(Modifier.fillMaxSize()) {
-                ProviderStatusBanner()
-                GroupChips(groups, pick, trailing = {
-                    FilterChip("Multiview", selected = false, icon = R.drawable.ph_monitor_play) { openMultiview() }
-                }) { newPick ->
-                    FocusMemoryStore.remember("live-guide:$pick", selectedChannelId?.toString())
-                    pick = newPick
-                    selectedChannelId = FocusMemoryStore.peek("live-guide:$newPick")?.toLongOrNull()
-                }
-
-                if (shown.isEmpty()) {
-                    if (!channelsLoaded) {
-                        PageLoading()
-                    } else if (all.isEmpty() && LiveChannels.refreshFailed) {
-                        // A dead provider must not read as an empty playlist; the loop retries on its own.
-                        val providerName = AppPreferences.activeProvider()?.name ?: "Your provider"
-                        PageError(
-                            "$providerName could not be reached.",
-                            retryLabel = "Retry",
-                            onRetry = { guideRetryTick++ },
-                        )
-                    } else {
-                        when (pick) {
-                            "fav" -> {
-                                EmptyState(
-                                    stringResource(R.string.empty_no_favourites),
-                                    hint = stringResource(R.string.guide_fav_hint),
-                                    icon = R.drawable.ph_bookmark_simple,
-                                )
-                            }
-
-                            "events" -> {
-                                EmptyState("No live events on right now", icon = R.drawable.ph_basketball)
-                            }
-
-                            "recent" -> {
-                                EmptyState(
-                                    stringResource(R.string.empty_nothing_watched),
-                                    hint = stringResource(R.string.empty_nothing_watched_hint),
-                                    icon = R.drawable.ph_clock_counter_clockwise,
-                                )
-                            }
-
-                            else -> {
-                                EmptyState(
-                                    stringResource(R.string.live_no_group),
-                                    hint = stringResource(R.string.live_no_group_hint),
-                                    icon = R.drawable.ph_broadcast,
-                                )
-                            }
+            // The page is a stage, as the deck is: the programme in hand is the picture behind the guide.
+            val stage = remember { HorizonStage() }
+            Box(Modifier.fillMaxSize()) {
+                if (shown.isNotEmpty()) HorizonBackdrop(stage)
+                Column(Modifier.fillMaxSize().padding(start = ShellInsetStart, top = ShellTop)) {
+                    ProviderStatusBanner()
+                    // The groups stay out of sight above the listings until Up brings focus to them. With no listings
+                    // they are the way out of an empty group, so they stay.
+                    var chipsFocused by remember { mutableStateOf(false) }
+                    Box(Modifier.onFocusChanged { chipsFocused = it.hasFocus }.tuckedAbove(shown.isNotEmpty() && !chipsFocused)) {
+                        GroupChips(groups, pick, trailing = {
+                            FilterChip(
+                                stringResource(R.string.player_multiview),
+                                selected = false,
+                                icon = R.drawable.ph_monitor_play,
+                            ) { openMultiview() }
+                        }) { newPick ->
+                            FocusMemoryStore.remember("live-guide:$pick", selectedChannelId?.toString())
+                            pick = newPick
+                            selectedChannelId = FocusMemoryStore.peek("live-guide:$newPick")?.toLongOrNull()
                         }
                     }
-                } else {
-                    TimelineGuide(
-                        channels = shown,
-                        selectedId = selectedChannelId,
-                        zone = "live-guide:$pick",
-                        now = now,
-                        client = client,
-                        ctx = ctx,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .padding(
-                                    start = ThemeSpec.Space.margin,
-                                    end = ThemeSpec.Safe.horizontal,
-                                    top = ThemeSpec.Space.sm,
-                                    bottom = ThemeSpec.Space.sm,
-                                ),
-                        onSelect = { selectedChannelId = it.streamId },
-                        onWatch = { watch(it) },
-                        onTune = { s, slot -> if (GuideModel.phase(slot, now) == GuideModel.Phase.PAST) sheet = s to slot else watch(s) },
-                        onDetails = { s, slot -> sheet = s to slot },
-                    )
+
+                    if (shown.isEmpty()) {
+                        if (!channelsLoaded) {
+                            PageLoading()
+                        } else if (all.isEmpty() && LiveChannels.refreshFailed) {
+                            // A dead provider must not read as an empty playlist; the loop retries on its own.
+                            val providerName = AppPreferences.activeProvider()?.name ?: stringResource(R.string.guide_no_provider_title)
+                            PageError(
+                                stringResource(R.string.guide_provider_unreachable, providerName),
+                                onRetry = { guideRetryTick++ },
+                            )
+                        } else {
+                            when (pick) {
+                                "fav" -> {
+                                    EmptyState(
+                                        stringResource(R.string.empty_no_favourites),
+                                        hint = stringResource(R.string.guide_fav_hint),
+                                        icon = R.drawable.ph_bookmark_simple,
+                                    )
+                                }
+
+                                "events" -> {
+                                    EmptyState(stringResource(R.string.guide_no_live_events), icon = R.drawable.ph_basketball)
+                                }
+
+                                "recent" -> {
+                                    EmptyState(
+                                        stringResource(R.string.empty_nothing_watched),
+                                        hint = stringResource(R.string.empty_nothing_watched_hint),
+                                        icon = R.drawable.ph_clock_counter_clockwise,
+                                    )
+                                }
+
+                                else -> {
+                                    EmptyState(
+                                        stringResource(R.string.live_no_group),
+                                        hint = stringResource(R.string.live_no_group_hint),
+                                        icon = R.drawable.ph_broadcast,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LiveHorizon(
+                            channels = shown,
+                            selectedId = selectedChannelId,
+                            zone = "live-guide:$pick",
+                            now = now,
+                            client = client,
+                            ctx = ctx,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = ThemeSpec.Space.margin,
+                                        end = ThemeSpec.Safe.horizontal,
+                                        top = ThemeSpec.Space.sm,
+                                        bottom = ThemeSpec.Space.sm,
+                                    ),
+                            onSelect = { selectedChannelId = it.streamId },
+                            onWatch = { watch(it) },
+                            onTune = { s, slot ->
+                                if (GuideModel.phase(slot, now) ==
+                                    GuideModel.Phase.PAST
+                                ) {
+                                    sheet = s to slot
+                                } else {
+                                    watch(s)
+                                }
+                            },
+                            onDetails = { s, slot -> sheet = s to slot },
+                            onFixGuide = { showFixGuide(ctx, client, it) },
+                            stage = stage,
+                        )
+                    }
                 }
             }
             sheet?.let { (s, slot) -> ProgramSheet(s, slot, onDismiss = { sheet = null }) }
-        }
-    }
-}
-
-private const val GUIDE_WINDOW_BEFORE_MS = 30L * 60_000L
-private const val GUIDE_WINDOW_AFTER_MS = 330L * 60_000L
-private const val GUIDE_HOUR_MS = 60L * 60_000L
-private val GUIDE_MINUTE_WIDTH = 1.7.dp
-private val GUIDE_CHANNEL_WIDTH = ThemeSpec.Layout.guideChannelWidth
-private val GUIDE_ROW_HEIGHT = ThemeSpec.Layout.guideRowHeight
-private val GUIDE_TIMELINE_WIDTH = GUIDE_MINUTE_WIDTH * 360f
-
-private fun guideOffset(
-    ms: Long,
-    windowStart: Long,
-): Dp = GUIDE_MINUTE_WIDTH * ((ms - windowStart) / 60_000f)
-
-private fun guideWidth(durationMs: Long): Dp = GUIDE_MINUTE_WIDTH * (durationMs / 60_000f)
-
-/** A conventional EPG: fixed channels, one shared horizontal clock and independently loaded rows. */
-@Composable
-internal fun TimelineGuide(
-    channels: List<XtreamClient.LiveStream>,
-    selectedId: Long?,
-    zone: String,
-    now: Long,
-    client: XtreamClient,
-    ctx: android.content.Context,
-    modifier: Modifier,
-    onSelect: (XtreamClient.LiveStream) -> Unit,
-    onWatch: (XtreamClient.LiveStream) -> Unit,
-    onTune: (XtreamClient.LiveStream, GuideModel.Slot) -> Unit,
-    onDetails: (XtreamClient.LiveStream, GuideModel.Slot) -> Unit,
-) {
-    val timelineState = rememberScrollState()
-    val listState = rememberLazyListState()
-    val firstFocus = remember { FocusRequester() }
-    val focusRegistry = rememberKeyFocusRegistry()
-    val channelKeys = remember(channels) { channels.map { it.streamId.toString() } }
-    val hasRestorableFocus = FocusMemoryStore.peek(zone) in channelKeys
-    LaunchedEffect(zone, channelKeys) {
-        restoreKeyFocus(zone, channelKeys, focusRegistry) { listState.scrollToItem(it) }
-    }
-    val windowStart = now - GUIDE_WINDOW_BEFORE_MS
-    val windowEnd = now + GUIDE_WINDOW_AFTER_MS
-    var focusedProgram by remember { mutableStateOf<Pair<Long, GuideModel.Slot>?>(null) }
-    val selected = channels.firstOrNull { it.streamId == selectedId } ?: channels.first()
-    val selectedSlots = GuideData.slots[selected.streamId].orEmpty()
-    val summarySlot =
-        focusedProgram?.takeIf { it.first == selected.streamId }?.second
-            ?: selectedSlots.firstOrNull { GuideModel.phase(it, now) == GuideModel.Phase.LIVE }
-            ?: selectedSlots.firstOrNull { it.stopMs > now }
-
-    Column(modifier) {
-        GuideFocusSummary(selected, summarySlot, now, programFocused = focusedProgram?.first == selected.streamId)
-        Spacer(Modifier.height(ThemeSpec.Space.sm))
-        GuideTimelineHeader(windowStart, windowEnd, now, timelineState)
-        LazyColumn(
-            state = listState,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                    .background(ThemeSemantics.surfaceRest)
-                    .focusRestorer(firstFocus)
-                    .focusGroup(),
-        ) {
-            itemsIndexed(channels, key = { _, stream -> stream.streamId }) { index, stream ->
-                GuideTimelineRow(
-                    stream = stream,
-                    rowNumber = index + 1,
-                    selected = stream.streamId == selected.streamId,
-                    now = now,
-                    windowStart = windowStart,
-                    windowEnd = windowEnd,
-                    client = client,
-                    ctx = ctx,
-                    timelineState = timelineState,
-                    modifier =
-                        Modifier
-                            .keyFocusTarget(focusRegistry, zone, stream.streamId.toString())
-                            .then(
-                                if (index == 0) {
-                                    Modifier.entryFocus(key = zone, enabled = !hasRestorableFocus, requester = firstFocus)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    onChannelFocus = {
-                        focusedProgram = null
-                        onSelect(stream)
-                    },
-                    onProgramFocus = { slot ->
-                        focusedProgram = stream.streamId to slot
-                        onSelect(stream)
-                    },
-                    onWatch = { onWatch(stream) },
-                    onTune = { slot -> onTune(stream, slot) },
-                    onDetails = { slot -> onDetails(stream, slot) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GuideFocusSummary(
-    stream: XtreamClient.LiveStream,
-    slot: GuideModel.Slot?,
-    now: Long,
-    programFocused: Boolean,
-) {
-    val phase = slot?.let { GuideModel.phase(it, now) }
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(ThemeSpec.Layout.guideSummaryHeight)
-            .clip(shape)
-            .background(ThemeSemantics.surfaceRaised)
-            .border(ThemeSpec.Focus.ringWidth, ThemeSemantics.hairline, shape)
-            .padding(horizontal = ThemeSpec.Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ChannelLogo(stream, 36.dp)
-        Spacer(Modifier.width(ThemeSpec.Space.cozy))
-        Column(Modifier.width(GUIDE_CHANNEL_WIDTH - 56.dp)) {
-            Text(
-                GuideModel.displayName(stream.name),
-                fontSize = ThemeSpec.Type.meta,
-                fontFamily = ThemeSpec.Font.broadcast,
-                fontWeight = FontWeight.SemiBold,
-                color = ThemeSemantics.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            QualityBadge(stream.name)
-        }
-        Spacer(Modifier.width(ThemeSpec.Space.md))
-        Column(Modifier.weight(1f)) {
-            Text(
-                slot?.title ?: "Guide data unavailable",
-                fontSize = ThemeSpec.Type.title,
-                fontFamily = ThemeSpec.Font.broadcast,
-                fontWeight = FontWeight.SemiBold,
-                color = if (slot == null) ThemeSemantics.textSecondary else ThemeSemantics.textEmphatic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ThemeSpec.Space.xs))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (phase == GuideModel.Phase.LIVE) {
-                    PhosphorIcon(R.drawable.ph_broadcast, ThemeSemantics.live, 13.dp)
-                    Spacer(Modifier.width(ThemeSpec.Space.xs))
-                    Text(
-                        "LIVE",
-                        fontSize = ThemeSpec.Type.label,
-                        fontFamily = ThemeSpec.Font.broadcast,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ThemeSemantics.textEmphatic,
-                        letterSpacing = ThemeSpec.Type.trackCaps,
-                    )
-                    Spacer(Modifier.width(ThemeSpec.Space.sm))
-                }
-                Text(
-                    when {
-                        slot == null -> "Select a channel to tune in"
-
-                        phase == GuideModel.Phase.LIVE -> "${hhmm(
-                            slot.startMs,
-                        )} – ${hhmm(slot.stopMs)}  ·  ${GuideModel.leftLabel(slot, now)}"
-
-                        else -> "${hhmm(slot.startMs)} – ${hhmm(slot.stopMs)}"
-                    },
-                    fontSize = ThemeSpec.Type.label,
-                    fontFamily = ThemeSpec.Font.mono,
-                    color = if (phase == GuideModel.Phase.LIVE) ThemeSemantics.accent else ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                )
-            }
-            slot?.description?.takeIf { programFocused && it.isNotBlank() }?.let { description ->
-                Spacer(Modifier.height(ThemeSpec.Space.xs))
-                Text(
-                    description,
-                    fontSize = ThemeSpec.Type.micro,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (programFocused) {
-            PhosphorIcon(R.drawable.ph_info, ThemeSemantics.textTertiary, 14.dp)
-            Spacer(Modifier.width(ThemeSpec.Space.xs))
-            Text(
-                "OK  Details",
-                fontSize = ThemeSpec.Type.label,
-                fontFamily = ThemeSpec.Font.broadcast,
-                color = ThemeSemantics.textTertiary,
-                maxLines = 1,
-            )
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
-            PhosphorIcon(R.drawable.ph_play, ThemeSemantics.textTertiary, 14.dp)
-            Spacer(Modifier.width(ThemeSpec.Space.xs))
-            Text(
-                "Hold OK  Watch",
-                fontSize = ThemeSpec.Type.label,
-                fontFamily = ThemeSpec.Font.broadcast,
-                color = ThemeSemantics.textTertiary,
-                maxLines = 1,
-            )
-        } else {
-            PhosphorIcon(R.drawable.ph_play, ThemeSemantics.textTertiary, 14.dp)
-            Spacer(Modifier.width(ThemeSpec.Space.xs))
-            Text(
-                "OK  Watch channel",
-                fontSize = ThemeSpec.Type.label,
-                fontFamily = ThemeSpec.Font.broadcast,
-                color = ThemeSemantics.textTertiary,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun GuideTimelineHeader(
-    windowStart: Long,
-    windowEnd: Long,
-    now: Long,
-    timelineState: androidx.compose.foundation.ScrollState,
-) {
-    val hourMarks =
-        remember(windowStart, windowEnd) {
-            buildList {
-                var mark = ((windowStart + GUIDE_HOUR_MS - 1) / GUIDE_HOUR_MS) * GUIDE_HOUR_MS
-                while (mark <= windowEnd) {
-                    add(mark)
-                    mark += GUIDE_HOUR_MS
-                }
-            }
-        }
-    Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.width(GUIDE_CHANNEL_WIDTH).padding(start = ThemeSpec.Space.cozy),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PhosphorIcon(R.drawable.ph_broadcast, ThemeSemantics.textTertiary, 12.dp)
-            Spacer(Modifier.width(ThemeSpec.Space.xs))
-            Text(
-                "CHANNEL",
-                fontSize = ThemeSpec.Type.micro,
-                fontFamily = ThemeSpec.Font.broadcast,
-                fontWeight = FontWeight.Bold,
-                color = ThemeSemantics.textTertiary,
-                letterSpacing = ThemeSpec.Type.trackCaps,
-            )
-        }
-        Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(timelineState, enabled = false)) {
-            Box(Modifier.width(GUIDE_TIMELINE_WIDTH).fillMaxHeight()) {
-                hourMarks.forEach { mark ->
-                    Text(
-                        hhmm(mark),
-                        modifier = Modifier.offset(x = guideOffset(mark, windowStart) + ThemeSpec.Space.xs),
-                        fontSize = ThemeSpec.Type.label,
-                        fontFamily = ThemeSpec.Font.mono,
-                        color = ThemeSemantics.textSecondary,
-                        maxLines = 1,
-                    )
-                }
-                Box(
-                    Modifier
-                        .offset(x = guideOffset(now, windowStart))
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(ThemeSemantics.live),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun GuideTimelineRow(
-    stream: XtreamClient.LiveStream,
-    rowNumber: Int,
-    selected: Boolean,
-    now: Long,
-    windowStart: Long,
-    windowEnd: Long,
-    client: XtreamClient,
-    ctx: android.content.Context,
-    timelineState: androidx.compose.foundation.ScrollState,
-    modifier: Modifier,
-    onChannelFocus: () -> Unit,
-    onProgramFocus: (GuideModel.Slot) -> Unit,
-    onWatch: () -> Unit,
-    onTune: (GuideModel.Slot) -> Unit,
-    onDetails: (GuideModel.Slot) -> Unit,
-) {
-    GuideData.loadDetached(ctx, client, stream.streamId)
-    val slots = GuideData.slots[stream.streamId].orEmpty()
-    val visibleSlots =
-        remember(slots, windowStart, windowEnd) {
-            slots.filter { it.stopMs > windowStart && it.startMs < windowEnd }.sortedBy { it.startMs }
-        }
-    Row(Modifier.fillMaxWidth().height(GUIDE_ROW_HEIGHT)) {
-        GuideChannelCell(
-            stream = stream,
-            rowNumber = rowNumber,
-            selected = selected,
-            modifier = modifier.width(GUIDE_CHANNEL_WIDTH),
-            onFocused = onChannelFocus,
-            onWatch = onWatch,
-        )
-        Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(timelineState)) {
-            Box(Modifier.width(GUIDE_TIMELINE_WIDTH).fillMaxHeight()) {
-                visibleSlots.forEach { slot ->
-                    val visibleStart = slot.startMs.coerceAtLeast(windowStart)
-                    val visibleEnd = slot.stopMs.coerceAtMost(windowEnd)
-                    Box(
-                        Modifier
-                            .offset(x = guideOffset(visibleStart, windowStart))
-                            .width(guideWidth(visibleEnd - visibleStart))
-                            .fillMaxHeight()
-                            .padding(horizontal = 1.dp, vertical = 3.dp),
-                    ) {
-                        GuideProgramCell(
-                            slot = slot,
-                            phase = GuideModel.phase(slot, now),
-                            now = now,
-                            onFocused = { onProgramFocus(slot) },
-                            onTune = { onTune(slot) },
-                            onDetails = { onDetails(slot) },
-                        )
-                    }
-                }
-                if (visibleSlots.isEmpty()) {
-                    Text(
-                        if (GuideData.slots.containsKey(stream.streamId)) "No programme information" else "Loading guide…",
-                        modifier = Modifier.padding(start = ThemeSpec.Space.cozy, top = ThemeSpec.Space.lg),
-                        fontSize = ThemeSpec.Type.label,
-                        fontFamily = ThemeSpec.Font.broadcast,
-                        color = ThemeSemantics.textTertiary,
-                    )
-                }
-                Box(
-                    Modifier
-                        .offset(x = guideOffset(now, windowStart))
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(ThemeSemantics.live.copy(alpha = 0.8f)),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun GuideChannelCell(
-    stream: XtreamClient.LiveStream,
-    rowNumber: Int,
-    selected: Boolean,
-    modifier: Modifier,
-    onFocused: () -> Unit,
-    onWatch: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
-    val scale = focusScaleState(focused, lift = ThemeSpec.Focus.liftCompact)
-    Row(
-        modifier
-            .fillMaxHeight()
-            .padding(horizontal = 3.dp, vertical = 3.dp)
-            .focusLiftRow(scale)
-            .clip(shape)
-            .background(
-                when {
-                    focused -> ThemeSemantics.surfaceFocus
-                    selected -> ThemeSemantics.surfaceSelected
-                    else -> ThemeSemantics.surfaceRaised
-                },
-            ).focusRing(focused, shape, idle = ThemeSemantics.hairline)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }.combinedClickableNoIndication(onClick = onWatch)
-            .padding(horizontal = ThemeSpec.Space.cozy),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val number = stream.num.takeIf { it > 0 } ?: rowNumber
-        Text(
-            number.toString(),
-            modifier = Modifier.width(26.dp),
-            fontSize = ThemeSpec.Type.label,
-            fontFamily = ThemeSpec.Font.mono,
-            color = ThemeSemantics.textTertiary,
-            maxLines = 1,
-        )
-        ChannelLogo(stream, 28.dp)
-        Spacer(Modifier.width(ThemeSpec.Space.sm))
-        Text(
-            GuideModel.displayName(stream.name),
-            modifier = Modifier.weight(1f),
-            fontSize = ThemeSpec.Type.meta,
-            fontFamily = ThemeSpec.Font.broadcast,
-            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected || focused) ThemeSemantics.textEmphatic else ThemeSemantics.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (focused) {
-            Spacer(Modifier.width(ThemeSpec.Space.xs))
-            PhosphorIcon(R.drawable.ph_play, ThemeSemantics.textEmphatic, 13.dp)
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun GuideProgramCell(
-    slot: GuideModel.Slot,
-    phase: GuideModel.Phase,
-    now: Long,
-    onFocused: () -> Unit,
-    onTune: () -> Unit,
-    onDetails: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val bringIntoView =
-        remember {
-            androidx.compose.foundation.relocation
-                .BringIntoViewRequester()
-        }
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
-    val scale = focusScaleState(focused, lift = ThemeSpec.Focus.liftCompact)
-    val tint = remember(slot) { genreTint(slot.title, slot.description) }
-    val isCurrent = phase == GuideModel.Phase.LIVE
-    LaunchedEffect(focused) { if (focused) bringIntoView.bringIntoView() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .focusLiftRow(scale)
-            .clip(shape)
-            .background(
-                when {
-                    focused -> ThemeSemantics.surfaceFocus
-                    isCurrent -> ThemeSemantics.accent.copy(alpha = 0.16f)
-                    phase == GuideModel.Phase.PAST -> ThemeSemantics.surfaceRest.scaleAlpha(0.5f)
-                    else -> ThemeSemantics.surfaceRaised
-                },
-            ).focusRing(focused, shape, idle = if (isCurrent) ThemeSemantics.live.copy(alpha = 0.55f) else tint ?: ThemeSemantics.hairline)
-            .bringIntoViewRequester(bringIntoView)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }.combinedClickableNoIndication(onClick = onDetails, onLongClick = onTune)
-            .padding(horizontal = ThemeSpec.Space.sm, vertical = ThemeSpec.Space.xs),
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                slot.title,
-                fontSize = ThemeSpec.Type.meta,
-                fontFamily = ThemeSpec.Font.broadcast,
-                fontWeight = if (isCurrent || focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (phase == GuideModel.Phase.PAST) ThemeSemantics.textTertiary else ThemeSemantics.textEmphatic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ThemeSpec.Space.xs))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isCurrent) {
-                    PhosphorIcon(R.drawable.ph_broadcast, ThemeSemantics.accent, 11.dp)
-                    Spacer(Modifier.width(3.dp))
-                }
-                Text(
-                    if (isCurrent) "LIVE  ·  ${GuideModel.leftLabel(slot, now)}" else "${hhmm(slot.startMs)} – ${hhmm(slot.stopMs)}",
-                    fontSize = ThemeSpec.Type.micro,
-                    fontFamily = ThemeSpec.Font.mono,
-                    color = if (isCurrent) ThemeSemantics.accent else ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (isCurrent) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(ThemeSemantics.progressTrack),
-            ) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(GuideModel.progress(slot, now)).background(ThemeSemantics.accent))
-            }
         }
     }
 }

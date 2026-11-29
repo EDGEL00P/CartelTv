@@ -97,15 +97,4 @@ object SportsGuideFeedClient {
 
     fun gamesForLeague(feed: Feed, leagueSlug: String): List<Game> =
         feed.games.filter { it.leagueSlug.equals(leagueSlug, ignoreCase = true) }
-
-    fun gamesForChannel(feed: Feed, channelId: String): List<Game> =
-        feed.games.filter { it.channelId.equals(channelId, ignoreCase = true) }
-
-    /** Broadcasters from ESPN plus curated rights, de-duped preserving order. */
-    fun allBroadcasters(game: Game): List<String> {
-        val out = LinkedHashSet<String>()
-        game.broadcastersEspn.forEach { it.trim().takeIf(String::isNotEmpty)?.let(out::add) }
-        game.rightsCurated.forEach { it.trim().takeIf(String::isNotEmpty)?.let(out::add) }
-        return out.toList()
-    }
 }

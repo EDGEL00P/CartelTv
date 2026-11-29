@@ -73,11 +73,11 @@ object GuideModel {
 
     fun quality(name: String): String? = QUALITY.firstOrNull { it.second.containsMatchIn(name) }?.first
 
-    // Group 1 is the country tag in any of its spellings: "[UK]", "|UK|", "(UK)", "UK:", "UK |", "UK >", "UK - ".
-    // Leading symbols and emoji (stars, arrows, bullets) are skipped; a bare "-" only counts before a space so
-    // that "BBC-One" keeps its name.
+    // Group 1 is the country tag in any of its spellings: "[UK]", "|UK|", "(UK)", "UK:", "UK |", "UK >", "UK - ",
+    // or a provider's region tag before a pipe ("Latin-car|"). Leading symbols and emoji (stars, arrows, bullets)
+    // are skipped; a bare "-" only counts before a space so that "BBC-One" keeps its name.
     private val PREFIX = Regex(
-        """^[\s\p{So}\p{Sk}\p{Sm}•·]*(\[[A-Za-z]{2,4}]|\|[A-Za-z]{2,4}\||\([A-Za-z]{2,4}\)|[A-Za-z]{2,4}\s*(?:[:|➔→»>]+|-+(?=\s)))\s*""",
+        """^[\s\p{So}\p{Sk}\p{Sm}•·]*(\[[A-Za-z]{2,4}]|\|[A-Za-z]{2,4}\||\([A-Za-z]{2,4}\)|[A-Za-z]{2,4}\s*(?:[:|➔→»>]+|-+(?=\s))|[A-Za-z]{2,8}-[A-Za-z]{2,6}\s*\|)\s*""",
     )
     private val NOISE = ChannelNameRules.NOISE
     private val BRACKET_TAG = Regex(

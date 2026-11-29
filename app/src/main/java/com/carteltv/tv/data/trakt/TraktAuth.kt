@@ -80,6 +80,12 @@ object TraktAuth {
         return client?.watchlist().orEmpty()
     }
 
+    /** The past week's episodes of the account's shows, today included; empty when Trakt is not linked. */
+    suspend fun recentEpisodes(): List<TraktClient.CalendarEpisode> {
+        ensureFresh()
+        return client?.myEpisodes(java.time.LocalDate.now().minusDays(6), 7).orEmpty()
+    }
+
     suspend fun refreshAccount() {        ensureFresh()
         val c = client ?: return
         userName = suspendRunCatching { c.me().username }.getOrNull()

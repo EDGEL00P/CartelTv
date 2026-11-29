@@ -9,8 +9,8 @@ import com.carteltv.tv.ui.theme.PhosphorIcon
 
 /** Shared player-control icon vocabulary, used by the player bar and YouTube chrome. */
 internal enum class PlayerGlyph {
-    PLAY, PAUSE, BACK, FORWARD, SKIP_NEXT, AUDIO, SUBS, SPEED, ASPECT, VOICE, MORE,
-    INFO, SOURCES, MULTI, SEARCH, SCHEDULE, PANEL, SYNC, HOME, PERSON, BOOKMARK, BOOKMARK_ON, HISTORY, SETTINGS,
+    PLAY, PAUSE, BACK, FORWARD, SKIP_NEXT, AUDIO, TRACKS, SUBS, SUBS_SIZE, SPEED, ASPECT, VOICE,
+    INFO, SOURCES, MULTI, SEARCH, SCHEDULE, PANEL, SYNC, HOME, PERSON, BOOKMARK, BOOKMARK_ON, HISTORY, SETTINGS, SLEEP, COMMENTS, STATS, PIP, CHAPTERS,
 }
 
 /** A player control's mark: its Phosphor icon, tinted from the theme. */
@@ -33,7 +33,6 @@ private fun deckIcon(g: PlayerGlyph): Int =
         PlayerGlyph.HISTORY -> R.drawable.ph_clock_counter_clockwise
         PlayerGlyph.SETTINGS -> R.drawable.ph_gear_six
         PlayerGlyph.VOICE -> R.drawable.ph_microphone
-        PlayerGlyph.MORE -> R.drawable.ph_dots_three
         PlayerGlyph.INFO -> R.drawable.ph_info
         PlayerGlyph.SOURCES -> R.drawable.ph_stack
         PlayerGlyph.MULTI -> R.drawable.ph_squares_four
@@ -45,4 +44,11 @@ private fun deckIcon(g: PlayerGlyph): Int =
         PlayerGlyph.PERSON -> R.drawable.ph_user
         PlayerGlyph.BOOKMARK -> R.drawable.ph_bookmark_simple
         PlayerGlyph.BOOKMARK_ON -> R.drawable.ph_bookmark_simple_fill
+        PlayerGlyph.SLEEP -> R.drawable.ph_moon
+        PlayerGlyph.TRACKS -> R.drawable.ph_music_notes
+        PlayerGlyph.SUBS_SIZE -> R.drawable.ph_plus
+        PlayerGlyph.COMMENTS -> R.drawable.ph_list_bullets
+        PlayerGlyph.STATS -> R.drawable.ph_wifi_high
+        PlayerGlyph.PIP -> R.drawable.ph_monitor_play
+        PlayerGlyph.CHAPTERS -> R.drawable.ph_film_strip
     }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.carteltv.tv.R
 import com.carteltv.tv.companion.PhoneCompanionServer
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
@@ -94,12 +96,12 @@ fun CompanionOverlay() {
                 }
                 Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                     listOf(
-                        "Remote pad and keys",
-                        "Type on the TV from your phone",
-                        "Voice and text commands",
-                        "Home Assistant setup",
-                        "Provider and API keys",
-                        "Import and export your setup",
+                        stringResource(R.string.settings_remote_pad_and_keys),
+                        stringResource(R.string.settings_type_on_the_tv_from_your),
+                        stringResource(R.string.settings_voice_and_text_commands),
+                        stringResource(R.string.settings_home_assistant_setup),
+                        stringResource(R.string.settings_provider_and_api_keys),
+                        stringResource(R.string.settings_import_and_export_your_setup),
                     ).forEach { Text("•  $it", fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textPrimary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                 }
             }
@@ -109,7 +111,7 @@ fun CompanionOverlay() {
             }
             Spacer(Modifier.height(ThemeSpec.Space.lg))
             // The overlay's only action, so it takes the brass, like OK on an info dialog.
-            ActionButton("Close", filled = true, modifier = Modifier.focusRequester(closeFocus)) { CompanionOverlayState.close() }
+            ActionButton(stringResource(R.string.settings_close_2), filled = true, modifier = Modifier.focusRequester(closeFocus)) { CompanionOverlayState.close() }
         }
     }
 }

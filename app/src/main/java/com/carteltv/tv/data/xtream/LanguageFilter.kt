@@ -44,23 +44,66 @@ object LanguageFilter {
         )) put(c, Lang.OTHER)
     }
 
-    private val wordLang: List<Pair<Regex, Lang>> = listOf(
-        "arabic" to Lang.AR, "french" to Lang.FR, "german" to Lang.DE, "spanish|latino" to Lang.ES,
-        "italian" to Lang.IT, "turkish" to Lang.TR, "portuguese|brazil\\w*" to Lang.PT,
-        "hindi|indian|punjabi|tamil|telugu|urdu|pakistan\\w*|bangla" to Lang.HI, "polish" to Lang.PL,
-        "dutch" to Lang.NL, "russian|ukrain\\w*" to Lang.RU, "greek" to Lang.EL, "korean" to Lang.KO,
-        "japanese" to Lang.JA, "chinese" to Lang.ZH,
-        "romanian|hungarian|czech|albanian|balkan|persian|farsi|kurdish|thai|vietnam\\w*|filipino|african|" +
-            "scandinavian|swedish|norwegian|danish|finnish|hebrew|israel\\w*" to Lang.OTHER,
-    ).map { (words, lang) -> Regex("\\b($words)\\b", RegexOption.IGNORE_CASE) to lang }
+    // Language words, then release tags that say the audio or subtitles are not English. An earlier rule wins; a
+    // trailing '*' matches any ending. Looked up per word: a regex per rule was too slow over a full catalogue.
+    private class WordRule(val lang: Lang, val kind: String, words: String) {
+        private val exact: Set<String>
+        private val prefixes: List<String>
 
-    // Release tags that say the audio or subtitles are not English.
-    private val tagLang: List<Pair<Regex, Lang>> = listOf(
-        "vostfr|truefrench|vff|vfi|fran[cç]ais" to Lang.FR,
-        "dublado|dublada|legendado|portugu[eê]s" to Lang.PT,
-        "subtitulado|castellano|espa[nñ]ol" to Lang.ES,
-        "deutsch" to Lang.DE, "italiano" to Lang.IT, "nederlands" to Lang.NL,
-    ).map { (words, lang) -> Regex("\\b($words)\\b", RegexOption.IGNORE_CASE) to lang }
+        init {
+            val (open, whole) = words.split(' ').partition { it.endsWith('*') }
+            exact = whole.toSet()
+            prefixes = open.map { it.dropLast(1) }
+        }
+
+        fun matches(word: String): Boolean = word in exact || prefixes.any { word.startsWith(it) }
+    }
+
+    private fun words(lang: Lang, words: String) = WordRule(lang, "language word", words)
+    private fun tags(lang: Lang, words: String) = WordRule(lang, "release tag", words)
+
+    private val wordRules = listOf(
+        words(Lang.AR, "arabic"), words(Lang.FR, "french"), words(Lang.DE, "german"), words(Lang.ES, "spanish latino"),
+        words(Lang.IT, "italian"), words(Lang.TR, "turkish"), words(Lang.PT, "portuguese brazil*"),
+        words(Lang.HI, "hindi indian punjabi tamil telugu urdu pakistan* bangla"), words(Lang.PL, "polish"),
+        words(Lang.NL, "dutch"), words(Lang.RU, "russian ukrain*"), words(Lang.EL, "greek"), words(Lang.KO, "korean"),
+        words(Lang.JA, "japanese"), words(Lang.ZH, "chinese"),
+        words(
+            Lang.OTHER,
+            "romanian hungarian czech albanian balkan persian farsi kurdish thai vietnam* filipino african " +
+                "scandinavian swedish norwegian danish finnish hebrew israel*",
+        ),
+        tags(Lang.FR, "vostfr truefrench vff vfi français francais"),
+        tags(Lang.PT, "dublado dublada legendado português portugues"),
+        tags(Lang.ES, "subtitulado castellano español espanol"),
+        tags(Lang.DE, "deutsch"), tags(Lang.IT, "italiano"), tags(Lang.NL, "nederlands"),
+    )
+
+    private fun isWordChar(c: Char): Boolean =
+        Character.isLetterOrDigit(c) || c == '_' || Character.getType(c) == Character.NON_SPACING_MARK.toInt()
+
+    /** The highest-ranked rule any word of [name] matches, quoting that word as written. */
+    private fun wordVerdict(name: String): Verdict? {
+        var best = wordRules.size
+        var hit = ""
+        var start = 0
+        for (i in 0..name.length) {
+            if (i < name.length && isWordChar(name[i])) continue
+            if (i > start) {
+                val raw = name.substring(start, i)
+                val word = raw.lowercase()
+                for (r in 0 until best) {
+                    if (wordRules[r].matches(word)) {
+                        best = r
+                        hit = raw
+                        break
+                    }
+                }
+            }
+            start = i + 1
+        }
+        return wordRules.getOrNull(best)?.let { Verdict(it.lang, "${it.kind} \"$hit\"") }
+    }
 
     // Function words that are not ordinary English words. One hit is not enough ("Le Mans '66", "El Camino"),
     // and ambiguous ones ("la", "de", "die", "no", "con") are left out ("La La Land", "Die Hard").
@@ -85,10 +128,13 @@ object LanguageFilter {
     // The same region/country pair can sit after the name instead of before it ("beIN Sports 1 ASIA - NZ").
     private val tailSegment = Regex("""(?i)\b(?:ASIA|LATIN|EU|EUROPE)\s*[-–—/|]\s*([A-Za-z]{2,3})\s*$""")
 
+    private val tailRegions = listOf("ASIA", "LATIN", "EU")
+
     private fun marker(name: String): String? {
         tag.find(name)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.uppercase()?.let { return it }
         val clean = decoration.replace(name, " ").trim()
-        headSegment.find(clean)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.trim()?.let { seg ->
+        val head = if (clean.any { it == '|' || it == '[' || it == '(' }) headSegment.find(clean) else null
+        head?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.trim()?.let { seg ->
             // A longer segment only counts when shouted, so "IT Crowd |" is not read as Italian.
             if (seg == seg.uppercase()) {
                 val tokens = seg.split(tokenSplit).filter { it.isNotEmpty() }
@@ -96,11 +142,15 @@ object LanguageFilter {
                 if (i >= 0 && tokens.take(i).all { it in regionWords }) return tokens[i]
             }
         }
-        tailSegment.find(clean)?.groupValues?.get(1)?.uppercase()?.let { if (it in markerLang) return it }
-        return bareTag.find(clean)?.groupValues?.get(1)?.uppercase()
+        if (tailRegions.any { clean.contains(it, ignoreCase = true) }) {
+            tailSegment.find(clean)?.groupValues?.get(1)?.uppercase()?.let { if (it in markerLang) return it }
+        }
+        return if (clean.startsWith("24/7")) bareTag.find(clean)?.groupValues?.get(1)?.uppercase() else null
     }
 
     private fun scriptLang(name: String): Lang? {
+        // Everything below U+0250 is Latin or common punctuation.
+        if (name.all { it.code < 0x250 }) return null
         val counts = HashMap<Lang, Int>()
         name.codePoints().forEach { cp ->
             if (!Character.isLetter(cp)) return@forEach
@@ -135,10 +185,7 @@ object LanguageFilter {
 
     fun verdict(name: String): Verdict? {
         marker(name)?.let { m -> markerLang[m]?.let { return Verdict(it, "marker $m") } }
-        wordLang.firstOrNull { it.first.containsMatchIn(name) }
-            ?.let { return Verdict(it.second, "language word \"${it.first.find(name)?.value.orEmpty()}\"") }
-        tagLang.firstOrNull { it.first.containsMatchIn(name) }
-            ?.let { return Verdict(it.second, "release tag \"${it.first.find(name)?.value.orEmpty()}\"") }
+        wordVerdict(name)?.let { return it }
         scriptLang(name)?.let { return Verdict(it, "script") }
         return stopwordLang(name)?.let { Verdict(it, "function words") }
     }

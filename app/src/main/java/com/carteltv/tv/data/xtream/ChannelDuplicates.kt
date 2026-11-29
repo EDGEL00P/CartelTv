@@ -1,5 +1,7 @@
 package com.carteltv.tv.data.xtream
 
+import com.carteltv.tv.util.TextRegex
+import com.carteltv.tv.util.collapseWhitespace
 import java.text.Normalizer
 
 /**
@@ -9,30 +11,30 @@ import java.text.Normalizer
  * evidence. Pure, no Android types.
  */
 object ChannelDuplicates {
-
     private val QUALITY = ChannelNameRules.QUALITY
-    private val MARKS = Regex("""\p{Mn}+""")
-    private val SPACES = Regex("""\s+""")
 
     fun identity(name: String): String {
         val country = GuideModel.countryTag(name).orEmpty()
-        val folded = MARKS.replace(Normalizer.normalize(GuideModel.cleanName(name), Normalizer.Form.NFD), "")
-            .replace("+", " plus ")
-            .lowercase()
-        return "$country|${SPACES.replace(folded, " ").trim()}"
+        val folded =
+            TextRegex.MARKS
+                .replace(Normalizer.normalize(GuideModel.cleanName(name), Normalizer.Form.NFD), "")
+                .replace("+", " plus ")
+                .lowercase()
+        return "$country|${collapseWhitespace(folded)}"
     }
 
     /** Higher is better. A plain name sits between SD and HD: most providers' plain name is their HD feed. */
     fun qualityRank(name: String): Int {
         var rank = -1
         for (m in QUALITY.findAll(name)) {
-            val r = when (m.groupValues[1].lowercase()) {
-                "8k" -> 6
-                "4k", "uhd", "2160", "2160p" -> 5
-                "fhd", "1080", "1080p", "1080i" -> 4
-                "hd", "720", "720p" -> 3
-                else -> 1
-            }
+            val r =
+                when (m.groupValues[1].lowercase()) {
+                    "8k" -> 6
+                    "4k", "uhd", "2160", "2160p" -> 5
+                    "fhd", "1080", "1080p", "1080i" -> 4
+                    "hd", "720", "720p" -> 3
+                    else -> 1
+                }
             if (r > rank) rank = r
         }
         return if (rank < 0) 2 else rank

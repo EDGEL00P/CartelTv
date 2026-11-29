@@ -1,6 +1,5 @@
 package com.carteltv.tv.ui.recents
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,25 +17,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.apps.AppLaunchHistory
-import com.carteltv.tv.data.apps.AppsRepository
 import com.carteltv.tv.data.apps.InstalledAppsCache
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.ui.components.Chip
-import com.carteltv.tv.ui.components.DpadKeys
 import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.PageLoading
 import com.carteltv.tv.ui.components.clickableNoIndication
@@ -47,6 +42,7 @@ import com.carteltv.tv.ui.components.railWrapToStart
 import com.carteltv.tv.ui.components.rememberAppIcon
 import com.carteltv.tv.ui.components.rememberRailWrapState
 import com.carteltv.tv.ui.components.restoreRowFocus
+import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
 import com.carteltv.tv.ui.nav.cardSurface
@@ -114,7 +110,7 @@ fun RecentsOverlay(onClose: () -> Unit) {
 
                 visible.isEmpty() -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        EmptyState("No recent apps yet")
+                        EmptyState(stringResource(R.string.recents_empty))
                         Spacer(Modifier.height(ThemeSpec.Space.cozy))
                         // The only control on this page, so it is also the entry focus: ring, lift and fill land on it at once.
                         Chip(
@@ -158,10 +154,7 @@ fun RecentsOverlay(onClose: () -> Unit) {
                                                 Modifier
                                             },
                                         ),
-                                onOpen = {
-                                    AppsRepository.launchApp(ctx, app.packageName)
-                                    onClose()
-                                },
+                                onOpen = { AppLauncher.openApp(ctx, app.packageName, onOpened = onClose) },
                                 onDismissApp = {
                                     dismissed.add(app.packageName)
                                     scope.launch(Dispatchers.IO) { AppLaunchHistory.closeApp(ctx, app.packageName) }
@@ -245,11 +238,11 @@ private fun RecentAppCard(
                 Spacer(Modifier.width(ThemeSpec.Space.xs))
             }
             Text(
-                if (focused) "OK resumes. Up closes." else "RUNNING",
+                stringResource(if (focused) R.string.recents_hint else R.string.recents_running),
                 fontSize = ThemeSpec.Type.label,
                 color = if (focused) ThemeSemantics.textSecondary else ThemeSemantics.accent,
                 fontFamily = ThemeSpec.Font.broadcast,
-                letterSpacing = 0.sp,
+                letterSpacing = TextUnit.Unspecified,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

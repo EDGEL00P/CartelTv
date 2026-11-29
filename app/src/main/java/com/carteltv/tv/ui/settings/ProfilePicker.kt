@@ -16,12 +16,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
-import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.preferences.Profiles
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
@@ -87,7 +88,7 @@ fun ProfilePickerOverlay(onClose: (() -> Unit)? = null) {
                 Spacer(Modifier.height(ThemeSpec.Space.xl))
                 // A hint, not a control: never a D-pad stop, so Back stays the only way to stay put.
                 Text(
-                    "Press Back to stay on ${Profiles.active()?.name ?: "the current profile"}",
+                    stringResource(R.string.settings_press_back_to_stay_on, Profiles.active()?.name ?: stringResource(R.string.settings_the_current_profile)),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textSecondary,
                 )
@@ -112,7 +113,7 @@ private fun ProfilePickerHeader() {
         }
         Spacer(Modifier.height(ThemeSpec.Space.md))
         Text(
-            "YOUR PROFILES",
+            stringResource(R.string.settings_your_profiles),
             fontSize = ThemeSpec.Type.label,
             fontFamily = ThemeSpec.Font.broadcast,
             fontWeight = FontWeight.Bold,
@@ -208,8 +209,8 @@ private fun FaceTile(
         )
         Text(
             when {
-                active -> "ACTIVE"
-                p.kids -> "RESTRICTED"
+                active -> stringResource(R.string.settings_active)
+                p.kids -> stringResource(R.string.settings_restricted)
                 else -> ""
             },
             fontSize = ThemeSpec.Type.label,
@@ -233,7 +234,7 @@ fun PendingFaceGate() {
     if (!PendingProfile.show) return
     val id = PendingProfile.pin
     PinGate(
-        title = "Profile PIN",
+        title = stringResource(R.string.settings_profile_pin),
         onOk = { code ->
             if (Profiles.pinOk(id, code)) {
                 Profiles.switch(id)
@@ -250,6 +251,8 @@ fun PendingFaceGate() {
 
 @Composable
 private fun AddFaceTile(index: Int) {
+    val addCtx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val interaction = remember { MutableInteractionSource() }
     val f by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
@@ -261,7 +264,7 @@ private fun AddFaceTile(index: Int) {
                 .faceSurface(f, pressed)
                 .clickableNoIndication(interaction) {
                     val n = Profiles.state.value.size + 1
-                    Profiles.add("Profile $n", Profiles.FACES[n % Profiles.FACES.size], kids = false)
+                    Profiles.add(resources.getString(R.string.settings_profile, n), Profiles.FACES[n % Profiles.FACES.size], kids = false)
                 }.padding(ThemeSpec.Space.md),
     ) {
         Box(
@@ -297,8 +300,8 @@ fun KidsVeil(
 ) {
     val (head, body) =
         when (block) {
-            Profiles.Block.Bedtime -> "Bedtime" to "It's past bedtime. TV access is paused."
-            Profiles.Block.Limit -> "Time is up" to "The daily screen time limit has been reached. A parent can extend the time."
+            Profiles.Block.Bedtime -> stringResource(R.string.settings_bedtime) to stringResource(R.string.settings_its_past_bedtime_tv_access_is)
+            Profiles.Block.Limit -> stringResource(R.string.settings_time_is_up) to stringResource(R.string.settings_the_daily_screen_time_limit_has)
         }
     androidx.activity.compose.BackHandler { }
     Box(
@@ -331,7 +334,7 @@ fun KidsVeil(
             var moreF by remember { mutableStateOf(false) }
             if (block == Profiles.Block.Limit) {
                 Text(
-                    if (parentPinArmed) "Extend time (parent PIN required)" else "Extend time",
+                    if (parentPinArmed) stringResource(R.string.settings_extend_time_parent_pin_required) else stringResource(R.string.settings_extend_time),
                     fontSize = ThemeSpec.Type.meta,
                     fontWeight = FontWeight.Bold,
                     color = if (moreF) ThemeSemantics.textInverse else ThemeSemantics.accent,
@@ -356,7 +359,7 @@ fun KidsVeil(
             }
             var swF by remember { mutableStateOf(false) }
             Text(
-                "Switch profile",
+                stringResource(R.string.settings_switch_profile),
                 fontSize = ThemeSpec.Type.label,
                 fontWeight = FontWeight.Bold,
                 color = if (swF) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
@@ -398,9 +401,9 @@ object ProfilePinLatch {
 @Composable
 fun ProfilePinSetGate() {
     val id = ProfilePinLatch.setId ?: return
-    val name = Profiles.byId(id)?.name ?: "Profile"
+    val name = Profiles.byId(id)?.name ?: stringResource(R.string.settings_profile_2)
     PinGate(
-        title = "Set a PIN for $name",
+        title = stringResource(R.string.settings_set_a_pin_for, name),
         onOk = { code ->
             if (code.length in 1..8) {
                 Profiles.pinSet(id, code)

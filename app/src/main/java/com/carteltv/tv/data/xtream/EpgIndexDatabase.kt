@@ -108,6 +108,7 @@ class EpgIndexDatabase private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stop ON programs(stop_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS channels_epg ON channels(epg_id)")
         db.execSQL("CREATE TABLE IF NOT EXISTS epg_alias(stream_id INTEGER PRIMARY KEY, epg_id TEXT NOT NULL)")
+        db.execSQL(CREATE_GUIDE_CHANNELS)
     }
 
     /** v1→v2 repairs the schema without discarding the viewer's channels or programme guide. */
@@ -121,6 +122,7 @@ class EpgIndexDatabase private constructor(context: Context) :
         super.onOpen(db)
         if (db.isReadOnly) return
         db.execSQL("CREATE TABLE IF NOT EXISTS epg_alias(stream_id INTEGER PRIMARY KEY, epg_id TEXT NOT NULL)")
+        db.execSQL(CREATE_GUIDE_CHANNELS)
         // Existing installs predate this index; IF NOT EXISTS adds it without wiping the guide on open.
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stream_stop_start ON programs(stream_id, stop_ms, start_ms)")
         // epg_id lookups (providerEpgIds, epgIdIndex) previously scanned channels table-wide.
@@ -272,8 +274,13 @@ class EpgIndexDatabase private constructor(context: Context) :
     /** Every channel as the matcher sees it. */
     fun channelsForMatching(): List<EpgMatcher.Channel> {
         val out = ArrayList<EpgMatcher.Channel>()
-        readableDatabase.rawQuery("SELECT stream_id, name, epg_id FROM channels", null).use { c ->
-            while (c.moveToNext()) out += EpgMatcher.Channel(c.getLong(0), c.getString(1), if (c.isNull(2)) null else c.getString(2))
+        readableDatabase.rawQuery("SELECT stream_id, name, epg_id, icon FROM channels", null).use { c ->
+            while (c.moveToNext()) {
+                out += EpgMatcher.Channel(
+                    c.getLong(0), c.getString(1),
+                    if (c.isNull(2)) null else c.getString(2), if (c.isNull(3)) null else c.getString(3),
+                )
+            }
         }
         return out
     }
@@ -287,7 +294,7 @@ class EpgIndexDatabase private constructor(context: Context) :
         return out
     }
 
-    /** Replaces the guide ids matched by name for channels that had no usable id of their own. */
+    /** Replaces the guide ids chosen for channels that are not served by their own id. */
     fun replaceAliases(aliases: Map<Long, String>) {
         val db = writableDatabase
         db.beginTransaction()
@@ -303,14 +310,53 @@ class EpgIndexDatabase private constructor(context: Context) :
         }
     }
 
-    /** Lower-cased guide id to every stream that carries it: by its own `epg_channel_id` (HD/SD variants share one) or by a name match. */
+    /** Drops what [streamId] is showing and its stored guide choice, ahead of a sync that applies the viewer's new one. */
+    fun resetStreamGuide(streamId: Long) {
+        val args = arrayOf(streamId.toString())
+        writableDatabase.delete("programs", "stream_id = ?", args)
+        writableDatabase.delete("epg_alias", "stream_id = ?", args)
+    }
+
+    /** Every channel the last read guides declare (lower-cased id to name). */
+    fun replaceGuideChannels(names: Map<String, String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM guide_channels")
+            val stmt = db.compileStatement("INSERT INTO guide_channels(epg_id, name) VALUES(?,?)")
+            for ((id, name) in names) {
+                stmt.clearBindings(); stmt.bindString(1, id); stmt.bindString(2, name); stmt.executeInsert()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Guide channels whose name or id holds every word of [query], as (id, name), shortest names first. */
+    fun searchGuideChannels(query: String, limit: Int = 40): List<Pair<String, String>> {
+        val words = EpgSearchQuery.normalizeTokens(query)
+        if (words.isEmpty()) return emptyList()
+        val where = words.joinToString(" AND ") { "(name LIKE ? OR epg_id LIKE ?)" }
+        val args = words.flatMap { listOf("%$it%", "%$it%") } + limit.toString()
+        val out = ArrayList<Pair<String, String>>()
+        readableDatabase.rawQuery(
+            "SELECT epg_id, name FROM guide_channels WHERE $where ORDER BY length(name), epg_id LIMIT ?",
+            args.toTypedArray(),
+        ).use { c -> while (c.moveToNext()) out += c.getString(0) to c.getString(1) }
+        return out
+    }
+
+    /** Lower-cased guide id to every stream shown on it: by its stored choice, else by its own `epg_channel_id`. */
     fun epgIdIndex(): Map<String, List<Long>> {
         val out = HashMap<String, MutableList<Long>>()
         readableDatabase.rawQuery("SELECT stream_id, lower(epg_id) FROM epg_alias", null).use { c ->
             while (c.moveToNext()) out.getOrPut(c.getString(1)) { ArrayList() }.add(c.getLong(0))
         }
         readableDatabase.rawQuery(
-            "SELECT stream_id, lower(epg_id) FROM channels WHERE epg_id IS NOT NULL AND epg_id != ''", null,
+            "SELECT stream_id, lower(epg_id) FROM channels WHERE epg_id IS NOT NULL AND epg_id != '' " +
+                "AND stream_id NOT IN (SELECT stream_id FROM epg_alias)",
+            null,
         ).use { c -> while (c.moveToNext()) out.getOrPut(c.getString(1)) { ArrayList() }.add(c.getLong(0)) }
         return out
     }
@@ -492,6 +538,8 @@ private fun enableAutoVacuum(db: SQLiteDatabase) {
         private const val DB_VERSION = 2
         private const val MIN_VACUUM_BYTES = 1L * 1024L * 1024L
         private const val BATCH = 2000
+        private const val CREATE_GUIDE_CHANNELS =
+            "CREATE TABLE IF NOT EXISTS guide_channels(epg_id TEXT PRIMARY KEY, name TEXT NOT NULL)"
 
         @Volatile private var instance: EpgIndexDatabase? = null
 

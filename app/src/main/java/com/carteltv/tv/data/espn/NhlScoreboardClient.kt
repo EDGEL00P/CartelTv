@@ -129,6 +129,7 @@ class NhlScoreboardClient : ScoreboardSource {
                 network = nets.firstOrNull(),
                 networks = nets,
                 venue = (g["venue"] as? JsonObject)?.let { str(it, "default") }?.takeIf { it.isNotBlank() },
+                location = (g["venueLocation"] as? JsonObject)?.let { str(it, "default") }?.takeIf { it.isNotBlank() },
                 period =
                     ((g["periodDescriptor"] as? JsonObject)?.get("number")?.jsonPrimitive?.intOrNull)
                         ?: g["period"]?.jsonPrimitive?.intOrNull ?: 0,

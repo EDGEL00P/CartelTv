@@ -54,7 +54,6 @@ object RadarFeed {
     }
 
     const val MIN_ZOOM = 3
-    const val TILT_DEG = 56f
     const val MAX_FRAMES = 12
     const val MAX_NOWCAST_FRAMES = 4
     /** NEXRAD Level III; the legend in RadarView and level() below are calibrated to this palette. */

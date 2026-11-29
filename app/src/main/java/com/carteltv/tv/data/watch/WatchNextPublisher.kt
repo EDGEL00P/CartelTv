@@ -11,7 +11,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Publishes our own unfinished movies/episodes into Android TV's system
+ * Publishes our own unfinished movies, episodes and YouTube videos, and the episode after a finished one, into Android TV's system
  * `content://android.media.tv/watch_next_program` provider so Google TV surfaces
  * them in its global Watch Next row.
  *
@@ -29,8 +29,10 @@ object WatchNextPublisher {
 
     // Raw TvContract.WatchNextPrograms values; kept as ints so the pure decisions stay JVM-testable.
     const val WATCH_NEXT_TYPE_CONTINUE = 0
-    const val PROGRAM_TYPE_MOVIE = 3
-    const val PROGRAM_TYPE_TV_EPISODE = 4
+    const val WATCH_NEXT_TYPE_NEXT = 1
+    const val PROGRAM_TYPE_MOVIE = 0
+    const val PROGRAM_TYPE_TV_EPISODE = 3
+    const val PROGRAM_TYPE_CLIP = 4
 
     /** Same completion threshold as WatchHistoryStore.FINISHED. */
     private const val COMPLETE_FRACTION = 0.95f
@@ -41,6 +43,7 @@ object WatchNextPublisher {
     sealed interface Kind {
         data object Movie : Kind
         data object Episode : Kind
+        data object Video : Kind
     }
 
     /** What to do with a recents entry, derived purely from its content. */
@@ -53,16 +56,18 @@ object WatchNextPublisher {
             val durationMs: Long,
             val intentUri: String,
             val posterUri: String?,
+            val watchNextType: Int = WATCH_NEXT_TYPE_CONTINUE,
         ) : Plan
 
         data object Remove : Plan
         data object Ignore : Plan
     }
 
-    /** Ref grammar → program type. Live streams, recordings, YouTube and unknown refs never publish. */
+    /** Ref grammar → program type. Live streams, recordings and unknown refs never publish. */
     fun watchKind(ref: String): Kind? = when {
         ref.startsWith("movie:") || ref.startsWith("tmdb:movie:") -> Kind.Movie
         ref.startsWith("series:") || ref.startsWith("tmdb:tv:") -> Kind.Episode
+        ref.startsWith("yt:") -> Kind.Video
         else -> null
     }
 
@@ -75,16 +80,31 @@ object WatchNextPublisher {
         if (entry.url.isBlank()) return Plan.Ignore
         if (isComplete(entry.positionMs, entry.durationMs)) return Plan.Remove
         if (entry.positionMs <= 0 || entry.durationMs <= 0) return Plan.Ignore
-        return Plan.Publish(
+        return row(entry, kind, WATCH_NEXT_TYPE_CONTINUE)
+    }
+
+    /** The row for the episode after a finished one; null once it has a position of its own or can't be played. */
+    fun upNextPlan(entry: RecentEntry): Plan.Publish? =
+        watchKind(entry.ref)
+            ?.takeIf { it == Kind.Episode && entry.url.isNotBlank() && entry.positionMs <= 0 }
+            ?.let { row(entry, it, WATCH_NEXT_TYPE_NEXT) }
+
+    private fun row(entry: RecentEntry, kind: Kind, watchNextType: Int): Plan.Publish =
+        Plan.Publish(
             ref = entry.ref,
             title = entry.title,
-            programType = if (kind == Kind.Movie) PROGRAM_TYPE_MOVIE else PROGRAM_TYPE_TV_EPISODE,
+            programType =
+                when (kind) {
+                    Kind.Movie -> PROGRAM_TYPE_MOVIE
+                    Kind.Episode -> PROGRAM_TYPE_TV_EPISODE
+                    Kind.Video -> PROGRAM_TYPE_CLIP
+                },
             positionMs = entry.positionMs,
             durationMs = entry.durationMs,
             intentUri = deepLink(entry.ref),
             posterUri = sanitizePoster(entry.poster),
+            watchNextType = watchNextType,
         )
-    }
 
     /** Self deep link carrying only the local ref — resolution happens against local recents. */
     fun deepLink(ref: String): String = "carteltv://watch?ref=" + URLEncoder.encode(ref, "UTF-8")
@@ -143,6 +163,14 @@ object WatchNextPublisher {
         }
     }
 
+    /** Hook for [com.carteltv.tv.data.preferences.AppPreferences.queueUpNext]. */
+    fun upNext(ctx: Context, entry: RecentEntry) {
+        val plan = upNextPlan(entry) ?: return
+        val app = ctx.applicationContext
+        synchronized(lock) { lastPublished.remove(entry.ref) }
+        AppScope.io.launch { upsert(app, plan) }
+    }
+
     /** Hook for recent dismissal: the system row must not outlive the local card. */
     fun recentRemoved(ctx: Context, ref: String) {
         if (watchKind(ref) == null) return
@@ -151,7 +179,7 @@ object WatchNextPublisher {
         AppScope.io.launch { removeRef(app, ref) }
     }
 
-    /** Startup/return reconcile: rows for every current recents entry, nothing else. */
+    /** Startup/return reconcile: rows for current recents entries, nothing else. */
     fun reconcile(ctx: Context, entries: List<RecentEntry>) {
         val app = ctx.applicationContext
         AppScope.io.launch {
@@ -160,9 +188,11 @@ object WatchNextPublisher {
             val publish = plans.mapNotNull { (it as? Plan.Publish) }.associateBy { it.ref }
             // knownRows() may be unavailable (missing provider/grant): publishing still works insert-only.
             publish.values.forEach { upsert(app, it) }
+            // A queued next episode has no position yet; the row it already has stays.
+            val unstarted = entries.filter { it.positionMs <= 0 && it.url.isNotBlank() }.map { it.ref }.toSet()
             runCatching {
                 knownRows(app).forEach { (ref, id) ->
-                    if (ref !in publish) deleteRow(app, id)
+                    if (ref !in publish && ref !in unstarted) deleteRow(app, id)
                 }
             }.onFailure { Log.d(TAG, "Watch Next reconcile prune skipped: ${it.message}") }
         }
@@ -196,11 +226,12 @@ object WatchNextPublisher {
                 put("title", plan.title)
                 put("content_id", plan.ref)
                 put("type", plan.programType)
-                put("watch_next_type", WATCH_NEXT_TYPE_CONTINUE)
-                put("last_playback_position_millis", plan.positionMs)
-                put("duration_millis", plan.durationMs)
+                put("watch_next_type", plan.watchNextType)
+                if (plan.durationMs > 0) {
+                    put("last_playback_position_millis", plan.positionMs)
+                    put("duration_millis", plan.durationMs)
+                }
                 put("intent_uri", plan.intentUri)
-                put("browsable", 1)
                 put("last_engagement_time_utc_millis", System.currentTimeMillis())
                 plan.posterUri?.let { put("poster_art_uri", it) }
             }

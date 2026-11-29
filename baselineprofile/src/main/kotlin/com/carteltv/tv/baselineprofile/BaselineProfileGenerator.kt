@@ -22,6 +22,11 @@ class BaselineProfileGenerator {
     }
 
     @Test
+    fun generateOnDemand() = rule.collect(packageName = TARGET_PACKAGE) {
+        launchAndBrowseOnDemand()
+    }
+
+    @Test
     fun generateChannelZap() = rule.collect(packageName = TARGET_PACKAGE) {
         launchAndChannelZap()
     }

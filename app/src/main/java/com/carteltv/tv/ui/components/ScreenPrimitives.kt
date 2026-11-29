@@ -1,10 +1,12 @@
 package com.carteltv.tv.ui.components
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,8 +36,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import com.carteltv.tv.data.apps.AppIconLoader
@@ -48,12 +50,14 @@ import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.controlSurface
+import com.carteltv.tv.ui.theme.focusLift
+import com.carteltv.tv.ui.theme.focusScaleState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The one chip: filters, categories, tabs and day pickers all use it, in the house control language
+ * The one chip: filters, toggles and actions use it, in the house control language
  * ([controlSurface]): focus is the white key light, selected is the accent fill, rest is glass with a hairline.
  * [leading] reads its ink from [LocalContentColor] so an icon follows the label through every state.
  * [compact] tightens the pill for dense strips (the A–Z line) without touching that language.
@@ -78,7 +82,7 @@ fun Chip(
             .controlSurface(focused, selected, pressed)
             .onFocusChanged { focused = it.isFocused }
             .clickableNoIndication(interaction, onClick)
-            .padding(horizontal = if (compact) ThemeSpec.Space.sm else ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
+            .padding(horizontal = if (compact) ThemeSpec.Space.sm else ControlInset, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
     ) {
@@ -96,18 +100,99 @@ fun Chip(
     }
 }
 
+/**
+ * How far a control's label sits inside its pill. Rows start this far before the page gutter so the labels, not the
+ * pills, land on it: the text lines up with the titles and posters below, and the focus pill opens into the margin.
+ */
+internal val ControlInset = ThemeSpec.Space.lg
+
+/** The selected tab's accent rule, the same mark the artless key art carries (see [CardArtwork]). */
+private val TabRule = 3.dp
+
+/**
+ * A section tab: the bar-indicator tab Android TV uses inside a content area, since pills already mark the page in
+ * the top bar. At rest it is bare type in the quiet ink with no container, so the row reads as one line of labels;
+ * selected, the label turns emphatic over an accent rule its own width; focus is the house white key light, with the
+ * rule kept so you can see the focused tab is also the selected one. Actions stay [FilterChip]s beside the tabs.
+ * [icon] is the tab's optional Phosphor glyph, in the label's ink. The rule draws out from the label's centre as the
+ * selection lands.
+ */
+@Composable
+fun SubNavTab(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val ink =
+        when {
+            focused -> ThemeSemantics.stage
+            selected -> ThemeSemantics.textEmphatic
+            else -> ThemeSemantics.textSecondary
+        }
+    Column(
+        modifier
+            .widthIn(max = 300.dp)
+            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
+            .clip(CircleShape)
+            .background(if (focused) ThemeSemantics.textEmphatic else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickableNoIndication(interaction, onClick)
+            .padding(horizontal = ControlInset, vertical = ThemeSpec.Space.sm)
+            .width(IntrinsicSize.Max),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val rule by animateFloatAsState(if (selected) 1f else 0f, ThemeSpec.Motion.focusSpring(), label = "tabRule")
+        // The rule's room is kept above the label as well, so the label stays centred and on the baseline of any
+        // chip in the same row.
+        Spacer(Modifier.height(TabRule + ThemeSpec.Space.xs))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
+            if (icon != null) PhosphorIcon(icon, ink, 16.dp)
+            Text(
+                label,
+                fontSize = ThemeSpec.Type.meta,
+                fontFamily = ThemeSpec.Font.broadcast,
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(ThemeSpec.Space.xs))
+        Box(
+            Modifier.fillMaxWidth(rule).height(TabRule)
+                .clip(CircleShape)
+                .background(ThemeSemantics.accent),
+        )
+    }
+}
+
+/** Separates a row's tabs from the actions that follow them: a short hairline, set like a column rule. */
+@Composable
+fun SubNavDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier.padding(horizontal = ThemeSpec.Space.sm).width(1.dp).height(ThemeSpec.Space.xl)
+            .background(ThemeSemantics.hairline),
+    )
+}
+
 /** A shelf heading: red tag, tracked display caps and a rule. One note in the quiet colour at the right. */
 @Composable
 fun SectionTitle(
     title: String,
     modifier: Modifier = Modifier,
     note: String? = null,
+    fontSize: androidx.compose.ui.unit.TextUnit = ThemeSpec.Type.title,
 ) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AutoSizeText(
                 title,
-                fontSize = ThemeSpec.Type.title,
+                fontSize = fontSize,
                 fontWeight = FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.display,
                 color = ThemeSemantics.textEmphatic,
@@ -132,28 +217,28 @@ fun SectionTitle(
     }
 }
 
-/** Nothing to show: an optional vector icon, a short statement and, when there is something to do about it, a hint beneath. */
+/** Nothing to show: an optional vector icon, a short statement, a hint beneath and, when there is somewhere to go, one action. */
 @Composable
 fun EmptyState(
     title: String,
     modifier: Modifier = Modifier,
     hint: String? = null,
     @DrawableRes icon: Int? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
-    PageStateContent(title = title, modifier = modifier, hint = hint, icon = icon)
+    PageStateContent(title = title, modifier = modifier, hint = hint, icon = icon, retryLabel = actionLabel, onRetry = onAction)
 }
 
 /** White or near-black, whichever reads better on [accent]: the house pick for text on accent-class fills. */
 fun onAccent(accent: Color): Color = if (accent.luminance() > 0.35f) ThemeSemantics.onMediaInk else ThemeSemantics.onMedia
 
 /** A full screen on the themed stage, so every screen shares Home's backdrop instead of sitting on flat black.
- [section] tints the backdrop with that dock section's hue, so Sports, Movies and Live read apart.
  The stage also washes — the full colour-thieving behaviour: a focused poster steals the canvas with its
  own artwork colour through the same channel Home uses, and the page's key art (set on
  [LocalAmbientTint]) holds the wash when nothing is focused. */
 @Composable
 fun StagedScreen(
-    section: com.carteltv.tv.nav.AppSection? = null,
     modifier: Modifier = Modifier,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {

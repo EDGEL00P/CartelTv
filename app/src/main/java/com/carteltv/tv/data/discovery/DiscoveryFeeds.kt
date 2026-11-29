@@ -1,15 +1,16 @@
 package com.carteltv.tv.data.discovery
 
+import androidx.annotation.StringRes
+import com.carteltv.tv.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.net.HttpURLConnection
 import java.net.URL
 
 /**
@@ -22,73 +23,113 @@ import java.net.URL
  * fails; nothing promises a liveliness it can't keep.
  */
 object DiscoveryFeeds {
-
     data class Card(
         val id: Int,
         val title: String,
         val poster: String?,
         val rating: Float?,
         val year: String?,
-        val media: String,   // "movie" | "tv"
+        val media: String, // "movie" | "tv"
+        val backdrop: String? = null,
+        val overview: String? = null,
     )
 
     private val json get() = com.carteltv.tv.data.network.HttpSupport.lenientJson
 
-    enum class Feed(val path: String, val tvPath: String? = null, val label: String) {
-        TRENDING("trending/movie/week", "trending/tv/week", "Trending Now"),
-        NOW_PLAYING("movie/now_playing", null, "In Cinemas Now"),
-        POPULAR("movie/popular", "tv/popular", "Popular"),
-        TOP_RATED("movie/top_rated", "tv/top_rated", "Top Rated"),
-        UPCOMING("movie/upcoming", null, "Coming Soon"),
+    enum class Feed(
+        val path: String,
+        val tvPath: String? = null,
+        @StringRes val label: Int,
+    ) {
+        TRENDING("trending/movie/week", "trending/tv/week", R.string.catalog_feed_trending),
+        NOW_PLAYING("movie/now_playing", null, R.string.catalog_feed_in_cinemas),
+        POPULAR("movie/popular", "tv/popular", R.string.catalog_feed_popular),
+        TOP_RATED("movie/top_rated", "tv/top_rated", R.string.catalog_feed_top_rated),
+        UPCOMING("movie/upcoming", null, R.string.catalog_feed_coming_soon),
     }
 
     /** hold-OK cycle order */
     val FEEDS_ORDER = listOf(Feed.TRENDING, Feed.POPULAR, Feed.TOP_RATED, Feed.UPCOMING)
 
+    /** The first-party content feeds the On Demand sections ship: trending, popular, top rated, coming soon, in cinemas. */
+    private val CONTENT_FEEDS = listOf(Feed.TRENDING, Feed.POPULAR, Feed.TOP_RATED, Feed.UPCOMING, Feed.NOW_PLAYING)
+
     /** A TMDB request: a v4 read token (a JWT) goes in the Authorization header, a v3 key can only be a query parameter. */
-    internal fun tmdbRequest(apiKey: String, path: String): Pair<String, Map<String, String>> {
+    internal fun tmdbRequest(
+        apiKey: String,
+        path: String,
+    ): Pair<String, Map<String, String>> {
         val key = apiKey.trim().removePrefix("Bearer ").trim()
         val base = "https://api.themoviedb.org/3/$path"
         return if (key.startsWith("eyJ") && key.count { it == '.' } == 2) {
             base to mapOf("Authorization" to "Bearer $key")
         } else {
-            "$base?api_key=$key" to emptyMap()
+            val sep = if (base.contains('?')) "&" else "?"
+            "$base${sep}api_key=$key" to emptyMap()
         }
     }
 
-    private fun fetch(apiKey: String, path: String): List<Card> {
+    private fun fetch(
+        apiKey: String,
+        path: String,
+    ): List<Card> {
         val (url, headers) = tmdbRequest(apiKey, path)
-        val txt = com.carteltv.tv.data.network.HttpSupport.getBlocking(url, headers)
+        val txt =
+            com.carteltv.tv.data.network.HttpSupport
+                .getBlocking(url, headers)
         val arr = json.parseToJsonElement(txt).jsonObject["results"]?.jsonArray ?: return emptyList()
         return arr.take(18).mapNotNull { el ->
             val o = el.jsonObject
-            val isTv = path.startsWith("tv/") || path.startsWith("trending/tv")
+            val isTv = path.startsWith("tv/") || path.startsWith("trending/tv") || path.startsWith("discover/tv")
+
+            fun text(key: String) = (o[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             Card(
                 id = o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
                 title = (o["title"] ?: o["name"])?.jsonPrimitive?.content ?: return@mapNotNull null,
-                poster = o["poster_path"]?.jsonPrimitive?.content,
-                rating = o["vote_average"]?.jsonPrimitive?.content?.toFloatOrNull()
-                    ?.takeIf { it > 0 },
-                year = ((o["release_date"] ?: o["first_air_date"])?.jsonPrimitive?.content)
-                    ?.take(4)?.takeIf { it.isNotBlank() },
+                poster = text("poster_path"),
+                backdrop = text("backdrop_path"),
+                overview = text("overview"),
+                rating =
+                    o["vote_average"]
+                        ?.jsonPrimitive
+                        ?.content
+                        ?.toFloatOrNull()
+                        ?.takeIf { it > 0 },
+                year =
+                    ((o["release_date"] ?: o["first_air_date"])?.jsonPrimitive?.content)
+                        ?.take(4)
+                        ?.takeIf { it.isNotBlank() },
                 media = if (isTv) "tv" else "movie",
             )
         }
     }
 
-    /** One row's content; a media flip interleaves tv into movie-dominated feeds. [path] overrides the feed's movie path. */
-    suspend fun row(apiKey: String, feed: Feed, mixTv: Boolean = false, path: String = feed.path): List<Card> =
+    /**
+     * One row's content; a media flip interleaves tv into movie-dominated feeds. [path] overrides the feed's movie
+     * path. Throws when that path cannot be fetched; the interleaved tv leg is optional.
+     */
+    suspend fun row(
+        apiKey: String,
+        feed: Feed,
+        mixTv: Boolean = false,
+        path: String = feed.path,
+    ): List<Card> =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                val primary = async { runCatching { fetch(apiKey, path) }.getOrDefault(emptyList()) }
-                val secondary: List<Card>? = if (mixTv && feed.tvPath != null)
-                    runCatching { fetch(apiKey, feed.tvPath) }.getOrDefault(emptyList())
-                else null
+                val primary = async { fetch(apiKey, path) }
+                val secondary: List<Card>? =
+                    if (mixTv && feed.tvPath != null) {
+                        runCatching { fetch(apiKey, feed.tvPath) }.getOrDefault(emptyList())
+                    } else {
+                        null
+                    }
                 val p = primary.await()
                 if (secondary == null) return@coroutineScope p
                 // weave: 2 movie : 1 tv
                 val s = secondary
-                val out = mutableListOf<Card>(); var pi = 0; var si = 0
+                val out = mutableListOf<Card>()
+                var pi = 0
+                var si = 0
                 while (pi < p.size || si < s.size) {
                     repeat(2) { if (pi < p.size) out += p[pi++] }
                     if (si < s.size) out += s[si++]
@@ -98,27 +139,102 @@ object DiscoveryFeeds {
         }
 
     /** One row by raw TMDB path, for the TV leg of a feed. */
-    suspend fun path(apiKey: String, path: String): List<Card> = withContext(Dispatchers.IO) {
-        runCatching { fetch(apiKey, path) }.getOrDefault(emptyList())
-    }
+    suspend fun path(
+        apiKey: String,
+        path: String,
+    ): List<Card> =
+        withContext(Dispatchers.IO) {
+            runCatching { fetch(apiKey, path) }.getOrDefault(emptyList())
+        }
 
-    /** Discover by genre: the same row shape, one media kind, TMDB's popularity order. */
-    suspend fun discover(apiKey: String, media: String, genreId: Int?): List<Card> = withContext(Dispatchers.IO) {
-        val kind = if (media == "tv") "tv" else "movie"
-        val genre = genreId?.let { "&with_genres=$it" } ?: ""
-        runCatching { fetch(apiKey, "discover/$kind?sort_by=popularity.desc$genre") }.getOrDefault(emptyList())
-    }
-
-    /** The chips both Discover and shelf editing offer: a short, popular set, not a taxonomy. */
-    val GENRES = listOf(
-        "Action" to 28, "Adventure" to 12, "Animation" to 16, "Comedy" to 35, "Crime" to 80,
-        "Documentary" to 99, "Drama" to 18, "Family" to 10751, "Fantasy" to 14, "Horror" to 27,
-        "Mystery" to 9648, "Romance" to 10749, "Sci-Fi" to 878, "Thriller" to 53, "War" to 10752,
+    data class ContentRow(
+        @StringRes val titleRes: Int,
+        val cards: List<Card>,
     )
 
+    /**
+     * The first-party content rows — trending, popular, top rated, coming soon and in cinemas — for one media
+     * kind, from real TMDB metadata. One rail per feed; the media kind picks the movie or series leg of it.
+     */
+    suspend fun content(
+        apiKey: String,
+        media: String,
+    ): List<ContentRow> =
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                CONTENT_FEEDS.mapNotNull { feed ->
+                    val path = if (media == "tv") feed.tvPath ?: return@mapNotNull null else feed.path
+                    val cards = runCatching { row(apiKey, feed, path = path) }.getOrDefault(emptyList())
+                    if (cards.isEmpty()) return@mapNotNull null
+                    ContentRow(feed.label, cards)
+                }
+            }
+        }
+
+    /** Discover by genre: the same row shape, one media kind, TMDB's popularity order. Throws when it cannot be fetched. */
+    suspend fun discover(
+        apiKey: String,
+        media: String,
+        genreId: Int?,
+    ): List<Card> =
+        withContext(Dispatchers.IO) {
+            val kind = if (media == "tv") "tv" else "movie"
+            val genre = genreId?.let { "&with_genres=$it" } ?: ""
+            fetch(apiKey, "discover/$kind?sort_by=popularity.desc$genre")
+        }
+
+    data class Genre(
+        val id: Int,
+        val name: String,
+    )
+
+    /** TMDB's full genre list for one media kind ("movie"/"tv"); every-genre coverage renders from this, nothing hardcoded. */
+    suspend fun genres(
+        apiKey: String,
+        kind: String,
+    ): List<Genre> =
+        withContext(Dispatchers.IO) {
+            val (url, headers) = tmdbRequest(apiKey, "genre/$kind/list")
+            val txt =
+                runCatching {
+                    com.carteltv.tv.data.network.HttpSupport
+                        .getBlocking(url, headers)
+                }.getOrNull() ?: return@withContext emptyList()
+            val arr =
+                runCatching { json.parseToJsonElement(txt).jsonObject["genres"]?.jsonArray }
+                    .getOrNull()
+                    .orEmpty()
+            arr.mapNotNull { el ->
+                val o = el.jsonObject
+                Genre(
+                    id = o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
+                    name = o["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
+                )
+            }
+        }
+
+    /** The chips both Discover and shelf editing offer: a short, popular set, not a taxonomy. */
+    val GENRES =
+        listOf(
+            R.string.genre_action to 28,
+            R.string.genre_adventure to 12,
+            R.string.genre_animation to 16,
+            R.string.genre_comedy to 35,
+            R.string.genre_crime to 80,
+            R.string.genre_documentary to 99,
+            R.string.genre_drama to 18,
+            R.string.genre_family to 10751,
+            R.string.genre_fantasy to 14,
+            R.string.genre_horror to 27,
+            R.string.genre_mystery to 9648,
+            R.string.genre_romance to 10749,
+            R.string.genre_sci_fi to 878,
+            R.string.genre_thriller to 53,
+            R.string.genre_war to 10752,
+        )
+
     /** poster → absolute URL (TMDB 342w) */
-    fun posterUrl(path: String?): String? =
-        path?.let { "https://image.tmdb.org/t/p/w342$it" }
+    fun posterUrl(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w342$it" }
 
     /** backdrop → absolute URL (TMDB 780w: banner-wide without weighing on a TV's decoder) */
     internal fun backdropUrl(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w780$it" }

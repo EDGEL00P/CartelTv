@@ -1,125 +1,50 @@
 package com.carteltv.tv.ui.settings
 
-import com.carteltv.tv.ui.components.TransientStatus
-import com.carteltv.tv.nav.AppLauncher
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 
-import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.ThemeSemantics
-import android.content.Intent
-import android.provider.Settings
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.tv.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.update.ReleaseUpdater
-import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
-import com.carteltv.tv.engine.stability.NotificationMirror
-import com.carteltv.tv.data.trakt.TraktAuth
-import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.nav.Nav
-import com.carteltv.tv.system.SleepTimerState
 import com.carteltv.tv.ui.theme.*
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyCode
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.launch
-import com.carteltv.tv.ui.catalog.ActionButton
-import com.carteltv.tv.ui.components.AutoSizeText
 import com.carteltv.tv.ui.components.TvDialogs
-import com.carteltv.tv.ui.components.TvTextField
-import com.carteltv.tv.ui.components.OverlayCoordinator
-import com.carteltv.tv.data.events.Holidays
-import com.carteltv.tv.ui.home.NowOn
-import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.components.glassRow
-import com.carteltv.tv.ui.components.glassRowDim
-import com.carteltv.tv.ui.components.glassRowText
 internal fun aboutPage(scope: LazyListScope, focus: FocusRequester) {
     scope.item {
         val ctx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         val ver = remember {
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
                 .getOrNull() ?: "0.7.0"
         }
         PlainRow(
-            title = "CartelTV · Android TV",
-            desc = "v$ver · Kotlin · Compose TV · Media3", focus = focus,
+            title = stringResource(R.string.settings_carteltv_android_tv),
+            desc = stringResource(R.string.settings_v_kotlin_compose_tv_media3, ver), focus = focus,
         )
 
         /* ── UPDATER (fed-by-URL law) ── */
-        Section("Updates")
+        Section(stringResource(R.string.settings_updates))
         var upState by remember { mutableStateOf(com.carteltv.tv.update.ReleaseUpdater.status) }
         var upVer by remember { mutableStateOf(com.carteltv.tv.update.ReleaseUpdater.latest?.versionName.orEmpty()) }
         val upScope = rememberCoroutineScope()
         ValueRow(
-            title = "Check for updates",
-            desc = upState.ifBlank { "Current version: $ver" },
-            value = if (com.carteltv.tv.update.ReleaseUpdater.downloading) "…" else "Check",
+            title = stringResource(R.string.settings_check_for_updates),
+            desc = upState.ifBlank { stringResource(R.string.settings_current_version, ver) },
+            value = if (com.carteltv.tv.update.ReleaseUpdater.downloading) "…" else stringResource(R.string.settings_check),
             focus = null,
         ) {
-            com.carteltv.tv.update.ReleaseUpdater.status = "Checking…"
-            upState = "Checking…"
+            com.carteltv.tv.update.ReleaseUpdater.status = resources.getString(R.string.settings_checking)
+            upState = resources.getString(R.string.settings_checking)
             upScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val r = com.carteltv.tv.update.ReleaseUpdater.check(ctx)
+                val r = com.carteltv.tv.update.ReleaseUpdater.check()
                 if (r != null) {
                     upVer = r.versionName
-                    upState = "Update available: ${r.versionName}"
+                    upState = resources.getString(R.string.settings_update_available, r.versionName)
                 } else {
                     upState = com.carteltv.tv.update.ReleaseUpdater.status
                 }
@@ -127,9 +52,9 @@ internal fun aboutPage(scope: LazyListScope, focus: FocusRequester) {
         }
         if (upVer.isNotBlank()) {
             ValueRow(
-                title = "Install ${upVer}",
-                desc = "Download and install the update",
-                value = "Install", focus = null,
+                title = stringResource(R.string.settings_install, upVer),
+                desc = stringResource(R.string.settings_download_and_install_the_update),
+                value = stringResource(R.string.settings_install_2), focus = null,
             ) {
                 com.carteltv.tv.update.ReleaseUpdater.latest?.let {
                     com.carteltv.tv.update.ReleaseUpdater.download(ctx, it)
@@ -145,13 +70,13 @@ internal fun dnsPage(scope: LazyListScope, focus: FocusRequester) {
         val dns = remember(ctx) { com.carteltv.tv.data.network.PrivateDnsController(ctx) }
         val dnsScope = rememberCoroutineScope()
         PlainRow(
-            title = "Status",
-            desc = if (!dns.canControl) "Needs the WRITE_SECURE_SETTINGS permission (grant it via ADB)"
-            else if (dns.isOn) "Blocking active" else "Off",
+            title = stringResource(R.string.settings_status),
+            desc = if (!dns.canControl) stringResource(R.string.settings_needs_the_write_secure_settings_permission)
+            else if (dns.isOn) stringResource(R.string.settings_blocking_active) else stringResource(R.string.settings_off_2),
             focus = focus,
         )
         ChoiceRow(
-            title = "AdGuard DNS",
+            title = stringResource(R.string.settings_adguard_dns),
             selected = dns.provider == com.carteltv.tv.data.network.PrivateDnsController.Provider.ADGUARD,
             focus = null,
             onClick = { dns.setProvider(com.carteltv.tv.data.network.PrivateDnsController.Provider.ADGUARD) },
@@ -164,8 +89,8 @@ internal fun dnsPage(scope: LazyListScope, focus: FocusRequester) {
         )
         // Writes require WRITE_SECURE_SETTINGS; unguarded taps would crash with SecurityException.
         ToggleRow(
-            title = "Enable blocking",
-            desc = if (dns.canControl) null else "Grant the WRITE_SECURE_SETTINGS permission first",
+            title = stringResource(R.string.settings_enable_blocking),
+            desc = if (dns.canControl) null else stringResource(R.string.settings_grant_the_write_secure_settings_permission),
             value = dns.canControl && dns.isOn,
             focus = null,
             onClick = {
@@ -176,8 +101,8 @@ internal fun dnsPage(scope: LazyListScope, focus: FocusRequester) {
             },
         )
         PlainRow(
-            title = "Pause for 30 minutes",
-            desc = if (dns.canControl && dns.isOn) "Temporarily turns blocking off" else "Unavailable",
+            title = stringResource(R.string.settings_pause_for_30_minutes),
+            desc = if (dns.canControl && dns.isOn) stringResource(R.string.settings_temporarily_turns_blocking_off) else stringResource(R.string.settings_unavailable),
             focus = null,
             onClick = { if (dns.canControl && dns.isOn) dns.pause(30) },
         )
@@ -193,39 +118,41 @@ internal fun sportsPage(scope: LazyListScope, focus: FocusRequester) {
         var goalDelay by remember { mutableIntStateOf(AppPreferences.goalAlertDelay) }
         var countries by remember { mutableStateOf(AppPreferences.sportsPreferredCountries().joinToString(", ")) }
 
-        Section("Display")
+        Section(stringResource(R.string.settings_section_display))
         ToggleRow(
-            title = "Hide empty leagues", desc = "Show only leagues that have games",
+            title = stringResource(R.string.settings_hide_empty_leagues), desc = stringResource(R.string.settings_show_only_leagues_that_have_games),
             value = hideEmpty, focus = focus,
         ) { AppPreferences.sportsHideEmptyLeagues = !AppPreferences.sportsHideEmptyLeagues; hideEmpty = AppPreferences.sportsHideEmptyLeagues }
         ToggleRow(
-            title = "Prefer quality", desc = "Choose stream quality over speed",
+            title = stringResource(R.string.settings_prefer_quality), desc = stringResource(R.string.settings_choose_stream_quality_over_speed),
             value = preferQuality, focus = null,
         ) { AppPreferences.sportsPreferQuality = !AppPreferences.sportsPreferQuality; preferQuality = AppPreferences.sportsPreferQuality }
 
-        Section("Privacy")
+        Section(stringResource(R.string.settings_privacy))
         var shielded by remember { mutableStateOf(AppPreferences.spoilerShield) }
         ToggleRow(
-            title = "Spoiler shield", desc = "Blur scores and delay goal alerts",
+            title = stringResource(R.string.settings_spoiler_shield), desc = stringResource(R.string.settings_blur_scores_and_delay_goal_alerts),
             value = shielded, focus = null,
         ) { AppPreferences.spoilerShield = !AppPreferences.spoilerShield; shielded = AppPreferences.spoilerShield }
 
-        Section("Auto-play")
+        Section(stringResource(R.string.settings_auto_play))
         ToggleRow(
-            title = "Auto-play reminders", desc = "Start a reminded game on its channel",
+            title = stringResource(R.string.settings_auto_play_reminders), desc = stringResource(R.string.settings_start_a_reminded_game_on_its),
             value = autoPlay, focus = null,
         ) { AppPreferences.sportsAutoPlay = !AppPreferences.sportsAutoPlay; autoPlay = AppPreferences.sportsAutoPlay }
 
-        Section("Time zone")
+        Section(stringResource(R.string.settings_time_zone))
         val tzScope = androidx.compose.runtime.rememberCoroutineScope()
+        val tzCtx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         var tzTick by remember { mutableIntStateOf(0) }
         val tzDesc = remember(tzTick) { com.carteltv.tv.data.espn.SportsTimeZone.describe() }
         ValueRow(
-            title = "Sports time zone", desc = tzDesc,
-            value = "Change", focus = null,
+            title = stringResource(R.string.settings_sports_time_zone), desc = tzDesc,
+            value = stringResource(R.string.settings_change), focus = null,
         ) {
             val modes = com.carteltv.tv.data.espn.SportsTimeZone.Mode.entries
-            TvDialogs.menu("Sports time zone", modes.map { it.label }) { i ->
+            TvDialogs.menu(resources.getString(R.string.settings_sports_time_zone), modes.map { it.label }) { i ->
                 when (modes[i]) {
                     com.carteltv.tv.data.espn.SportsTimeZone.Mode.AUTO -> {
                         AppPreferences.sportsZoneMode = modes[i].key
@@ -242,9 +169,9 @@ internal fun sportsPage(scope: LazyListScope, focus: FocusRequester) {
                     com.carteltv.tv.data.espn.SportsTimeZone.Mode.MANUAL -> {
                         val now = System.currentTimeMillis()
                         val regions = com.carteltv.tv.data.espn.TimeZoneCatalog.REGIONS
-                        TvDialogs.menu("Region", regions) { r ->
+                        TvDialogs.menu(resources.getString(R.string.settings_region), regions) { r ->
                             val zones = com.carteltv.tv.data.espn.TimeZoneCatalog.zones(regions[r], now)
-                            TvDialogs.menu(regions[r], zones.map { it.label }, cancelLabel = "Back") { z ->
+                            TvDialogs.menu(regions[r], zones.map { it.label }, cancelLabel = resources.getString(R.string.common_back)) { z ->
                                 AppPreferences.sportsZoneManual = zones[z].id
                                 AppPreferences.sportsZoneMode = com.carteltv.tv.data.espn.SportsTimeZone.Mode.MANUAL.key
                                 com.carteltv.tv.data.espn.SportsTimeZone.reload(); tzTick++
@@ -254,41 +181,41 @@ internal fun sportsPage(scope: LazyListScope, focus: FocusRequester) {
                 }
             }
         }
-        Caption("Sets \"today\" and every kick-off time on the Sports screen. The Automatic option uses your IP address.")
+        Caption(stringResource(R.string.settings_sets_today_and_every_kick_off))
 
-        Section("Channel matching")
+        Section(stringResource(R.string.settings_channel_matching))
         ValueRow(
-            title = "Preferred countries", desc = countries.ifBlank { "All countries" },
-            value = if (countries.isNotBlank()) "Edit" else "Add", focus = null,
+            title = stringResource(R.string.settings_preferred_countries), desc = countries.ifBlank { stringResource(R.string.settings_all_countries) },
+            value = if (countries.isNotBlank()) stringResource(R.string.settings_edit_2) else stringResource(R.string.settings_add), focus = null,
         ) {
-            TvDialogs.input("Preferred countries", initial = countries, hint = "US, CA, UK") { value ->
+            TvDialogs.input(resources.getString(R.string.settings_preferred_countries), initial = countries, hint = "US, CA, UK") { value ->
                 val raw = value.split(",").map { it.trim() }.filter { it.isNotBlank() }
                 AppPreferences.setSportsPreferredCountries(raw)
                 countries = raw.joinToString(", ")
             }
         }
         ValueRow(
-            title = "Favourite league", desc = favLeague.ifBlank { "None" },
-            value = if (favLeague.isNotBlank()) "Clear" else "Set", focus = null,
+            title = stringResource(R.string.settings_favourite_league), desc = favLeague.ifBlank { stringResource(R.string.settings_none) },
+            value = if (favLeague.isNotBlank()) stringResource(R.string.settings_clear) else stringResource(R.string.settings_set), focus = null,
         ) {
             if (favLeague.isNotBlank()) { AppPreferences.sportsFavoriteLeague = ""; favLeague = "" }
         }
 
-        Section("Goal alerts")
-        val delayLabels = listOf(0 to "Instant", 10 to "10 s", 20 to "20 s", 30 to "30 s", 45 to "45 s", 60 to "60 s")
+        Section(stringResource(R.string.settings_goal_alerts))
+        val delayLabels = listOf(0 to stringResource(R.string.settings_instant), 10 to "10 s", 20 to "20 s", 30 to "30 s", 45 to "45 s", 60 to "60 s")
         delayLabels.forEach { (s, label) ->
-            ChoiceRow(title = "Delay · $label", selected = goalDelay == s, focus = null) {
+            ChoiceRow(title = stringResource(R.string.settings_delay, label), selected = goalDelay == s, focus = null) {
                 AppPreferences.goalAlertDelay = s; goalDelay = s
             }
         }
-        Caption("A delay avoids spoilers when the stream lags behind the live score.")
+        Caption(stringResource(R.string.settings_a_delay_avoids_spoilers_when_the))
 
-        Section("Channel picks")
+        Section(stringResource(R.string.settings_channel_picks))
         val picks = AppPreferences.sportsChannelPicks
         ValueRow(
-            title = "Saved picks", desc = if (picks.isNotBlank()) "${picks.length} characters saved" else "No picks saved",
-            value = if (picks.isNotBlank()) "Clear" else "—", focus = null,
+            title = stringResource(R.string.settings_saved_picks), desc = if (picks.isNotBlank()) stringResource(R.string.settings_characters_saved, picks.length) else stringResource(R.string.settings_no_picks_saved),
+            value = if (picks.isNotBlank()) stringResource(R.string.settings_clear) else "—", focus = null,
         ) { if (picks.isNotBlank()) { AppPreferences.sportsChannelPicks = "" } }
-        Caption("When you choose a channel for a game on the Sports screen, it is offered first next time.")
+        Caption(stringResource(R.string.settings_when_you_choose_a_channel_for))
     }
 }

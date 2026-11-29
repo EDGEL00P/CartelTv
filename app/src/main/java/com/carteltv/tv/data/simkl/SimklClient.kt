@@ -2,23 +2,19 @@ package com.carteltv.tv.data.simkl
 
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.watch.Scrobble
+import com.carteltv.tv.util.trimTrailingSlash
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
 import java.util.TimeZone
 
 /**
  * Simkl tracker client (SecretVault-backed & API-24 safe).
  *
  * Supports OAuth 2.0 Device Flow (`/oauth2/device` + `/oauth2/token` + token refresh) with
- * legacy `/oauth/pin` fallback, 429 daily-quota UTC-midnight backoff, `/sync/activities`
- * change-stamp gating, Continue Watching playback sync, Plan-to-Watch list, and pause scrobbling.
+ * legacy `/oauth/pin` fallback, and 429 daily-quota UTC-midnight backoff.
  */
 object SimklClient {
     data class PinCode(
@@ -30,38 +26,8 @@ object SimklClient {
         val qrUrl: String = verifyUrl,
     )
 
-    data class PausedItem(
-        val id: Long,
-        val imdbId: String,
-        val season: Int,
-        val episode: Int,
-        val percent: Int,
-        val pausedAtMs: Long,
-    )
-
-    data class WatchlistItem(
-        val imdbId: String,
-        val type: String,
-        val title: String,
-        val posterUrl: String,
-    )
-
     @Volatile var lastError: String = ""
         private set
-
-    @Volatile private var activityStamp: String? = null
-
-    @Volatile private var activityCheckedAt = 0L
-
-    @Volatile private var playbackStamp: String? = null
-
-    @Volatile private var playbackCache: List<PausedItem>? = null
-
-    @Volatile private var planStamp: String? = null
-
-    @Volatile private var planCache: List<WatchlistItem>? = null
-
-    private val FRACTIONAL_SECONDS = Regex("\\.\\d+Z$")
 
     val isConfigured: Boolean get() = AppPreferences.simklClientId.isNotBlank()
     val isConnected: Boolean get() = AppPreferences.simklToken.isNotBlank()
@@ -82,30 +48,12 @@ object SimklClient {
         return cal.timeInMillis
     }
 
-    /** Parses ISO-8601 UTC timestamp (`2026-11-20T12:08:56Z`) safely on API 24+. */
-    fun parseIsoUtcMs(raw: String): Long {
-        if (raw.isBlank()) return 0L
-        val normalized = raw.trim().replace(FRACTIONAL_SECONDS, "Z")
-        val fmt =
-            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-        return runCatching { fmt.parse(normalized)?.time ?: 0L }.getOrDefault(0L)
-    }
-
     fun signOut() {
         AppPreferences.simklToken = ""
         AppPreferences.simklRefresh = ""
         AppPreferences.simklUser = ""
         AppPreferences.simklExpiresAt = 0L
         AppPreferences.simklBlockedUntil = 0L
-        invalidateActivity()
-    }
-
-    private fun invalidateActivity() {
-        activityCheckedAt = 0L
-        playbackStamp = null
-        planStamp = null
     }
 
     private fun recordRateLimit(daily: Boolean) {
@@ -187,7 +135,6 @@ object SimklClient {
         retried: Boolean = false,
     ): Pair<Int, String> {
         if (isRateLimited) return 429 to lastError
-        if (method != "GET") invalidateActivity()
         refreshIfDue()
         val cid = AppPreferences.simklClientId
         val tok = AppPreferences.simklToken
@@ -240,7 +187,7 @@ object SimklClient {
         val o = JSONObject(text)
         val u = httpsUrl(o.optString("verification_url", "https://simkl.com/pin/"))
         val userCode = o.getString("user_code")
-        return PinCode(userCode, u, o.optInt("interval", 5), o.optInt("expires_in", 900), qrUrl = "${u.trimEnd('/')}/$userCode")
+        return PinCode(userCode, u, o.optInt("interval", 5), o.optInt("expires_in", 900), qrUrl = "${u.trimTrailingSlash()}/$userCode")
     }
 
     /** Polls Simkl until approved, cancelled, or expired. Suspends; cancellation stops the poll. */

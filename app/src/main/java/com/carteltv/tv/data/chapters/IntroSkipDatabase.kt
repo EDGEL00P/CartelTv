@@ -1,5 +1,7 @@
 package com.carteltv.tv.data.chapters
 
+import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.engine.chapters.ChapterSkip
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -7,7 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** Parses Cinemeta/Stremio playback refs and IntroDB segment JSON. */
+/** IntroDB segment lookup for Cinemeta/Stremio playback refs. */
 object IntroSkipDatabase {
 
     /** What the player knows about the title: the IMDb id, plus season/episode for TV. */
@@ -34,6 +36,16 @@ object IntroSkipDatabase {
         val e = episode.toIntOrNull() ?: return null
         return SkipRef(id, s, e)
     }
+
+    internal fun segmentsUrl(ref: SkipRef): String {
+        val which =
+            if (ref.season != null && ref.episode != null) "season=${ref.season}&episode=${ref.episode}" else "is_movie=true"
+        return "https://api.introdb.app/segments?imdb_id=${ref.imdbId}&$which"
+    }
+
+    /** Community timings for [ref]; empty when IntroDB has none or cannot be reached. */
+    suspend fun fetch(ref: SkipRef): List<ChapterSkip.Segment> =
+        suspendRunCatching { parse(HttpSupport.get(segmentsUrl(ref))) }.getOrDefault(emptyList())
 
     /** Maps a /segments response onto skip segments; null segments mean "not timed" and are dropped. */
     fun parse(json: String): List<ChapterSkip.Segment> {

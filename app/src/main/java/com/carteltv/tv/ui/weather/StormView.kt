@@ -1,5 +1,6 @@
 package com.carteltv.tv.ui.weather
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,19 +26,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.weather.Forecast
 import com.carteltv.tv.data.weather.Lightning
 import com.carteltv.tv.data.weather.OfficialAlert
 import com.carteltv.tv.data.weather.Place
 import com.carteltv.tv.data.weather.StormReport
 import com.carteltv.tv.data.weather.StormTracker
-import com.carteltv.tv.data.weather.Threat
 import com.carteltv.tv.data.weather.WeatherUnits
 import com.carteltv.tv.ui.catalog.ActionButton
 import com.carteltv.tv.ui.components.ClockFormat
@@ -46,26 +47,29 @@ import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlin.math.roundToInt
 
-private fun capeWord(c: Double) =
+@Composable
+private fun capeWord(c: Double): String =
     when {
-        c < 300 -> "Weak"
-        c < 1000 -> "Moderate"
-        c < 2500 -> "Strong"
-        c < 4000 -> "Very strong"
-        else -> "Extreme"
+        c < 300 -> stringResource(R.string.storm_cape_weak)
+        c < 1000 -> stringResource(R.string.storm_cape_moderate)
+        c < 2500 -> stringResource(R.string.storm_cape_strong)
+        c < 4000 -> stringResource(R.string.storm_cape_very_strong)
+        else -> stringResource(R.string.storm_cape_extreme)
     }
 
-private fun liftedWord(li: Double) =
+@Composable
+private fun liftedWord(li: Double): String =
     when {
-        li > 0 -> "Stable"
-        li > -3 -> "Marginal"
-        li > -6 -> "Unstable"
-        else -> "Very unstable"
+        li > 0 -> stringResource(R.string.storm_lifted_stable)
+        li > -3 -> stringResource(R.string.storm_lifted_marginal)
+        li > -6 -> stringResource(R.string.storm_lifted_unstable)
+        else -> stringResource(R.string.storm_lifted_very_unstable)
     }
 
+@Composable
 private fun untilText(ms: Long?): String? =
     ms?.let {
-        "Until " + ClockFormat.dayTime(it, com.carteltv.tv.data.preferences.AppPreferences.clock24)
+        stringResource(R.string.weather_until, ClockFormat.dayTime(it, com.carteltv.tv.data.preferences.AppPreferences.clock24))
     }
 
 /** The storm tracker, as sections of the screen-owned tile grid so the whole weather screen scrolls as one. */
@@ -108,12 +112,12 @@ fun LazyGridScope.stormItems(
                     staticLatest = true,
                 )
                 MapBadge(
-                    if (feedOn) "Strikes · last 60 min" else "Latest radar",
+                    if (feedOn) stringResource(R.string.storm_strikes_60) else stringResource(R.string.storm_latest_radar),
                     Modifier.align(Alignment.TopStart).padding(ThemeSpec.Space.sm),
                     dot = if (feedOn) ThemeSemantics.accentBright else ThemeSemantics.live,
                 )
                 Text(
-                    if (feedOn) "Lightning © Blitzortung.org · Radar © RainViewer" else "Radar © RainViewer",
+                    if (feedOn) stringResource(R.string.storm_lightning_credit) else stringResource(R.string.storm_radar_credit),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     maxLines = 1,
@@ -128,23 +132,29 @@ fun LazyGridScope.stormItems(
         }
     }
 
-    if (feedOn) weatherSection("rings-title", "Strikes by distance", note = "last 15 minutes")
+    if (feedOn) {
+        weatherSection(
+            "rings-title",
+            R.string.storm_strikes_distance,
+            note = R.string.storm_last_15_min,
+        )
+    }
     if (feedOn) {
         StormTracker.rings.forEach { km ->
             val n = report.within[km] ?: 0
             item(key = "ring-$km", contentType = "tile") {
                 WeatherTile(
-                    "Within ${WeatherUnits.distance(km.toDouble())}",
+                    stringResource(R.string.storm_within, WeatherUnits.distance(km.toDouble())),
                     n.toString(),
                     sub =
                         if (n ==
                             0
                         ) {
-                            "None detected"
+                            stringResource(R.string.storm_none_detected)
                         } else if (n == 1) {
-                            "1 strike"
+                            stringResource(R.string.storm_one_strike)
                         } else {
-                            "$n strikes"
+                            stringResource(R.string.storm_n_strikes, n)
                         },
                     valueColor = if (n > 0) ThemeSemantics.accentBright else ThemeSemantics.textEmphatic,
                 )
@@ -152,18 +162,18 @@ fun LazyGridScope.stormItems(
         }
     }
 
-    weatherSection("tracker-title", "Storm tracker")
+    weatherSection("tracker-title", R.string.storm_tracker)
     val mo = report.motion
     if (feedOn) {
         item(key = "motion", contentType = "tile") {
             WeatherTile(
-                "Storm motion",
-                mo?.let { WeatherUnits.wind(it.speedKmh.toDouble()) } ?: "—",
+                stringResource(R.string.storm_motion),
+                mo?.let { WeatherUnits.wind(it.speedKmh.toDouble()) } ?: stringResource(R.string.weather_unknown_dash),
                 sub =
                     when {
-                        mo == null -> "Not enough data"
-                        mo.etaMin != null -> "Overhead in ~${mo.etaMin} min"
-                        else -> "Not approaching"
+                        mo == null -> stringResource(R.string.storm_not_enough_data)
+                        mo.etaMin != null -> stringResource(R.string.storm_overhead_in, mo.etaMin)
+                        else -> stringResource(R.string.storm_not_approaching)
                     },
                 visual = mo?.let { { CompassArrow(it.bearingDeg.toFloat(), ThemeSemantics.accentBright) } },
             )
@@ -171,18 +181,33 @@ fun LazyGridScope.stormItems(
     }
     item(key = "potential", contentType = "tile") {
         WeatherTile(
-            "Storm potential · 24 h",
-            outlook.peakRisk.label,
+            stringResource(R.string.storm_potential_24h),
+            stringResource(outlook.peakRisk.labelRes),
             valueColor = outlook.peakRisk.color(),
-            sub = if (peak != null && outlook.peakRisk.level > 0) "Peaks at ${hourLabel(peak.time)}" else "No instability expected",
+            sub =
+                if (peak != null && outlook.peakRisk.level > 0) {
+                    stringResource(R.string.storm_peaks_at, hourLabel(peak.time))
+                } else {
+                    stringResource(R.string.storm_no_instability)
+                },
         )
     }
-    item(key = "gusts", contentType = "tile") { WeatherTile("Peak gusts", WeatherUnits.wind(outlook.maxGustKmh), sub = "Next 24 h") }
+    item(key = "gusts", contentType = "tile") {
+        WeatherTile(
+            stringResource(R.string.storm_peak_gusts),
+            WeatherUnits.wind(outlook.maxGustKmh),
+            sub = stringResource(R.string.storm_next_24h),
+        )
+    }
     item(key = "rain24", contentType = "tile") {
-        WeatherTile("Rain · 24 h", WeatherUnits.precip(outlook.totalMm), sub = "Up to ${outlook.maxPop}% chance")
+        WeatherTile(
+            stringResource(R.string.storm_rain_24h),
+            WeatherUnits.precip(outlook.totalMm),
+            sub = stringResource(R.string.storm_up_to_chance, outlook.maxPop),
+        )
     }
 
-    weatherSection("outlook-title", "Convective outlook", note = "CAPE by hour")
+    weatherSection("outlook-title", R.string.storm_convective_outlook, note = R.string.storm_cape_by_hour)
     // The CAPE-by-hour strip is a time selector, so it stays a rail.
     item(key = "outlook", span = weatherFullSpan, contentType = "rail") {
         LazyRow(
@@ -236,76 +261,70 @@ fun LazyGridScope.stormItems(
     if (peak != null) {
         weatherSection(
             "peak-title",
-            if (outlook.peakRisk.level >
-                0
-            ) {
-                "Conditions at peak"
-            } else {
-                "Conditions now"
-            },
-            note = hourLabel(peak.time),
+            if (outlook.peakRisk.level > 0) R.string.storm_conditions_peak else R.string.storm_conditions_now,
+            noteText = { hourLabel(peak.time) },
         )
         item(
             key = "cape",
             contentType = "tile",
-        ) { WeatherTile("CAPE", "%,d J/kg".format(peak.capeJ.roundToInt()), sub = capeWord(peak.capeJ)) }
+        ) {
+            WeatherTile(
+                stringResource(R.string.storm_cape),
+                stringResource(R.string.storm_j_kg, peak.capeJ.roundToInt()),
+                sub = capeWord(peak.capeJ),
+            )
+        }
         item(key = "lifted", contentType = "tile") {
-            WeatherTile("Lifted index", "%.1f".format(peak.liftedIndex), sub = liftedWord(peak.liftedIndex))
+            WeatherTile(stringResource(R.string.storm_lifted_index), "%.1f".format(peak.liftedIndex), sub = liftedWord(peak.liftedIndex))
         }
         item(key = "cin", contentType = "tile") {
             WeatherTile(
-                "Inhibition",
-                "%d J/kg".format(peak.cinJ.roundToInt()),
+                stringResource(R.string.storm_inhibition),
+                stringResource(R.string.storm_j_kg_signed, peak.cinJ.roundToInt()),
                 sub =
                     if (peak.cinJ <=
                         -200
                     ) {
-                        "Strong"
+                        stringResource(R.string.storm_strong)
                     } else if (peak.cinJ <= -50) {
-                        "Moderate"
+                        stringResource(R.string.storm_moderate)
                     } else {
-                        "Minimal"
+                        stringResource(R.string.storm_minimal)
                     },
             )
         }
         item(key = "freezing", contentType = "tile") {
             WeatherTile(
-                "Freezing level",
+                stringResource(R.string.storm_freezing_level),
                 WeatherUnits.altitude(peak.freezingLevelM),
                 sub =
                     if (peak.freezingLevelM <
                         2500
                     ) {
-                        "Low · hail melts less"
+                        stringResource(R.string.storm_low_hail_less)
                     } else {
-                        "High · hail melts more"
+                        stringResource(R.string.storm_high_hail_more)
                     },
             )
         }
     }
 
-    weatherSection("warnings-title", "Official warnings")
+    weatherSection("warnings-title", R.string.storm_official_warnings)
     when {
         !alertsCovered -> {
-            notice(
-                "warnings-none",
-                "Official warnings aren't available for this region. Check your national weather service for watches and warnings.",
-            )
+            notice("warnings-none", R.string.storm_warnings_unavailable)
         }
 
         alertsFailed && alerts.isNullOrEmpty() -> {
-            notice(
-                "warnings-failed",
-                "Official warnings couldn't be checked just now. This does not mean there are none. Check weather.gov or your local alerts.",
-            )
+            notice("warnings-failed", R.string.storm_warnings_failed)
         }
 
         alerts == null -> {
-            notice("warnings-loading", "Checking National Weather Service warnings…")
+            notice("warnings-loading", R.string.storm_warnings_loading)
         }
 
         alerts.isEmpty() -> {
-            notice("warnings-clear", "No active warnings for this location. Source: National Weather Service")
+            notice("warnings-clear", R.string.storm_warnings_clear)
         }
 
         else -> {
@@ -328,7 +347,7 @@ fun LazyGridScope.stormItems(
                             )
                             Spacer(Modifier.width(ThemeSpec.Space.sm))
                             WeatherPill(
-                                a.severity.ifBlank { "Alert" },
+                                a.severity.ifBlank { stringResource(R.string.storm_alert) },
                                 if (a.severity == "Extreme" ||
                                     a.severity == "Severe"
                                 ) {
@@ -363,8 +382,8 @@ fun LazyGridScope.stormItems(
 
     item(key = "disclaimer", span = weatherFullSpan, contentType = "footer") {
         Text(
-            (if (feedOn) "Lightning comes from the unofficial Blitzortung.org community feed, a partial sample that may miss strikes. " else "") +
-                "Storm potential is model output from Open-Meteo. This is a guide, not a safety system.",
+            (if (feedOn) stringResource(R.string.storm_lightning_disclaimer) else "") +
+                stringResource(R.string.storm_potential_disclaimer),
             fontSize = ThemeSpec.Type.label,
             color = ThemeSemantics.textTertiary,
             modifier = Modifier.padding(vertical = ThemeSpec.Space.md),
@@ -376,9 +395,9 @@ fun LazyGridScope.stormItems(
 
 private fun LazyGridScope.notice(
     key: String,
-    text: String,
+    @StringRes text: Int,
 ) {
-    item(key = key, span = weatherFullSpan, contentType = "notice") { NoticeCard(text) }
+    item(key = key, span = weatherFullSpan, contentType = "notice") { NoticeCard(stringResource(text)) }
 }
 
 @Composable
@@ -394,14 +413,14 @@ private fun ThreatCard(
     link: Lightning.Link,
 ) {
     val c = report.threat.color()
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize().padding(ThemeSpec.Space.md), verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BoltGlyph(c, Modifier.size(20.dp))
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
                 Text(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.storm_lightning_threat),
+                    stringResource(R.string.storm_lightning_threat),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     letterSpacing = ThemeSpec.Type.trackCaps,
@@ -411,7 +430,7 @@ private fun ThreatCard(
             }
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(
-                report.threat.label,
+                stringResource(report.threat.labelRes),
                 fontSize = ThemeSpec.Type.titleL,
                 fontWeight = FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.display,
@@ -420,7 +439,7 @@ private fun ThreatCard(
             )
             Spacer(Modifier.height(ThemeSpec.Space.xs))
             Text(
-                report.threat.advice,
+                stringResource(report.threat.adviceRes),
                 fontSize = ThemeSpec.Type.meta,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 3,
@@ -429,22 +448,25 @@ private fun ThreatCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
             StatLine(
-                "Nearest",
+                stringResource(R.string.storm_nearest),
                 report.nearestKm?.let { "${WeatherUnits.distance(it)} ${WeatherUnits.compass(report.nearestBearing ?: 0)}" }
-                    ?: "None in 30 min",
+                    ?: stringResource(R.string.storm_none_30_min),
             )
-            StatLine("Last strike", report.lastStrikeAgoSec?.let(::agoText) ?: "None in 60 min")
             StatLine(
-                "Rate",
+                stringResource(R.string.storm_last_strike),
+                report.lastStrikeAgoSec?.let { agoText(context, it) } ?: stringResource(R.string.storm_none_60_min),
+            )
+            StatLine(
+                stringResource(R.string.storm_rate),
                 if (report.perMinute >
                     0
                 ) {
-                    "%.1f / min within %s".format(report.perMinute, WeatherUnits.distance(100.0))
+                    stringResource(R.string.storm_rate_per_min, report.perMinute, WeatherUnits.distance(100.0))
                 } else {
-                    "0 / min"
+                    stringResource(R.string.storm_rate_zero)
                 },
             )
-            StatLine("Last hour", "${report.total60} strikes")
+            StatLine(stringResource(R.string.storm_last_hour), stringResource(R.string.storm_n_strikes_short, report.total60))
             Spacer(Modifier.height(ThemeSpec.Space.xs))
             val rate = Lightning.feedPerMin()
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -462,10 +484,21 @@ private fun ThreatCard(
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
                 Text(
                     when (link) {
-                        Lightning.Link.LIVE -> if (rate < 60) "Live · $rate/min worldwide · partial data" else "Live · $rate/min worldwide"
-                        Lightning.Link.CONNECTING -> "Connecting…"
-                        Lightning.Link.RECONNECTING -> "Reconnecting…"
-                        Lightning.Link.OFF -> "Not connected"
+                        Lightning.Link.LIVE -> {
+                            if (rate < 60) stringResource(R.string.storm_live_partial, rate) else stringResource(R.string.storm_live, rate)
+                        }
+
+                        Lightning.Link.CONNECTING -> {
+                            stringResource(R.string.storm_connecting)
+                        }
+
+                        Lightning.Link.RECONNECTING -> {
+                            stringResource(R.string.storm_reconnecting)
+                        }
+
+                        Lightning.Link.OFF -> {
+                            stringResource(R.string.storm_not_connected)
+                        }
                     },
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
@@ -485,8 +518,7 @@ private fun FeedOffCard(onEnable: () -> Unit) {
                 BoltGlyph(ThemeSemantics.textTertiary, Modifier.size(20.dp))
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
                 Text(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.storm_live_lightning),
+                    stringResource(R.string.storm_live_lightning),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     letterSpacing = ThemeSpec.Type.trackCaps,
@@ -496,8 +528,7 @@ private fun FeedOffCard(onEnable: () -> Unit) {
             }
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.storm_off),
+                stringResource(R.string.storm_off),
                 fontSize = ThemeSpec.Type.titleL,
                 fontWeight = FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.display,
@@ -508,15 +539,14 @@ private fun FeedOffCard(onEnable: () -> Unit) {
             )
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(
-                "The only free live source is the Blitzortung.org community stream. It is unofficial, covers a sample of strikes, " +
-                    "and its operators restrict use in apps, so it stays off unless you choose to turn it on.",
+                stringResource(R.string.storm_feed_source),
                 fontSize = ThemeSpec.Type.meta,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        ActionButton("Turn on", filled = false, onClick = onEnable)
+        ActionButton(stringResource(R.string.storm_turn_on), filled = false, onClick = onEnable)
     }
 }
 

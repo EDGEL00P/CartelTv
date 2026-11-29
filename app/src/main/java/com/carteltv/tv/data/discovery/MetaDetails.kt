@@ -63,7 +63,6 @@ data class MetaDetails(
     val genres: List<String> = emptyList(),
     val poster: String? = null,
     val backdrop: String? = null,
-    val logo: String? = null,
     val trailerKey: String? = null,
     val cast: List<MetaCast> = emptyList(),
     val directors: List<String> = emptyList(),
@@ -108,10 +107,11 @@ object MetaRepository {
             size > CACHE_SIZE
     }
 
-    /** "tmdb:movie:123" → (movie, 123, true); "tt123" → (movie?, tt123, false). */
-    fun refOf(type: String, rawId: String): String =
+    /** Library ref for a title: TMDB refs pass through, add-on ids get a `stremio:` prefix. */
+    fun refOf(rawId: String): String =
         if (rawId.startsWith(TMDB_PREFIX)) rawId else "stremio:$rawId"
 
+    /** "tmdb:movie:123" → (movie, 123, true); "tt123" → (movie?, tt123, false). */
     fun splitRef(type: String, rawId: String): Triple<String, String, Boolean> {
         val tmdb = rawId.removePrefix(TMDB_PREFIX).split(':')
         return if (rawId.startsWith(TMDB_PREFIX) && tmdb.size == 2) {
@@ -182,7 +182,6 @@ object MetaRepository {
             genres = meta?.genres.orEmpty(),
             poster = meta?.poster ?: fallbackPoster,
             backdrop = meta?.background,
-            logo = meta?.logo,
             cast = meta?.cast.orEmpty().map { MetaCast(it, null, null) },
             directors = meta?.director.orEmpty(),
             runtimeMinutes = meta?.runtime?.filter { it.isDigit() }?.toIntOrNull(),
@@ -193,7 +192,6 @@ object MetaRepository {
             playableId = imdbId,
             poster = base.poster ?: meta?.poster ?: fallbackPoster,
             backdrop = base.backdrop ?: meta?.background,
-            logo = base.logo ?: meta?.logo,
             stremioEpisodes = episodes,
             name = base.name.takeIf { it.isNotBlank() } ?: (meta?.name ?: imdbId),
         )

@@ -1,5 +1,6 @@
 package com.carteltv.tv.data.xtream
 
+import com.carteltv.tv.util.trimTrailingSlash
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -23,11 +24,14 @@ object StalkerParser {
     }
 
     private fun JsonElement?.str(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
+
     private fun JsonElement?.flag(): Boolean = str().let { it == "1" || it.equals("true", true) }
 
     /** Portals reply `{"js": ...}`; null when the body is not JSON (their auth failures are plain text). */
-    fun js(body: String, json: kotlinx.serialization.json.Json): JsonElement? =
-        runCatching { json.parseToJsonElement(body).jsonObject["js"] }.getOrNull()
+    fun js(
+        body: String,
+        json: kotlinx.serialization.json.Json,
+    ): JsonElement? = runCatching { json.parseToJsonElement(body).jsonObject["js"] }.getOrNull()
 
     fun token(js: JsonElement?): String? = (js as? JsonObject)?.get("token").str().ifBlank { null }
 
@@ -57,9 +61,12 @@ object StalkerParser {
             val cmd = o["cmd"].str()
             if (id.isBlank() || cmd.isBlank()) return@mapNotNull null
             Channel(
-                id = id, name = o["name"].str().ifBlank { "Channel $id" },
+                id = id,
+                name = o["name"].str().ifBlank { "Channel $id" },
                 number = o["number"].str().toIntOrNull() ?: 0,
-                logo = o["logo"].str(), cmd = cmd, genreId = o["tv_genre_id"].str(),
+                logo = o["logo"].str(),
+                cmd = cmd,
+                genreId = o["tv_genre_id"].str(),
                 xmltvId = o["xmltv_id"].str(),
                 needsLink = o["use_http_tmp_link"].flag() || o["use_load_balancing"].flag(),
             )
@@ -72,12 +79,21 @@ object StalkerParser {
     /** True when the channel's own command cannot be played directly and the portal must be asked for a link. */
     fun needsCreateLink(c: Channel): Boolean {
         val url = playable(c.cmd)
-        val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':').lowercase()
+        val host =
+            url
+                .substringAfter("://", "")
+                .substringBefore('/')
+                .substringBefore(':')
+                .lowercase()
         return c.needsLink || host == "localhost" || host == "127.0.0.1" || host.isEmpty()
     }
 
     fun linkFrom(js: JsonElement?): String? =
-        (js as? JsonObject)?.get("cmd").str().let(::playable).takeIf { it.contains("://") }
+        (js as? JsonObject)
+            ?.get("cmd")
+            .str()
+            .let(::playable)
+            .takeIf { it.contains("://") }
 
     data class Movie(
         val id: String,
@@ -99,7 +115,8 @@ object StalkerParser {
             val cmd = o["cmd"].str().ifBlank { o["video_url"].str() }
             if (id.isBlank()) return@mapNotNull null
             Movie(
-                id = id, name = o["name"].str().ifBlank { "Movie $id" },
+                id = id,
+                name = o["name"].str().ifBlank { "Movie $id" },
                 poster = o["poster_url"].str().ifBlank { o["screenshot_preview"].str() },
                 cmd = cmd,
                 rating = o["rating_imdb"].str().ifBlank { null },
@@ -127,7 +144,8 @@ object StalkerParser {
             val id = o["id"].str()
             if (id.isBlank()) return@mapNotNull null
             SeriesItem(
-                id = id, name = o["name"].str().ifBlank { "Series $id" },
+                id = id,
+                name = o["name"].str().ifBlank { "Series $id" },
                 poster = o["poster_url"].str().ifBlank { o["screenshot_preview"].str() },
                 plot = o["description"].str(),
                 categoryId = o["category_id"].str(),
@@ -162,8 +180,12 @@ object StalkerParser {
                 if (id.isBlank() || cmd.isBlank()) return@forEach
                 out.add(
                     Episode(
-                        id = id, seriesId = so["id"].str(), name = o["name"].str().ifBlank { "Episode ${o["number"].str()}" },
-                        num = o["number"].str().toIntOrNull() ?: 0, season = seasonNum, cmd = cmd,
+                        id = id,
+                        seriesId = so["id"].str(),
+                        name = o["name"].str().ifBlank { "Episode ${o["number"].str()}" },
+                        num = o["number"].str().toIntOrNull() ?: 0,
+                        season = seasonNum,
+                        cmd = cmd,
                     ),
                 )
             }
@@ -175,21 +197,30 @@ object StalkerParser {
     fun vodLink(js: JsonElement?): String? = linkFrom(js)
 
     /** Logos are often paths on the portal host. */
-    fun absolute(origin: String, path: String): String? = when {
-        path.isBlank() -> null
-        path.contains("://") -> path
-        path.startsWith("/") -> origin.trimEnd('/') + path
-        else -> origin.trimEnd('/') + "/" + path
-    }
+    fun absolute(
+        origin: String,
+        path: String,
+    ): String? =
+        when {
+            path.isBlank() -> null
+            path.contains("://") -> path
+            path.startsWith("/") -> origin.trimTrailingSlash() + path
+            else -> origin.trimTrailingSlash() + "/" + path
+        }
 
     /** Candidate API endpoints for an address the user typed, most likely first. */
     fun endpoints(input: String): List<String> {
-        val raw = input.trim().let { if (it.contains("://")) it else "http://$it" }.trimEnd('/')
+        val raw = input.trim().let { if (it.contains("://")) it else "http://$it" }.trimTrailingSlash()
         if (raw.substringBefore('?').endsWith(".php", true)) return listOf(raw)
-        val base = raw.removeSuffix("/c").trimEnd('/')
-        return if (base.endsWith("/stalker_portal", true)) listOf("$base/server/load.php", "$base/portal.php")
-        else listOf("$base/portal.php", "$base/server/load.php", "$base/stalker_portal/server/load.php")
+        val base = raw.removeSuffix("/c").trimTrailingSlash()
+        return if (base.endsWith("/stalker_portal", true)) {
+            listOf("$base/server/load.php", "$base/portal.php")
+        } else {
+            listOf("$base/portal.php", "$base/server/load.php", "$base/stalker_portal/server/load.php")
+        }
     }
 
-    fun macValid(mac: String) = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(mac.trim())
+    private val MAC = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+
+    fun macValid(mac: String) = MAC.matches(mac.trim())
 }

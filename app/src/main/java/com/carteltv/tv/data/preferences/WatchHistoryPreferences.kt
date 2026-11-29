@@ -3,7 +3,6 @@ package com.carteltv.tv.data.preferences
 import android.content.SharedPreferences
 import com.carteltv.tv.data.provider.StreamCredentials
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
@@ -43,7 +42,7 @@ class WatchHistoryPreferences(
     }
 
     fun removeRecent(entry: String) {
-        replaceRecents(recents() - redactStreamCredentials(entry))
+        replaceRecents(recents() - StreamCredentials.redact(entry))
     }
 
     /** Drops a continue-watching card by ref, whatever entry grammar stored it. */
@@ -61,27 +60,40 @@ class WatchHistoryPreferences(
         sp.edit().putString("cw_hidden_wn_${profileId()}", cur.joinToString("\n")).apply()
     }
 
-    fun addRecent(entry: String) {
-        val cur = (listOf(redactStreamCredentials(entry)) + recents()).distinct().take(30)
-        replaceRecents(cur)
+    /**
+     * Puts [ref] at the top of recents, replacing any entry it already had and keeping that entry's
+     * poster and resume position. Encoded through [encodeRecent]: provider titles carry `|`
+     * ("ASIA-AU| ESPN 2 HD"), which a hand-joined entry would turn into the url field.
+     */
+    fun addRecent(ref: String, title: String, url: String) {
+        val prior = recentEntries().firstOrNull { it.ref == ref }
+        val entry = (prior ?: RecentEntry(ref, title, url)).copy(title = title, url = url)
+        val rest = recents().filter { parseRecent(it).ref != ref }
+        replaceRecents((listOf(encodeRecent(entry)) + rest).take(30))
     }
 
     fun recentEntries(): List<RecentEntry> = recents().map(::parseRecent)
 
     fun parseRecent(raw: String): RecentEntry {
         val p = raw.split("|")
+        // Entries written before addRecent encoded its title kept a raw `|` from it, splitting the title
+        // across fields. Then field 2 is a title fragment rather than a link, and the url is the first link after it.
+        val u = if (p.size <= 2 || p[2].isEmpty() || isLink(p[2])) 2 else (3 until p.size).firstOrNull { isLink(p[it]) } ?: 2
         return RecentEntry(
             ref = p.getOrElse(0) { "" },
-            title = p.getOrElse(1) { "?" },
-            url = restoreStreamCredentials(p.getOrElse(2) { "" }),
-            poster = p.getOrNull(3) ?: "",
-            positionMs = p.getOrNull(4)?.toLongOrNull() ?: 0,
-            durationMs = p.getOrNull(5)?.toLongOrNull() ?: 0,
+            title = if (p.size > 1) p.subList(1, u.coerceAtMost(p.size)).joinToString("|") else "?",
+            url = restoreStreamCredentials(p.getOrElse(u) { "" }),
+            poster = p.getOrNull(u + 1) ?: "",
+            positionMs = p.getOrNull(u + 2)?.toLongOrNull() ?: 0,
+            durationMs = p.getOrNull(u + 3)?.toLongOrNull() ?: 0,
         )
     }
 
+    /** A stored url: a path or `scheme:` with no spaces. Title fragments (" ESPN 2 HD") have spaces or no scheme. */
+    private fun isLink(field: String): Boolean = ' ' !in field && (field.startsWith("/") || LINK_SCHEME.containsMatchIn(field))
+
     fun encodeRecent(e: RecentEntry): String =
-        listOf(e.ref, e.title.replace("|", " "), redactStreamCredentials(e.url), e.poster,
+        listOf(e.ref, e.title.replace("|", " "), StreamCredentials.redact(e.url), e.poster,
             e.positionMs.toString(), e.durationMs.toString()).joinToString("|")
 
     /** Upsert by ref (any entry grammar), carrying forward poster when the writer omits it. */
@@ -103,7 +115,9 @@ class WatchHistoryPreferences(
         get() = sp.getLong("countdown_ts", 0)
         set(v) = sp.edit().putLong("countdown_ts", v).apply()
 
-    private fun redactStreamCredentials(text: String): String = StreamCredentials.redact(text)
+    private companion object {
+        val LINK_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+    }
 
     private fun restoreStreamCredentials(url: String): String {
         if (StreamCredentials.USER !in url) return url

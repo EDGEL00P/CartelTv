@@ -20,35 +20,42 @@ fun MacrobenchmarkScope.launchAndBrowseHome() {
     repeat(4) { device.pressDPadUp(); device.waitForIdle() }
 }
 
-/**
- * Cold start, open the guide, then page through it. Precompiles guide DB reads, program rendering,
- * and channel-card composition so the first guide open is instant.
- */
-fun MacrobenchmarkScope.launchAndBrowseGuide() {
+// Titles to the right of Home in the top bar (ShellChrome): Live, Sports, Movies & TV.
+private const val LIVE_TAB = 1
+private const val ON_DEMAND_TAB = 3
+
+/** Cold start, pick a top-bar title the way the remote does, then step down into its page. */
+private fun MacrobenchmarkScope.launchAndOpen(stepsRightOfHome: Int) {
     pressHome()
     startActivityAndWait()
     device.waitForIdle()
-    // Navigate from Home to Live TV (the dock's Live and Guide entries share GuideContent).
-    device.pressDPadDown(); device.waitForIdle()
-    device.pressDPadRight(); device.waitForIdle()
     device.pressDPadUp(); device.waitForIdle()
-    device.waitForIdle()
+    repeat(stepsRightOfHome) { device.pressDPadRight(); device.waitForIdle() }
+    device.pressDPadCenter(); device.waitForIdle()
+    device.pressDPadDown(); device.waitForIdle()
+}
+
+/** Page through Live TV: guide DB reads, program rendering and channel-card composition. */
+fun MacrobenchmarkScope.launchAndBrowseGuide() {
+    launchAndOpen(LIVE_TAB)
     repeat(5) { device.pressDPadDown(); device.waitForIdle() }
     repeat(3) { device.pressDPadRight(); device.waitForIdle() }
 }
 
+/** Browse the Movies rails: the shared deck stage, its hero swaps and poster loading. */
+fun MacrobenchmarkScope.launchAndBrowseOnDemand() {
+    launchAndOpen(ON_DEMAND_TAB)
+    repeat(8) { device.pressDPadRight(); device.waitForIdle() }
+    repeat(3) { device.pressDPadDown(); device.waitForIdle() }
+    repeat(4) { device.pressDPadLeft(); device.waitForIdle() }
+}
+
 /**
- * Cold start, open Live TV, then exercise channel-up/down handling. Precompiles guide composition
- * and remote routing; with a configured provider this also reaches the channel list.
+ * Open Live TV, then exercise channel-up/down handling. Precompiles guide composition and remote
+ * routing; with a configured provider this also reaches the channel list.
  */
 fun MacrobenchmarkScope.launchAndChannelZap() {
-    pressHome()
-    startActivityAndWait()
-    device.waitForIdle()
-    device.pressDPadDown(); device.waitForIdle()  // dock
-    device.pressDPadRight(); device.waitForIdle() // Live TV
-    device.pressDPadUp(); device.waitForIdle()    // page content
-    device.waitForIdle()
+    launchAndOpen(LIVE_TAB)
     repeat(3) {
         device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_UP); device.waitForIdle()
         device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_DOWN); device.waitForIdle()

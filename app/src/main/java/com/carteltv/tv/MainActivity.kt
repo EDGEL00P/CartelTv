@@ -1,7 +1,7 @@
 package com.carteltv.tv
 
-import android.app.SearchManager
 import android.annotation.SuppressLint
+import android.app.SearchManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -9,59 +9,56 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.focusGroup
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.preferences.Profiles
 import com.carteltv.tv.data.watch.WatchNextRepository
+import com.carteltv.tv.nav.HomeReset
 import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.nav.Route
+import com.carteltv.tv.nav.SectionNav
 import com.carteltv.tv.system.PackageChangedReceiver
-import com.carteltv.tv.nav.AppSection
-import com.carteltv.tv.nav.HomeReset
-import com.carteltv.tv.ui.settings.KidsVeil
-import com.carteltv.tv.ui.settings.LoginScreen
-import com.carteltv.tv.ui.settings.MoreTimeApproval
-import com.carteltv.tv.ui.components.DpadKeys
-import com.carteltv.tv.ui.nav.NavHostLayer
-import com.carteltv.tv.ui.settings.PendingFaceGate
-import com.carteltv.tv.ui.settings.PinGate
-import com.carteltv.tv.ui.settings.ProfilePickerOverlay
 import com.carteltv.tv.ui.apps.AllAppsOverlay
-
-
+import com.carteltv.tv.ui.components.DpadKeys
 import com.carteltv.tv.ui.components.OverlayCoordinator
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.tryFocus
+import com.carteltv.tv.ui.nav.NavHostLayer
+import com.carteltv.tv.ui.nav.ShellChrome
+import com.carteltv.tv.ui.nav.TopBar
+import com.carteltv.tv.ui.nav.barDrawn
+import com.carteltv.tv.ui.settings.CompanionOverlay
+import com.carteltv.tv.ui.settings.KidsVeil
+import com.carteltv.tv.ui.settings.LoginScreen
+import com.carteltv.tv.ui.settings.MoreTimeApproval
+import com.carteltv.tv.ui.settings.PendingFaceGate
+import com.carteltv.tv.ui.settings.PinGate
+import com.carteltv.tv.ui.settings.ProfilePickerOverlay
+import com.carteltv.tv.ui.settings.SettingsDeepLink
 import com.carteltv.tv.ui.theme.CartelTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
-import com.carteltv.tv.ui.nav.ShellIdleTimer
-import com.carteltv.tv.nav.SectionNav
-import com.carteltv.tv.ui.nav.ShellChrome
-import com.carteltv.tv.ui.nav.TopBar
-import com.carteltv.tv.ui.settings.CompanionOverlay
-import com.carteltv.tv.ui.settings.SettingsDeepLink
 
 /**
  * Single-shell TV launcher host. Every top-level section renders as a [Route]
@@ -70,7 +67,6 @@ import com.carteltv.tv.ui.settings.SettingsDeepLink
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class MainActivity : ComponentActivity() {
-
     private var showLogin by mutableStateOf(false)
     private var tick by mutableIntStateOf(0)
     private val pkgReceiver = PackageChangedReceiver()
@@ -97,19 +93,22 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && !AppPreferences.notifPromptDone && AppPreferences.providers().isNotEmpty()) {
             AppPreferences.notifPromptDone = true
             ActivityCompat.requestPermissions(
-                this, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF,
+                this,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQ_NOTIF,
             )
         }
         if (savedInstanceState == null || Nav.stack.size <= 1) {
             if (!handleWatchLink(intent)) intent.getStringExtra("goto")?.let { pushRoute(it) }
         }
         handleAssistIntent(intent)
+        handleOpenTitle(intent)
 
         setContent {
             CartelTheme {
                 // Back-button lock: at the root Home surface, never exit back to the stock launcher.
                 BackHandler(enabled = AppPreferences.overrideBackButton && Nav.stack.size <= 1 && !showLogin) {
-                    HomeReset.tick++
+                    HomeReset.fire()
                 }
                 BackHandler(enabled = showLogin) { showLogin = false }
                 BackHandler(enabled = Nav.stack.size > 1 && !OverlayCoordinator.locked) {
@@ -132,9 +131,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val activeProfile = Profiles.active()
                 val usageSnapshot = Profiles.usage
-                val kidsBlock = remember(activeProfile, usageSnapshot, clockMinute) {
-                    Profiles.evaluate(activeProfile, Calendar.getInstance())
-                }
+                val kidsBlock =
+                    remember(activeProfile, usageSnapshot, clockMinute) {
+                        Profiles.evaluate(activeProfile, Calendar.getInstance())
+                    }
 
                 val locked = kidsBlock != null || Profiles.pickerShown || MoreTimeApproval.ask
                 LaunchedEffect(locked) {
@@ -168,20 +168,20 @@ class MainActivity : ComponentActivity() {
                     // after it, it binds to every child group instead, and each move between bar and page snapped back.
                     Box(Modifier.fillMaxSize().focusRestorer { ShellChrome.lastContentFocus ?: FocusRequester.Default }.focusGroup()) {
                         NavHostLayer()
-                        val railTab = SectionNav.tabOf(Nav.current)
-                        if (railTab != null && !ShellChrome.barHidden) {
-                            TopBar(
-                                current = railTab,
-                                onGo = SectionNav::go,
-                                modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter),
-                            )
+                        val barTab = Nav.barSection
+                        if (barTab != null && barDrawn) {
+                            TopBar(current = barTab, onGo = SectionNav::go)
                         }
                     }
                     AllAppsOverlay()
-                    com.carteltv.tv.ui.settings.CompanionOverlay()
-                    com.carteltv.tv.ui.components.StatusMessageHost()
-
-
+                    com.carteltv.tv.ui.apps
+                        .CleanerOverlay()
+                    com.carteltv.tv.ui.settings
+                        .CompanionOverlay()
+                    com.carteltv.tv.ui.nav
+                        .LockedAppGate()
+                    com.carteltv.tv.ui.components
+                        .StatusMessageHost()
 
                     if (kidsBlock != null) {
                         val parentPinArmed = AppPreferences.settingsPinOn && AppPreferences.settingsPinIsSet()
@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (MoreTimeApproval.ask) {
                         PinGate(
-                            title = "Parent PIN",
+                            title = stringResource(R.string.settings_parent_pin_2),
                             onOk = { code ->
                                 if (AppPreferences.settingsPinVerify(code)) {
                                     Profiles.grantMore(15)
@@ -212,18 +212,27 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     PendingFaceGate()
-                    com.carteltv.tv.ui.components.TvDialogHost()
+                    com.carteltv.tv.ui.components
+                        .TvDialogHost()
                     com.carteltv.tv.ui.components.PhoneTypePill(
                         Modifier
                             .align(androidx.compose.ui.Alignment.BottomEnd)
-                            .padding(end = com.carteltv.tv.ui.theme.ThemeSpec.Safe.horizontal, bottom = com.carteltv.tv.ui.theme.ThemeSpec.Safe.vertical + com.carteltv.tv.ui.theme.ThemeSpec.Space.lg),
+                            .padding(
+                                end = com.carteltv.tv.ui.theme.ThemeSpec.Safe.horizontal,
+                                bottom =
+                                    com.carteltv.tv.ui.theme.ThemeSpec.Safe.vertical + com.carteltv.tv.ui.theme.ThemeSpec.Space.lg,
+                            ),
                     )
                 }
 
                 if (showLogin) {
-                    LoginScreen(onLoggedIn = { showLogin = false; tick++ })
+                    LoginScreen(onLoggedIn = {
+                        showLogin = false
+                        tick++
+                    })
                 }
-                @Suppress("UNUSED_EXPRESSION") tick
+                @Suppress("UNUSED_EXPRESSION")
+                tick
             }
         }
     }
@@ -231,13 +240,16 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            com.carteltv.tv.engine.stability.BackgroundWorkScheduler.onNavigation()
-            com.carteltv.tv.ui.nav.ShellIdleTimer.poke()
+            com.carteltv.tv.engine.stability.BackgroundWorkScheduler
+                .onNavigation()
         }
         // Remote mic / assistant / search keys start the on-device voice command.
-        if (event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || event.keyCode == KeyEvent.KEYCODE_ASSIST || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+        if (event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || event.keyCode == KeyEvent.KEYCODE_ASSIST ||
+            event.keyCode == KeyEvent.KEYCODE_SEARCH
+        ) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !OverlayCoordinator.locked) {
-                com.carteltv.tv.voice.VoiceEngine.toggle(this)
+                com.carteltv.tv.voice.VoiceEngine
+                    .toggle(this)
             }
             return true
         }
@@ -249,18 +261,22 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        // Content moves up row by row first (toolbar chips sit between the catalog and the bar);
-                        // only an Up nothing consumed falls through to the bar.
+                        // Content moves up stop by stop first; only an Up nothing consumed falls through to the bar.
                         if (ShellChrome.barFocused) return super.dispatchKeyEvent(event)
                         if (super.dispatchKeyEvent(event)) return true
-                        if (ShellChrome.barFocus.tryFocus()) return true
+                        if (barDrawn && ShellChrome.barFocus.tryFocus()) return true
+                        // Already offered to the view once. Falling through would dispatch the same
+                        // DOWN again, moving focus twice on slower remotes.
+                        return false
                     }
+
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        // A page that runs up under the bar (Home's hero) sits nowhere "below" a title geometrically,
-                        // so a Down the bar did not consume returns to the last content stop.
+                        // A page that runs under the bar (Home's hero) may sit nowhere "below" a title
+                        // geometrically, so a Down the bar did not consume returns to the last content stop.
                         if (ShellChrome.barFocused) {
                             if (super.dispatchKeyEvent(event)) return true
                             if (ShellChrome.lastContentFocus?.tryFocus() == true) return true
+                            return false
                         }
                     }
                 }
@@ -268,15 +284,23 @@ class MainActivity : ComponentActivity() {
         }
         // Menus use selection-driven keys; input and multi-choice dialogs keep Compose's native traversal.
         if (dialog != null) {
-            if (event.action == KeyEvent.ACTION_DOWN && com.carteltv.tv.ui.components.TvDialogs.dispatchKey(event.keyCode)) return true
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                com.carteltv.tv.ui.components.TvDialogs
+                    .dispatchKey(event.keyCode)
+            ) {
+                return true
+            }
             if (!DpadKeys.usesNativeDialogTraversal(dialog) && event.keyCode != KeyEvent.KEYCODE_BACK) return true
         }
         // Consume MENU before PhoneWindow turns it into the legacy options panel.
         // Player and focused-item handlers own it first; an unhandled press stays in context.
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !OverlayCoordinator.locked) {
-                if (!com.carteltv.tv.ui.player.PlayerRemote.toggleActiveDeck()) {
-                    com.carteltv.tv.ui.nav.MenuKeyHub.tryHandle()
+                if (!com.carteltv.tv.ui.player.PlayerRemote
+                        .toggleActiveDeck()
+                ) {
+                    com.carteltv.tv.ui.nav.MenuKeyHub
+                        .tryHandle()
                 }
             }
             return true
@@ -286,20 +310,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        com.carteltv.tv.ui.theme.ThemeAccessibility.install(this)
+        com.carteltv.tv.ui.theme.ThemeAccessibility
+            .install(this)
         // Invalidate the Watch Next cache whenever returning from a launched app.
         WatchNextRepository.invalidate()
-        com.carteltv.tv.data.provider.ChannelRepository.start(this)
+        com.carteltv.tv.data.provider.ChannelRepository
+            .start(this)
         // On Android 15+ the boot path cannot start the game monitor, but a visible activity can.
         if (android.os.Build.VERSION.SDK_INT >= 35) {
-            runCatching { com.carteltv.tv.alert.LiveScoreMonitor.startIfFollowing(this) }
+            runCatching {
+                com.carteltv.tv.alert.LiveScoreMonitor
+                    .startIfFollowing(this)
+            }
         }
     }
 
     override fun onStop() {
         // An open mic and recognizer must not outlive the screen.
         if (com.carteltv.tv.voice.VoicePipeline.phase == com.carteltv.tv.voice.VoicePhase.LISTENING) {
-            com.carteltv.tv.voice.VoiceEngine.stop()
+            com.carteltv.tv.voice.VoiceEngine
+                .stop()
         }
         super.onStop()
     }
@@ -314,46 +344,116 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pushRoute(name: String) {
-        val r = when (name) {
-            "live" -> Route.LiveTv
-            "movies" -> Route.Movies
-            "series" -> Route.SeriesBrowse
-            "scores", "sports" -> Route.Scores
-            "weather" -> Route.Weather
-            "radar" -> { com.carteltv.tv.ui.weather.WeatherDeepLink.radar = true; Route.Weather }
-            "guide" -> Route.Guide
-            "addons" -> { com.carteltv.tv.ui.settings.SettingsDeepLink.addons = true; Route.Settings }
-            "rec", "recordings" -> { com.carteltv.tv.ui.settings.SettingsDeepLink.recordings = true; Route.Settings }
-            "youtube" -> Route.YouTube
-            "music", "youtubemusic" -> Route.YouTubeMusic
-            "search" -> Route.Search
-            "settings" -> Route.Settings
-            "apps" -> Route.Apps
-            "recents" -> Route.Recents
-            else -> return
-        }
+        val r =
+            when (name) {
+                "live" -> {
+                    Route.LiveTv
+                }
+
+                "movies" -> {
+                    Route.Movies
+                }
+
+                "series" -> {
+                    Route.SeriesBrowse
+                }
+
+                "scores", "sports" -> {
+                    Route.Scores
+                }
+
+                "weather" -> {
+                    Route.Weather
+                }
+
+                "radar" -> {
+                    com.carteltv.tv.ui.weather.WeatherDeepLink.radar = true
+                    Route.Weather
+                }
+
+                "guide" -> {
+                    Route.Guide
+                }
+
+                "addons" -> {
+                    com.carteltv.tv.ui.settings.SettingsDeepLink.addons = true
+                    Route.Settings
+                }
+
+                "rec", "recordings" -> {
+                    com.carteltv.tv.ui.settings.SettingsDeepLink.recordings = true
+                    Route.Settings
+                }
+
+                "youtube" -> {
+                    Route.YouTube
+                }
+
+                "music", "youtubemusic" -> {
+                    Route.YouTubeMusic
+                }
+
+                "search" -> {
+                    Route.Search
+                }
+
+                "settings" -> {
+                    Route.Settings
+                }
+
+                "apps" -> {
+                    Route.Apps
+                }
+
+                "recents" -> {
+                    Route.Recents
+                }
+
+                else -> {
+                    return
+                }
+            }
         Nav.resetTo(Route.Home)
         Nav.push(r)
     }
 
     @Deprecated("Deprecated in Android")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
         super.onActivityResult(requestCode, resultCode, data)
-        val message = when (requestCode) {
-            com.carteltv.tv.voice.AssistantRole.REQUEST_CODE ->
-                com.carteltv.tv.voice.AssistantRole.resultMessage(this, resultCode)
-            com.carteltv.tv.system.HomeRole.REQUEST_CODE ->
-                com.carteltv.tv.system.HomeRole.resultMessage(this, resultCode)
-            else -> return
-        }
-        com.carteltv.tv.ui.components.TransientStatus.show(message)
+        val message =
+            when (requestCode) {
+                com.carteltv.tv.voice.AssistantRole.REQUEST_CODE -> {
+                    com.carteltv.tv.voice.AssistantRole
+                        .resultMessage(this, resultCode)
+                }
+
+                com.carteltv.tv.system.HomeRole.REQUEST_CODE -> {
+                    com.carteltv.tv.system.HomeRole
+                        .resultMessage(this, resultCode)
+                }
+
+                else -> {
+                    return
+                }
+            }
+        com.carteltv.tv.ui.components.TransientStatus
+            .show(message)
         tick++
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        com.carteltv.tv.voice.VoiceEngine.onPermissionResult(this, requestCode, grantResults)
+        com.carteltv.tv.voice.VoiceEngine
+            .onPermissionResult(this, requestCode, grantResults)
     }
 
     /** Cartel Assistant entry points: the mic key (ASSIST), voice dial, media search and carteltv://say?q= links. */
@@ -362,17 +462,28 @@ class MainActivity : ComponentActivity() {
         // Cartel is the default assist app: the remote mic button opens our own listening mic.
         if (action == Intent.ACTION_ASSIST || action == Intent.ACTION_VOICE_COMMAND) {
             if (!OverlayCoordinator.locked) {
-                com.carteltv.tv.voice.VoiceEngine.toggle(this)
+                com.carteltv.tv.voice.VoiceEngine
+                    .toggle(this)
             }
             return
         }
-        val query = when (action) {
-            "android.media.action.MEDIA_PLAY_FROM_SEARCH", Intent.ACTION_SEARCH -> i.getStringExtra(SearchManager.QUERY)
-            Intent.ACTION_VIEW -> i.data?.takeIf { it.scheme == "carteltv" && it.host == "say" }?.getQueryParameter("q")
-            else -> null
-        }?.takeIf { it.isNotBlank() } ?: return
+        val query =
+            when (action) {
+                "android.media.action.MEDIA_PLAY_FROM_SEARCH", Intent.ACTION_SEARCH -> i.getStringExtra(SearchManager.QUERY)
+                Intent.ACTION_VIEW -> i.data?.takeIf { it.scheme == "carteltv" && it.host == "say" }?.getQueryParameter("q")
+                else -> null
+            }?.takeIf { it.isNotBlank() } ?: return
         if (OverlayCoordinator.locked) return
-        AppScope.io.launch { com.carteltv.tv.voice.VoicePipeline.submit(applicationContext, query.take(300), searchFallback = true, external = true, browsable = action == Intent.ACTION_VIEW) }
+        AppScope.io.launch {
+            com.carteltv.tv.voice.VoicePipeline.submit(
+                applicationContext,
+                query.take(300),
+                searchFallback = true,
+                external = true,
+                browsable =
+                    action == Intent.ACTION_VIEW,
+            )
+        }
     }
 
     /**
@@ -382,11 +493,16 @@ class MainActivity : ComponentActivity() {
      */
     private fun handleWatchLink(i: Intent?): Boolean {
         val raw = i?.data?.toString() ?: return false
-        val ref = com.carteltv.tv.data.watch.WatchNextPublisher.refFromDeepLink(raw) ?: return false
+        val ref =
+            com.carteltv.tv.data.watch.WatchNextPublisher
+                .refFromDeepLink(raw) ?: return false
         if (OverlayCoordinator.locked) return true
-        val entry = com.carteltv.tv.data.watch.WatchNextPublisher.resolve(AppPreferences.recentEntries(), ref)
+        val entry =
+            com.carteltv.tv.data.watch.WatchNextPublisher
+                .resolve(AppPreferences.recentEntries(), ref)
         if (entry != null) {
-            com.carteltv.tv.nav.AppLauncher.player(this, entry.url, entry.title, ref)
+            com.carteltv.tv.nav.AppLauncher
+                .resume(this, entry.url, entry.title, ref)
         } else {
             Nav.resetTo(Route.Home)
             Nav.push(Route.Recents)
@@ -394,11 +510,27 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** The player asking for a title's detail page; read once, so a recreation does not push it again. */
+    private fun handleOpenTitle(i: Intent?): Boolean {
+        val id = i?.getStringExtra(EXTRA_OPEN_ID) ?: return false
+        i.removeExtra(EXTRA_OPEN_ID)
+        if (OverlayCoordinator.locked) return true
+        Nav.push(
+            Route.Meta(
+                i.getStringExtra(EXTRA_OPEN_TYPE).orEmpty(),
+                id,
+                i.getStringExtra(EXTRA_OPEN_NAME).orEmpty(),
+                i.getStringExtra(EXTRA_OPEN_POSTER),
+            ),
+        )
+        return true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAssistIntent(intent)
-        if (handleWatchLink(intent)) return
+        if (handleWatchLink(intent) || handleOpenTitle(intent)) return
         val goto = intent.getStringExtra("goto")
         if (goto != null) {
             pushRoute(goto)
@@ -410,11 +542,25 @@ class MainActivity : ComponentActivity() {
             showLogin = false
             MoreTimeApproval.ask = false
             Nav.resetTo(Route.Home)
-            HomeReset.tick++
+            HomeReset.fire()
         }
     }
 
-    private companion object {
-        const val REQ_NOTIF = 50_001
+    companion object {
+        private const val REQ_NOTIF = 50_001
+        private const val EXTRA_OPEN_ID = "open_id"
+        private const val EXTRA_OPEN_TYPE = "open_type"
+        private const val EXTRA_OPEN_NAME = "open_name"
+        private const val EXTRA_OPEN_POSTER = "open_poster"
+
+        fun titleIntent(
+            context: android.content.Context,
+            title: com.carteltv.tv.data.discovery.MetaSummary,
+        ): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_OPEN_ID, title.refId.removePrefix("stremio:"))
+                .putExtra(EXTRA_OPEN_TYPE, title.type)
+                .putExtra(EXTRA_OPEN_NAME, title.name)
+                .putExtra(EXTRA_OPEN_POSTER, title.poster)
     }
 }

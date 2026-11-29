@@ -1,15 +1,11 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.carteltv.tv.ui.apps
-import com.carteltv.tv.core.suspendRunCatching
-
-import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.ThemeSemantics
-import com.carteltv.tv.ui.theme.focusRing
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -22,59 +18,75 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.tv.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.foundation.focusGroup
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import androidx.tv.material3.Text
+import com.carteltv.tv.R
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.apps.InstalledAppsCache
-import com.carteltv.tv.data.apps.AppsRepository
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.nav.AppLauncher
+import com.carteltv.tv.ui.components.AutoSizeText
+import com.carteltv.tv.ui.components.Chip
+import com.carteltv.tv.ui.components.EmptyState
+import com.carteltv.tv.ui.components.OverlayCoordinator
+import com.carteltv.tv.ui.components.PageLoading
+import com.carteltv.tv.ui.components.awaitFocus
+import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.combinedClickableNoIndication
+import com.carteltv.tv.ui.components.dismissScrim
+import com.carteltv.tv.ui.components.rememberAppIcon
+import com.carteltv.tv.ui.components.trapFocus
+import com.carteltv.tv.ui.components.tryFocus
+import com.carteltv.tv.ui.nav.AppListChanges
+import com.carteltv.tv.ui.nav.AppOverlayHost
+import com.carteltv.tv.ui.nav.HomeMenuSpec
+import com.carteltv.tv.ui.nav.HomePinSpec
+import com.carteltv.tv.ui.nav.PagePadding
+import com.carteltv.tv.ui.nav.appMenuSpec
 import com.carteltv.tv.ui.player.PlayerGlyph
 import com.carteltv.tv.ui.player.PlayerGlyphIcon
 import com.carteltv.tv.ui.theme.*
-import kotlinx.coroutines.delay
-import com.carteltv.tv.ui.components.OverlayCoordinator
-import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.EmptyState
-import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.PageLoading
-import com.carteltv.tv.ui.components.rememberAppIcon
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.combinedClickableNoIndication
-import com.carteltv.tv.ui.nav.AppOverlayHost
-import com.carteltv.tv.ui.nav.HomePinSpec
-import com.carteltv.tv.ui.nav.PagePadding
+import com.carteltv.tv.ui.theme.ThemeSemantics
+import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.focusRing
 
 object AllAppsOverlayState {
     var open by mutableStateOf(false)
         private set
 
-    fun show() { if (OverlayCoordinator.canOpenTransient()) open = true }
-    fun hide() { open = false }
-    fun toggle() { if (open) hide() else show() }
+    fun show() {
+        if (OverlayCoordinator.canOpenTransient()) open = true
+    }
+
+    fun hide() {
+        open = false
+    }
+
+    fun toggle() {
+        if (open) hide() else show()
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -86,23 +98,38 @@ fun AllAppsOverlay() {
     val keyboard = LocalSoftwareKeyboardController.current
     val gridState = rememberLazyGridState()
     val firstItemRef = remember { FocusRequester() }
+    val gridRef = remember { FocusRequester() }
+    val hiddenChipRef = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
-    val activePin = remember { mutableStateOf<HomePinSpec?>(null) }
+    var activeMenu by remember { mutableStateOf<HomeMenuSpec?>(null) }
+    var activePin by remember { mutableStateOf<HomePinSpec?>(null) }
+    var showHidden by remember { mutableStateOf(false) }
 
     val allApps = InstalledAppsCache.apps
-    val hidden = AppPreferences.hiddenApps()
-    val filtered = remember(allApps, hidden, query) {
-        val q = query.trim().lowercase()
-        allApps
-            .filter { it.packageName !in hidden }
-            .filter { if (q.isBlank()) true else it.label.lowercase().contains(q) }
-            .sortedBy { it.label.lowercase() }
+    val hidden = remember(AppListChanges.revision) { AppPreferences.hiddenApps() }
+    val hiddenCount = remember(allApps, hidden) { allApps.count { it.packageName in hidden } }
+    val filtered =
+        remember(allApps, hidden, showHidden, query) {
+            val q = query.trim().lowercase()
+            allApps
+                .filter { (it.packageName in hidden) == showHidden }
+                .filter { if (q.isBlank()) true else it.label.lowercase().contains(q) }
+                .sortedBy { it.label.lowercase() }
+        }
+    // The last app came back, so the hidden list has nothing left to show.
+    LaunchedEffect(hiddenCount) { if (hiddenCount == 0) showHidden = false }
+
+    BackHandler { if (showHidden) showHidden = false else AllAppsOverlayState.hide() }
+
+    // Back to the grid when a menu or PIN prompt closes, or the list changes under the focused tile.
+    // Not keyed on the query: typing must keep the search field focused.
+    val prompting = activeMenu != null || activePin != null || AppLauncher.lockedOpen != null
+    LaunchedEffect(prompting, showHidden, hidden) {
+        if (!prompting) suspendRunCatching { if (!gridRef.awaitFocus()) firstItemRef.awaitFocus() }
     }
 
-    BackHandler { AllAppsOverlayState.hide() }
-
-    LaunchedEffect(Unit) {
-        suspendRunCatching { firstItemRef.awaitFocus() }
+    fun open(app: LauncherApp) {
+        AppLauncher.openApp(ctx, app.packageName, onOpened = AllAppsOverlayState::hide)
     }
 
     Box(Modifier.fillMaxSize().trapFocus()) {
@@ -120,25 +147,52 @@ fun AllAppsOverlay() {
                 .fillMaxHeight()
                 .width(sheetWidth)
                 .clip(RoundedCornerShape(topEnd = ThemeSpec.Card.cornerLg, bottomEnd = ThemeSpec.Card.cornerLg))
-                .background(ThemeSemantics.surfaceRest)
-                .border(1.dp, ThemeSemantics.hairline, RoundedCornerShape(topEnd = ThemeSpec.Card.cornerLg, bottomEnd = ThemeSpec.Card.cornerLg)),
+                .background(ThemeSemantics.surfaceModal.compositeOver(ThemeSemantics.stage))
+                .border(
+                    1.dp,
+                    ThemeSemantics.hairline,
+                    RoundedCornerShape(topEnd = ThemeSpec.Card.cornerLg, bottomEnd = ThemeSpec.Card.cornerLg),
+                ),
         ) {
             // Header — the masthead treatment, so the sheet reads as the same chrome as the page behind it.
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Space.md, end = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Space.md),
+                    .padding(
+                        start = ThemeSpec.Space.margin,
+                        top = ThemeSpec.Space.md,
+                        end = ThemeSpec.Safe.horizontal,
+                        bottom = ThemeSpec.Space.md,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AutoSizeText(
-                    androidx.compose.ui.res.stringResource(com.carteltv.tv.R.string.apps_all_title),
-                    fontSize = ThemeSpec.Type.titleL, fontWeight = FontWeight.Bold, fontFamily = ThemeSpec.Font.display,
-                    color = ThemeSemantics.textEmphatic, letterSpacing = ThemeSpec.Type.trackHeadline,
+                    stringResource(if (showHidden) R.string.apps_hidden_title else R.string.apps_all_title),
+                    fontSize = ThemeSpec.Type.titleL,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ThemeSpec.Font.display,
+                    color = ThemeSemantics.textEmphatic,
+                    letterSpacing = ThemeSpec.Type.trackHeadline,
                 )
                 Spacer(Modifier.width(ThemeSpec.Space.cozy))
                 Box(Modifier.size(6.dp).background(ThemeSemantics.accent, CircleShape))
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
-                Text("${filtered.size}", fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textTertiary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(
+                    "${filtered.size}",
+                    fontSize = ThemeSpec.Type.meta,
+                    color = ThemeSemantics.textTertiary,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                if (hiddenCount > 0) {
+                    Spacer(Modifier.weight(1f))
+                    Chip(
+                        stringResource(R.string.apps_hidden_count, hiddenCount),
+                        selected = showHidden,
+                        modifier = Modifier.focusRequester(hiddenChipRef),
+                        compact = true,
+                    ) { showHidden = !showHidden }
+                }
             }
 
             Row(
@@ -156,14 +210,27 @@ fun AllAppsOverlay() {
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
+                    // The text field swallows Up, which would strand the chip above it.
+                    modifier =
+                        Modifier.weight(1f).onPreviewKeyEvent {
+                            hiddenCount > 0 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionUp && hiddenChipRef.tryFocus()
+                        },
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textEmphatic,
-                    ),
+                    textStyle =
+                        androidx.compose.ui.text.TextStyle(
+                            fontSize = ThemeSpec.Type.body,
+                            color = ThemeSemantics.textEmphatic,
+                        ),
                     decorationBox = { innerTextField ->
                         if (query.isEmpty()) {
-                            Text(androidx.compose.ui.res.stringResource(com.carteltv.tv.R.string.apps_search_hint), fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textTertiary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(
+                                androidx.compose.ui.res
+                                    .stringResource(com.carteltv.tv.R.string.apps_search_hint),
+                                fontSize = ThemeSpec.Type.body,
+                                color = ThemeSemantics.textTertiary,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
                         }
                         innerTextField()
                     },
@@ -172,13 +239,21 @@ fun AllAppsOverlay() {
                     val clearFocus = remember { MutableInteractionSource() }
                     val clearFocused by clearFocus.collectIsFocusedAsState()
                     Text(
-                        "CLEAR", fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Black, color = ThemeSemantics.textSecondary,
-                        fontFamily = ThemeSpec.Font.broadcast, letterSpacing = ThemeSpec.Type.trackCaps,
-                        modifier = Modifier
-                            .focusRing(clearFocused, RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                            .clickableNoIndication(clearFocus) { query = "" }
-                            .focusable()
-                            .padding(ThemeSpec.Space.xs), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        stringResource(R.string.apps_clear),
+                        fontSize = ThemeSpec.Type.label,
+                        fontWeight = FontWeight.Black,
+                        color = ThemeSemantics.textSecondary,
+                        fontFamily = ThemeSpec.Font.broadcast,
+                        letterSpacing = ThemeSpec.Type.trackCaps,
+                        modifier =
+                            Modifier
+                                .focusRing(clearFocused, RoundedCornerShape(ThemeSpec.Card.cornerSm))
+                                .clickableNoIndication(clearFocus) { query = "" }
+                                .focusable()
+                                .padding(ThemeSpec.Space.xs),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -187,15 +262,22 @@ fun AllAppsOverlay() {
                 PageLoading(Modifier.weight(1f))
             } else if (filtered.isEmpty() && InstalledAppsCache.loadState == InstalledAppsCache.LoadState.FAILED) {
                 com.carteltv.tv.ui.components.PageError(
-                    "Couldn't load apps.",
+                    stringResource(R.string.apps_load_failed),
                     modifier = Modifier.weight(1f),
                     onRetry = { InstalledAppsCache.reload(ctx) },
                 )
             } else if (filtered.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     EmptyState(
-                        if (query.isNotBlank()) "No apps match \"$query\"" else "No apps installed",
-                        hint = if (query.isNotBlank()) "Try a different name." else null,
+                        if (query.isNotBlank()) {
+                            stringResource(
+                                R.string.apps_no_match,
+                                query,
+                            )
+                        } else {
+                            stringResource(R.string.apps_none_installed)
+                        },
+                        hint = if (query.isNotBlank()) stringResource(R.string.apps_try_different_name) else null,
                     )
                 }
             } else {
@@ -205,23 +287,28 @@ fun AllAppsOverlay() {
                     contentPadding = PagePadding,
                     horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
                     verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-                    modifier = Modifier.weight(1f).focusRestorer(firstItemRef).focusGroup(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .focusRequester(gridRef)
+                            .focusRestorer(firstItemRef)
+                            .focusGroup(),
                 ) {
                     items(filtered, key = { it.packageName }) { app ->
                         AppGridTile(
                             app = app,
                             focusRequester = if (app == filtered.firstOrNull()) firstItemRef else null,
-                            onClick = {
-                                val launch: () -> Unit = {
-                                    AllAppsOverlayState.hide()
-                                    AppsRepository.launchApp(ctx, app.packageName)
-                                    Unit
-                                }
-                                if (app.packageName in AppPreferences.appPins()) {
-                                    activePin.value = HomePinSpec.Unlock(app, launch)
-                                } else {
-                                    launch()
-                                }
+                            onClick = { open(app) },
+                            onLongClick = {
+                                activeMenu =
+                                    appMenuSpec(
+                                        ctx,
+                                        app,
+                                        isLocked = app.packageName in AppPreferences.appPins(),
+                                        onClick = { open(app) },
+                                        onRequestPin = { activePin = it },
+                                        onChanged = {},
+                                    )
                             },
                         )
                     }
@@ -229,18 +316,21 @@ fun AllAppsOverlay() {
             }
 
             Text(
-                "Press OK to launch. Press Back to close.",
-                fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary,
-                modifier = Modifier.padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.cozy), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                stringResource(R.string.apps_all_footer),
+                fontSize = ThemeSpec.Type.label,
+                color = ThemeSemantics.textSecondary,
+                modifier = Modifier.padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.cozy),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
     }
 
     AppOverlayHost(
-        menu = null,
-        onMenuDismiss = {},
-        pin = activePin.value,
-        onPinClose = { activePin.value = null },
+        menu = activeMenu,
+        onMenuDismiss = { activeMenu = null },
+        pin = activePin,
+        onPinClose = { activePin = null },
         onChanged = {},
     )
 }
@@ -250,6 +340,7 @@ private fun AppGridTile(
     app: LauncherApp,
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -260,26 +351,19 @@ private fun AppGridTile(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .then(fm)
-            .width(ThemeSpec.Layout.appOverlaySheetWidth)
-            // The card surface, spelled out so the OK-press dip can ride the same lift.
-            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-            .glassSurface(focused, shape)
-            .combinedClickableNoIndication(
-                interactionSource = interaction,
-                onClickLabel = app.label,
-                onClick = onClick,
-                onLongClick = {
-                    val hidden = AppPreferences.hiddenApps()
-                    if (app.packageName in hidden) {
-                        AppPreferences.setHiddenApps(hidden - app.packageName)
-                    } else {
-                        AppPreferences.setHiddenApps(hidden + app.packageName)
-                    }
-                },
-            )
-            .padding(vertical = ThemeSpec.Space.cozy, horizontal = ThemeSpec.Space.sm),
+        modifier =
+            Modifier
+                .then(fm)
+                .width(ThemeSpec.Layout.appOverlaySheetWidth)
+                // The card surface, spelled out so the OK-press dip can ride the same lift.
+                .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
+                .glassSurface(focused, shape)
+                .combinedClickableNoIndication(
+                    interactionSource = interaction,
+                    onClickLabel = app.label,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ).padding(vertical = ThemeSpec.Space.cozy, horizontal = ThemeSpec.Space.sm),
     ) {
         val iconBitmap = rememberAppIcon(app)
 
@@ -292,14 +376,19 @@ private fun AppGridTile(
         ) {
             if (iconBitmap != null) {
                 androidx.compose.foundation.Image(
-                    bitmap = iconBitmap, contentDescription = "${app.label} app icon",
+                    bitmap = iconBitmap,
+                    contentDescription = stringResource(R.string.apps_icon_description, app.label),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Text(
                     app.label.take(1).uppercase(),
-                    fontSize = ThemeSpec.Type.title, color = ThemeSemantics.accent, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    fontSize = ThemeSpec.Type.title,
+                    color = ThemeSemantics.accent,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
         }
@@ -308,11 +397,14 @@ private fun AppGridTile(
 
         Text(
             app.label,
-            fontSize = AppTileSpec.label, fontFamily = AppTileSpec.face, color = if (focused) ThemeSemantics.textEmphatic else ThemeSemantics.textPrimary,
+            fontSize = AppTileSpec.label,
+            fontFamily = AppTileSpec.face,
+            color = if (focused) ThemeSemantics.textEmphatic else ThemeSemantics.textPrimary,
             fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            lineHeight = 18.sp,
+            lineHeight = ThemeSpec.Type.leading(AppTileSpec.label, 1.29f),
         )
     }
 }

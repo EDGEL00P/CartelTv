@@ -9,7 +9,8 @@ package com.carteltv.tv.data.espn
  *    (`tools/mine_league_networks.py`), so those entries follow what really aired.
  *  - Everywhere else ESPN lists nothing, so entries come from the leagues' and rights holders' published broadcast
  *    guides: AFL (afl.com.au broadcast guide), Premier League (premierleague.com broadcasters), Super Rugby Pacific
- *    (super.rugby broadcast guide), Six Nations / Premiership / URC / Champions Cup (UK rights listings).
+ *    (super.rugby broadcast guide), Six Nations / Premiership / URC / Champions Cup (UK rights listings), Nations
+ *    Championship (nationschampionshiprugby.com), Australian and New Zealand cricket (cricket.com.au, sky.co.nz, nzc.nz).
  *
  * Rights change every few seasons, so an entry only makes a channel a *candidate*: it ranks below a real network match
  * and below any guide listing that names the game, and it only ever matches a channel the viewer's own provider has.
@@ -66,6 +67,11 @@ object BroadcastNetworks {
         "NPC" to listOf("sky sport 1", "sky sport 2", "sky sport 3", "sky sport 4", "sky sport 5", "sky sport", "sky open"),
 
         LeagueCatalog.RUGBY_CHAMPIONSHIP to listOf("sky sport 1", "sky sport 2", "sky sport 3", "sky sport", "nine", "channel 9", "itv", "supersport rugby", "supersport", "tnt sports 1"),
+        // nationschampionshiprugby.com broadcast guide; Nine shows Wallabies home Tests only.
+        LeagueCatalog.NATIONS_CHAMPIONSHIP to listOf(
+            "itv", "itv1", "itv 1", "itv4", "s4c", "virgin media one", "sky sport", "sky sport 1", "sky sport 2", "nine", "channel 9",
+            "supersport rugby", "supersport", "premier sports 1", "tf1",
+        ),
         "RugbyWorldCup" to listOf("itv", "itv1", "itv 1", "itv4", "tnt sports 1", "sky sport", "nine", "channel 9", "tsn", "supersport"),
         "SixNations" to listOf("itv", "itv1", "itv 1", "itv4", "bbc one", "bbc two", "s4c", "stv", "rte", "tsn", "tsn 1", "tsn 2", "sky sport"),
         "Premiership" to listOf("tnt sports 1", "tnt sports 2", "tnt sports 3", "tnt sports 4", "itv", "itv4"),
@@ -119,13 +125,24 @@ object BroadcastNetworks {
         "IPL" to listOf("sky sports cricket", "sky sports main event", "fox cricket", "sky sport", "willow", "star sports", "willow cricket"),
         "BBL" to listOf("fox cricket", "seven", "channel 7", "sky sports cricket", "sky sport", "willow"),
         "T20WorldCup" to listOf("sky sports cricket", "fox cricket", "seven", "channel 7", "sky sport", "willow", "star sports", "bbc"),
+        // Cricket Australia's partners to 2030-31 (Foxtel, Seven); Sky NZ has the BLACKCAPS and WHITE FERNS at home to 2032.
+        "AusCricket" to listOf("fox cricket", "seven", "channel 7", "7mate", "sky sport", "sky sports cricket", "tnt sports 1", "willow"),
+        "NZCricket" to listOf("sky sport", "sky sport 1", "sky sport 2", "sky sport 3", "sky open", "fox cricket", "seven", "channel 7"),
+        "SheffieldShield" to listOf("fox cricket", "sky sport"),
+        "WBBL" to listOf("fox cricket", "seven", "channel 7", "7mate", "sky sport", "sky sports cricket", "willow", "supersport"),
+        // NZC's last Super Smash: 24 games free on TVNZ DUKE, the rest on its own stream.
+        "SuperSmash" to listOf("duke", "tvnz duke"),
+        "SuperSmashW" to listOf("duke", "tvnz duke"),
 
         "FIBA" to listOf("espn", "espn2", "espnu", "courtside", "tsn", "sportsnet"),
         LeagueCatalog.WORLD_BASEBALL_CLASSIC to listOf("espn", "fox", "fs1", "mlb network", "tbs", "tsn", "sportsnet"),
         "NCAASoftball" to listOf("espn", "espn2", "espnu", "abc", "sec network", "big ten network", "acc network", "cbs sports network"),
         "NCAAWVB" to listOf("espn", "espn2", "espnu", "big ten network", "sec network", "acc network", "cbs sports network"),
-        "Bellator" to listOf("cbs sports network", "max", "espn", "fox sports"),
-        "Rizin" to listOf("cbs sports network", "fox sports"),
+        // Most title fights stream (DAZN, Prime Video), which no guide carries; these are the channels that air them.
+        "Boxing" to listOf(
+            "sky sports main event", "sky sports box office", "tnt sports 1", "tnt sports box office", "main event", "fox sports", "sky sport",
+            "sky sport 1", "espn", "espn2",
+        ),
         "UEFAEuro" to listOf("fox", "fs1", "bbc one", "bbc two", "itv", "itv1", "itv4", "rte", "tf1", "zdf", "tsn", "sportsnet"),
         "CopaAmerica" to listOf("fox", "fs1", "fs2", "telemundo", "universo", "tsn"),
         "AFCON" to listOf("bein sports", "bein sports 1", "bein sports 2", "supersport", "supersport football"),

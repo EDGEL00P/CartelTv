@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -30,6 +31,8 @@ import com.carteltv.tv.data.weather.Threat
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.components.onAccent
+import androidx.compose.ui.text.TextStyle
+import com.carteltv.tv.ui.components.TABULAR
 
 @Composable
 fun Threat.color(): Color = when (this) {
@@ -49,7 +52,10 @@ fun ConvRisk.color(): Color = when (this) {
     ConvRisk.EXTREME -> ThemeSemantics.danger
 }
 
-/** Label, big value, caption, and an optional glyph top-right. A D-pad stop. */
+/**
+ * An instrument: caps label, big tabular value, caption, and top-right either a glyph or, given [gauge] (0..1), a
+ * 270° dial that reads the value at a glance. A D-pad stop.
+ */
 @Composable
 fun WeatherTile(
     label: String,
@@ -57,18 +63,17 @@ fun WeatherTile(
     modifier: Modifier = Modifier,
     sub: String? = null,
     valueColor: Color = ThemeSemantics.textEmphatic,
+    gauge: Float? = null,
+    gaugeColor: Color = ThemeSemantics.accentBright,
     visual: (@Composable () -> Unit)? = null,
 ) {
     WeatherFocusCard(modifier.height(108.dp)) {
         Box(Modifier.fillMaxSize().padding(ThemeSpec.Space.md)) {
             Column(Modifier.align(Alignment.TopStart)) {
-                Text(
-                    label.uppercase(), fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textTertiary,
-                    fontFamily = ThemeSpec.Font.broadcast, fontWeight = FontWeight.Bold, letterSpacing = ThemeSpec.Type.trackCaps, maxLines = 1,
-                )
+                InstrumentLabel(label)
                 Spacer(Modifier.height(ThemeSpec.Space.sm))
                 Text(
-                    value, fontSize = ThemeSpec.Type.cardTitle, fontWeight = FontWeight.SemiBold, fontFamily = ThemeSpec.Font.mono,
+                    value, fontSize = ThemeSpec.Type.title, fontWeight = FontWeight.SemiBold, fontFamily = ThemeSpec.Font.broadcast, style = TextStyle(fontFeatureSettings = TABULAR),
                     color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -77,7 +82,41 @@ fun WeatherTile(
                 fontFamily = ThemeSpec.Font.body, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.BottomStart),
             )
-            if (visual != null) Box(Modifier.align(Alignment.TopEnd).padding(top = ThemeSpec.Space.xs)) { visual() }
+            when {
+                visual != null -> Box(Modifier.align(Alignment.TopEnd).padding(top = ThemeSpec.Space.xs)) { visual() }
+                gauge != null -> GaugeDial(gauge, gaugeColor, Modifier.align(Alignment.TopEnd).size(44.dp))
+            }
+        }
+    }
+}
+
+/** The caps heading every weather instrument wears. */
+@Composable
+fun InstrumentLabel(label: String, modifier: Modifier = Modifier) {
+    Text(
+        label.uppercase(), fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textTertiary, modifier = modifier,
+        fontFamily = ThemeSpec.Font.broadcast, fontWeight = FontWeight.Bold, letterSpacing = ThemeSpec.Type.trackCaps, maxLines = 1,
+    )
+}
+
+/** A 270° dial open at the bottom: hairline track, [fraction] filled in [color] with a bright tip. */
+@Composable
+fun GaugeDial(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    val track = ThemeSemantics.hairline
+    val f = fraction.coerceIn(0f, 1f)
+    Canvas(modifier) {
+        val w = 3.dp.toPx()
+        val inset = w / 2 + 1.dp.toPx()
+        val arc = androidx.compose.ui.geometry.Size(size.minDimension - inset * 2, size.minDimension - inset * 2)
+        val topLeft = Offset(inset, inset)
+        drawArc(track, 135f, 270f, useCenter = false, topLeft = topLeft, size = arc, style = Stroke(w, cap = StrokeCap.Round))
+        if (f > 0.005f) {
+            drawArc(color, 135f, 270f * f, useCenter = false, topLeft = topLeft, size = arc, style = Stroke(w, cap = StrokeCap.Round))
+            val a = Math.toRadians(135.0 + 270.0 * f)
+            val r = arc.width / 2
+            val tip = Offset(center.x + (r * kotlin.math.cos(a)).toFloat(), center.y + (r * kotlin.math.sin(a)).toFloat())
+            drawCircle(color.copy(alpha = 0.35f), w * 1.8f, tip)
+            drawCircle(Color.White, w * 0.6f, tip)
         }
     }
 }

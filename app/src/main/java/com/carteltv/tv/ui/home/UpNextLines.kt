@@ -1,5 +1,8 @@
 package com.carteltv.tv.ui.home
 
+import androidx.annotation.StringRes
+import com.carteltv.tv.R
+
 /** A stored title split into what a person reads: the film or show, and an episode's place when the title carries it. */
 internal data class TitleParts(
     val name: String,
@@ -10,9 +13,6 @@ internal data class TitleParts(
     val episodeLabel: String?
         get() = if (season != null && episode != null) "S$season, E$episode" else null
 }
-
-/** The play hint every resumable card shares, so the up-next row and the hero banner never word it differently. */
-internal const val PLAY_HINT = "Press OK to play."
 
 /** The episode tail the player titles carry: "Show S1 E2", "Show S1E2", and an episode's own name after a colon. */
 private val EPISODE_TAIL = Regex("""\s+[sS](\d{1,2})\s*[eE](\d{1,4})(?:\s*[:\-\u2013]\s*.*)?$""")
@@ -40,43 +40,28 @@ internal fun splitTitle(raw: String): TitleParts {
 
 /** What the card for something started in this app says: what OK will do, where the episode sits, and how long is left. */
 internal fun resumeLine(
+    text: (Int) -> String,
     parts: TitleParts,
     positionMs: Long,
     durationMs: Long,
 ): String {
-    val left = if (durationMs <= 0) null else "${((durationMs - positionMs) / 60_000L).coerceAtLeast(1L)}m left"
-    return listOfNotNull("Continue", parts.episodeLabel, left).joinToString(" \u00b7 ")
-}
-
-/** What the banner says under a title being resumed: the episode's place, then what is left and how far in it is. */
-internal fun resumeDescription(
-    parts: TitleParts,
-    positionMs: Long,
-    durationMs: Long,
-): String {
-    val progress =
-        if (durationMs > 0) {
-            val left = ((durationMs - positionMs) / 60_000L).coerceAtLeast(1L)
-            val pct = (positionMs * 100 / durationMs).toInt()
-            "${left}m left \u00b7 $pct% watched"
-        } else {
-            PLAY_HINT
-        }
-    return listOfNotNull(parts.episodeLabel, progress).joinToString(" \u00b7 ")
+    val left = if (durationMs <= 0) null else String.format(text(R.string.home_minutes_left), ((durationMs - positionMs) / 60_000L).coerceAtLeast(1L))
+    return listOfNotNull(text(R.string.home_continue), parts.episodeLabel, left).joinToString(" \u00b7 ")
 }
 
 /** What the card for another app's Watch Next programme says: the row the system filed it under. */
-internal fun watchNextLine(watchNextType: Int): String =
+@StringRes
+internal fun watchNextLine(watchNextType: Int): Int =
     when (watchNextType) {
         // android.provider.TvContract.WatchNextPrograms: WATCH_NEXT_TYPE_CONTINUE, NEXT, NEW, then WATCHLIST.
-        0 -> "Continue"
+        0 -> R.string.home_continue
 
-        1 -> "Next episode"
+        1 -> R.string.home_next_episode
 
-        2 -> "New"
+        2 -> R.string.home_row_new
 
-        3 -> "Watchlist"
+        3 -> R.string.home_watchlist
 
         // The provider leaves the type out when it does not know; the repository also passes it as Int.MAX_VALUE.
-        else -> "Up next"
+        else -> R.string.home_up_next
     }

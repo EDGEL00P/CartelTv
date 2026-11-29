@@ -40,13 +40,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.weather.DeviceLocation
 import com.carteltv.tv.data.weather.Place
@@ -63,7 +65,6 @@ import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.focusLift
-import com.carteltv.tv.ui.theme.focusRing
 import com.carteltv.tv.ui.theme.focusScaleState
 import com.carteltv.tv.ui.theme.glassLight
 import com.carteltv.tv.ui.theme.glassSurface
@@ -172,7 +173,8 @@ private fun OptionRow(
     }
 }
 
-private val onOff = listOf("On", "Off")
+@Composable
+private fun onOffLabels(): List<String> = listOf(stringResource(R.string.weather_on), stringResource(R.string.weather_off))
 
 @Composable
 fun OptionsSheet(
@@ -190,10 +192,19 @@ fun OptionsSheet(
         WeatherUnits.changed()
     }
 
-    SheetFrame("Options", "Changes are saved automatically", onDismiss) {
+    SheetFrame(
+        stringResource(R.string.weather_options),
+        stringResource(R.string.weather_options_saved),
+        onDismiss,
+    ) {
         check(rev >= 0) // read here so a pref change rebuilds the rows
         item {
-            OptionRow("Temperature", listOf("°C", "°F"), if (AppPreferences.weatherFahrenheit) 1 else 0, first = true) {
+            OptionRow(
+                stringResource(R.string.weather_temperature),
+                listOf("°C", "°F"),
+                if (AppPreferences.weatherFahrenheit) 1 else 0,
+                first = true,
+            ) {
                 AppPreferences.weatherFahrenheit =
                     it == 1
                 ; bump()
@@ -201,13 +212,24 @@ fun OptionsSheet(
         }
 
         item {
-            OptionRow("Wind and distance", WindUnit.entries.map { it.label }, WindUnit.of(AppPreferences.weatherWindUnit).ordinal) {
+            OptionRow(
+                stringResource(R.string.weather_wind_distance),
+                WindUnit.entries.map { it.label },
+                WindUnit.of(AppPreferences.weatherWindUnit).ordinal,
+            ) {
                 AppPreferences.weatherWindUnit = WindUnit.entries[it].name
                 bump()
             }
         }
         item {
-            OptionRow("Temperature detail", listOf("Whole degrees", "One decimal"), if (AppPreferences.weatherDecimals) 1 else 0) {
+            OptionRow(
+                stringResource(R.string.weather_temperature_detail),
+                listOf(
+                    stringResource(R.string.weather_whole_degrees),
+                    stringResource(R.string.weather_one_decimal),
+                ),
+                if (AppPreferences.weatherDecimals) 1 else 0,
+            ) {
                 AppPreferences.weatherDecimals =
                     it == 1
                 ; bump()
@@ -216,8 +238,11 @@ fun OptionsSheet(
         item {
             Column {
                 OptionRow(
-                    "Current conditions from",
-                    listOf("Nearest station", "Model only"),
+                    stringResource(R.string.weather_current_from),
+                    listOf(
+                        stringResource(R.string.weather_nearest_station),
+                        stringResource(R.string.weather_model_only),
+                    ),
                     if (AppPreferences.weatherUseStation) 0 else 1,
                 ) {
                     AppPreferences.weatherUseStation = it == 0
@@ -225,10 +250,11 @@ fun OptionsSheet(
                     bump()
                 }
                 Text(
-                    "A station is an airport weather report within ${WeatherUnits.distance(
-                        com.carteltv.tv.data.weather.WeatherObservations.MAX_KM,
-                    )} and under ${com.carteltv.tv.data.weather.WeatherObservations.MAX_AGE_MIN} minutes old. " +
-                        "Reports are whole degrees, so they correct the model rather than add decimals.",
+                    stringResource(
+                        R.string.weather_station_note,
+                        WeatherUnits.distance(com.carteltv.tv.data.weather.WeatherObservations.MAX_KM),
+                        com.carteltv.tv.data.weather.WeatherObservations.MAX_AGE_MIN,
+                    ),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     modifier = Modifier.padding(top = ThemeSpec.Space.sm),
@@ -237,14 +263,22 @@ fun OptionsSheet(
         }
         item {
             val mins = listOf(10, 15, 30, 60)
-            OptionRow("Refresh every", mins.map { "$it min" }, mins.indexOf(AppPreferences.weatherRefreshMin).coerceAtLeast(1)) {
+            OptionRow(
+                stringResource(R.string.weather_refresh_every),
+                mins.map { stringResource(R.string.weather_minutes, it) },
+                mins.indexOf(AppPreferences.weatherRefreshMin).coerceAtLeast(1),
+            ) {
                 AppPreferences.weatherRefreshMin =
                     mins[it]
                 ; bump()
             }
         }
         item {
-            OptionRow("Ambient weather effects", onOff, if (AppPreferences.weatherAmbient) 0 else 1) {
+            OptionRow(
+                stringResource(R.string.weather_ambient_effects),
+                onOffLabels(),
+                if (AppPreferences.weatherAmbient) 0 else 1,
+            ) {
                 AppPreferences.weatherAmbient =
                     it == 0
                 ; onAmbient(it == 0)
@@ -253,14 +287,18 @@ fun OptionsSheet(
         }
         item {
             Column {
-                OptionRow("Live lightning feed (experimental)", onOff, if (AppPreferences.lightningFeed) 0 else 1) {
+                OptionRow(
+                    stringResource(R.string.weather_live_lightning),
+                    onOffLabels(),
+                    if (AppPreferences.lightningFeed) 0 else 1,
+                ) {
                     AppPreferences.lightningFeed =
                         it == 0
                     ; onFeed(it == 0)
                     bump()
                 }
                 Text(
-                    "This is an unofficial Blitzortung.org community stream and a partial sample. Its operators restrict app use, so it is off by default.",
+                    stringResource(R.string.weather_lightning_note),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     modifier = Modifier.padding(top = ThemeSpec.Space.sm),
@@ -269,7 +307,11 @@ fun OptionsSheet(
         }
         if (AppPreferences.lightningFeed) {
             item {
-                OptionRow("Show strikes on the radar", onOff, if (AppPreferences.radarLightning) 0 else 1) {
+                OptionRow(
+                    stringResource(R.string.weather_show_strikes),
+                    onOffLabels(),
+                    if (AppPreferences.radarLightning) 0 else 1,
+                ) {
                     AppPreferences.radarLightning =
                         it == 0
                     ; onLightning(it == 0)
@@ -278,7 +320,11 @@ fun OptionsSheet(
             }
         }
         item {
-            OptionRow("Radar autoplay", onOff, if (AppPreferences.radarAutoPlay) 0 else 1) {
+            OptionRow(
+                stringResource(R.string.weather_radar_autoplay),
+                onOffLabels(),
+                if (AppPreferences.radarAutoPlay) 0 else 1,
+            ) {
                 AppPreferences.radarAutoPlay = it == 0
                 radar.playing =
                     it == 0
@@ -288,8 +334,12 @@ fun OptionsSheet(
         item {
             val speeds = listOf(1000, 600, 350)
             OptionRow(
-                "Radar speed",
-                listOf("Slow", "Normal", "Fast"),
+                stringResource(R.string.weather_radar_speed),
+                listOf(
+                    stringResource(R.string.weather_slow),
+                    stringResource(R.string.weather_normal),
+                    stringResource(R.string.weather_fast),
+                ),
                 speeds.indexOf(AppPreferences.radarFrameMs).let {
                     if (it <
                         0
@@ -307,14 +357,27 @@ fun OptionsSheet(
         }
         item {
             val levels = listOf(50, 65, 80, 100)
-            OptionRow("Radar opacity", levels.map { "$it%" }, levels.indexOf(AppPreferences.radarOpacity).let { if (it < 0) 2 else it }) {
+            OptionRow(
+                stringResource(R.string.weather_radar_opacity),
+                levels.map { stringResource(R.string.weather_percent, it) },
+                levels.indexOf(AppPreferences.radarOpacity).let { if (it < 0) 2 else it },
+            ) {
                 AppPreferences.radarOpacity = levels[it]
                 radar.opacity = levels[it]
                 bump()
             }
         }
         item {
-            OptionRow("Default radar zoom", listOf("Wide", "Region", "Metro", "Local"), (AppPreferences.radarZoom - 4).coerceIn(0, 3)) {
+            OptionRow(
+                stringResource(R.string.weather_radar_zoom),
+                listOf(
+                    stringResource(R.string.weather_wide),
+                    stringResource(R.string.weather_region),
+                    stringResource(R.string.weather_metro),
+                    stringResource(R.string.weather_local),
+                ),
+                (AppPreferences.radarZoom - 4).coerceIn(0, 3),
+            ) {
                 radar.zoom = it + 4
                 AppPreferences.radarZoom = it + 4
                 bump()
@@ -368,7 +431,7 @@ private fun PlaceRow(
                 )
             }
         }
-        if (current) WeatherPill("Current", ThemeSemantics.accent)
+        if (current) WeatherPill(stringResource(R.string.weather_current), ThemeSemantics.accent)
     }
 }
 
@@ -415,6 +478,7 @@ fun LocationSheet(
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     var deviceStatus by remember { mutableStateOf<String?>(null) }
     var latText by remember { mutableStateOf("") }
     var lonText by remember { mutableStateOf("") }
@@ -454,10 +518,10 @@ fun LocationSheet(
 
     fun useDevice() {
         scope.launch {
-            deviceStatus = "Locating…"
+            deviceStatus = resources.getString(R.string.weather_locating)
             val fix = DeviceLocation.fix(ctx)
             if (fix == null) {
-                deviceStatus = "This TV has no location service. Use coordinates or search."
+                deviceStatus = resources.getString(R.string.weather_no_location_service)
                 return@launch
             }
             val p = reverseGeocode(fix.lat, fix.lon)
@@ -467,30 +531,41 @@ fun LocationSheet(
     }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) useDevice() else deviceStatus = "Location permission was declined."
+            if (granted) useDevice() else deviceStatus = resources.getString(R.string.weather_permission_declined)
         }
 
     fun useCoordinates() {
         val lat = latText.trim().toDoubleOrNull()
         val lon = lonText.trim().toDoubleOrNull()
         if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
-            coordError = "Latitude is −90 to 90 and longitude −180 to 180, in decimal degrees."
+            coordError = resources.getString(R.string.weather_coord_range)
             return
         }
         coordError = null
         scope.launch { choose(reverseGeocode(lat, lon), manual = true) }
     }
 
-    val here = "%.4f, %.4f".format(current.lat, current.lon) + (elevationM?.let { " · ${WeatherUnits.altitude(it)} elevation" } ?: "")
-    SheetFrame("Location", "${current.label.ifBlank { current.name }}\n$here", onDismiss) {
+    val here =
+        stringResource(R.string.weather_coord_summary, current.lat, current.lon) +
+            (elevationM?.let { stringResource(R.string.weather_elevation_suffix, WeatherUnits.altitude(it)) } ?: "")
+    SheetFrame(
+        stringResource(R.string.weather_location),
+        "${current.label.ifBlank { current.name }}\n$here",
+        onDismiss,
+    ) {
         item {
-            OptionRow("Detect automatically", onOff, if (auto) 0 else 1, first = true) {
+            OptionRow(
+                stringResource(R.string.weather_detect_auto),
+                onOffLabels(),
+                if (auto) 0 else 1,
+                first = true,
+            ) {
                 auto = it == 0
                 AppPreferences.weatherAuto = auto
                 onAutoChanged()
             }
             Text(
-                "Uses this device's location each time Weather opens, falling back to your network's approximate location.",
+                stringResource(R.string.weather_auto_note),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textTertiary,
                 modifier = Modifier.padding(top = ThemeSpec.Space.sm),
@@ -499,19 +574,23 @@ fun LocationSheet(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    ActionButton("Use device location", filled = false) {
+                    ActionButton(stringResource(R.string.weather_use_device), filled = false) {
                         if (DeviceLocation.hasPermission(ctx)) useDevice() else permission.launch(DeviceLocation.PERMISSION)
                     }
-                    ActionButton(detecting ?: "Detect by network", filled = false) {
+                    ActionButton(detecting ?: stringResource(R.string.weather_detect_network), filled = false) {
                         scope.launch {
-                            detecting = "Detecting…"
+                            detecting = resources.getString(R.string.weather_detecting)
                             val p = WeatherService.locateAuto(ctx, force = true)
-                            if (p != null) choose(p, manual = false) else detecting = "Couldn't detect. Try search."
+                            if (p != null) {
+                                choose(p, manual = false)
+                            } else {
+                                detecting = resources.getString(R.string.weather_detect_failed)
+                            }
                         }
                     }
                 }
                 Text(
-                    deviceStatus ?: "Device location uses Wi-Fi or GPS where available, and is accurate to tens of metres.",
+                    deviceStatus ?: stringResource(R.string.weather_device_note),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     maxLines = 1,
@@ -536,7 +615,7 @@ fun LocationSheet(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                "Search for a city or town",
+                                stringResource(R.string.weather_search_place),
                                 fontSize = ThemeSpec.Type.body,
                                 color = ThemeSemantics.textTertiary,
                                 maxLines = 1,
@@ -552,17 +631,31 @@ fun LocationSheet(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                 Text(
-                    "Exact coordinates",
+                    stringResource(R.string.weather_exact_coordinates),
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textSecondary,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    CoordField(latText, "Latitude  −27.4698", { latText = it }, Modifier.weight(1f))
-                    CoordField(lonText, "Longitude  153.0251", { lonText = it }, Modifier.weight(1f))
+                    CoordField(
+                        latText,
+                        stringResource(R.string.weather_latitude),
+                        { latText = it },
+                        Modifier.weight(1f),
+                    )
+                    CoordField(
+                        lonText,
+                        stringResource(R.string.weather_longitude),
+                        { lonText = it },
+                        Modifier.weight(1f),
+                    )
                 }
-                ActionButton("Use these coordinates", filled = false, onClick = ::useCoordinates)
+                ActionButton(
+                    stringResource(R.string.weather_use_coordinates),
+                    filled = false,
+                    onClick = ::useCoordinates,
+                )
                 coordError?.let {
                     Text(
                         it,
@@ -578,7 +671,7 @@ fun LocationSheet(
             if (results.isEmpty()) {
                 item {
                     Text(
-                        if (searching) "Searching…" else "No matches",
+                        stringResource(if (searching) R.string.weather_searching else R.string.weather_no_matches),
                         fontSize = ThemeSpec.Type.meta,
                         color = ThemeSemantics.textTertiary,
                         maxLines = 1,
@@ -597,7 +690,7 @@ fun LocationSheet(
         } else if (saved.isNotEmpty()) {
             item {
                 Text(
-                    "Saved places. Press and hold OK to remove.",
+                    stringResource(R.string.weather_saved_places),
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textSecondary,
                     maxLines = 1,

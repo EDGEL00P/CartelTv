@@ -1,126 +1,80 @@
 package com.carteltv.tv.ui.youtube
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.youtube.YouTubeApiClient
-import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
-import com.carteltv.tv.data.youtube.YouTubeChapters
-import com.carteltv.tv.data.youtube.YouTubeDataSource
-import com.carteltv.tv.data.youtube.YouTubeDislikes
 import com.carteltv.tv.data.youtube.YouTubeFeedFilter
 import com.carteltv.tv.data.youtube.YouTubeLibrary
-import com.carteltv.tv.data.youtube.YouTubeSegmentPlan
 import com.carteltv.tv.data.youtube.YouTubeSubscriptions
-import com.carteltv.tv.engine.stability.PlaybackFailure
 import com.carteltv.tv.ui.catalog.ActionButton
+import com.carteltv.tv.ui.components.FocusMemoryStore
+import com.carteltv.tv.ui.components.StagedScreen
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.player.DialogueBoost
-import com.carteltv.tv.ui.player.PlaybackStallGuard
-import com.carteltv.tv.ui.player.PlayerControlState
-import com.carteltv.tv.ui.player.PlayerErrorCard
-import com.carteltv.tv.ui.player.PlayerGlyph
-import com.carteltv.tv.ui.player.PlayerHandover
-import com.carteltv.tv.ui.player.PlayerMeta
-import com.carteltv.tv.ui.player.PlayerOverlay
-import com.carteltv.tv.ui.player.PlayerRemote
-import com.carteltv.tv.ui.player.PlayerVideoView
-import com.carteltv.tv.ui.player.ReportNowPlaying
-import com.carteltv.tv.ui.player.UpNextCard
-import com.carteltv.tv.ui.player.buildCartelPlayer
-import com.carteltv.tv.ui.player.cartelExtractors
-import com.carteltv.tv.ui.player.playerSurface
-import com.carteltv.tv.ui.player.rememberPlayerRemote
-import com.carteltv.tv.ui.player.rememberVideoGeometry
 import com.carteltv.tv.ui.settings.QrCode
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * CARTEL · YOUTUBE — visual mirror of YouTube's TV app.
+ * CARTEL · YOUTUBE, laid out like the other catalog pages: the top bar (whose YouTube title drops the sections)
+ * over the shared deck stage.
  *
- * Look: the leanback dialect — near-black stage, left rail, 16:9 shelves with
- * duration badges, red accents.
  * Innertube spoken directly as ANDROID_VR (browse FEwhat_to_watch → YouTube's
- * own "Recommended"/topic shelves; search → results; player → direct URLs),
+ * own "Recommended"/topic shelves; search → results; player → see [YouTubeApiClient]'s ladder),
  * our ExoPlayer with A/V-merged adaptive tracks, SponsorBlock swept by our
  * own player clock. Zero YouTube web UI; zero ad structures ever requested.
  */
 
 internal val YouTubeBg: Color get() = ThemeSemantics.stage
 
-/** The house red, so the mirror reads in the same accent as every other screen. */
+/** The house accent, so the mirror reads in the same accent as every other screen. */
 internal val YouTubeAccent: Color get() = ThemeSemantics.accent
-internal val YouTubeDim = ThemeSemantics.textSecondary
+internal val YouTubeDim: Color get() = ThemeSemantics.textSecondary
 internal val YouTubeCardIdle: Color get() = ThemeSemantics.surfaceRest
 
 // cartel materials riding inside the mirror
@@ -128,19 +82,14 @@ internal val YouTubeBrass: Color get() = ThemeSemantics.accent
 
 internal const val UP_NEXT_MS = 12_000L
 
-/**
- * Floating notes (chapter skips, the dislike count) sit top-left. These clear player chrome rather than follow the
- * page rhythm, so they stay literal: 108dp is four overscan margins (27dp) down, and 64dp lines a note up with the
- * player deck's own text inset.
- */
-internal val NoteInsetTop = 108.dp
-internal val NoteInsetStart = 64.dp
-
 /** The recovering notice rests just above the deck's bottom-padding line (Space.xl, 32dp). */
 internal val RecoverNoticeInsetBottom = 34.dp
 
 /** Shelves built from the viewer's own activity, shown above YouTube's. */
-private fun localShelves(subFeed: List<YouTubeApiClient.YouTubeVideo>): List<YouTubeApiClient.YouTubeShelf> =
+private fun localShelves(
+    context: Context,
+    subFeed: List<YouTubeApiClient.YouTubeVideo>,
+): List<YouTubeApiClient.YouTubeShelf> =
     buildList {
         val resumable = YouTubeLibrary.history().filter { AppPreferences.titleResumeMs("yt:${it.videoId}") > 5_000L }.take(12)
         if (resumable.isNotEmpty()) {
@@ -148,26 +97,21 @@ private fun localShelves(subFeed: List<YouTubeApiClient.YouTubeVideo>): List<You
                 YouTubeApiClient.YouTubeShelf(com.carteltv.tv.data.provider.ChannelRepository.WATCH_NEXT_TITLE, resumable),
             )
         }
-        if (subFeed.isNotEmpty()) add(YouTubeApiClient.YouTubeShelf("From your subscriptions", subFeed.take(16)))
+        if (subFeed.isNotEmpty()) {
+            add(YouTubeApiClient.YouTubeShelf(context.getString(R.string.youtube_from_subs), subFeed.take(16)))
+        }
         val saved = YouTubeLibrary.saved().take(12)
-        if (saved.isNotEmpty()) add(YouTubeApiClient.YouTubeShelf("Saved for later", saved))
+        if (saved.isNotEmpty()) add(YouTubeApiClient.YouTubeShelf(context.getString(R.string.youtube_saved_for_later), saved))
     }
 
-/** Which rail row a view belongs to: search has a row of its own. */
-private fun selectedTabFor(view: String): String =
-    when (view) {
-        "TRENDING" -> "Trending"
-        "SUBS", "CHANNEL" -> "Subscriptions"
-        "LIBRARY", "SAVED" -> "Library"
-        "HISTORY" -> "History"
-        "SETTINGS" -> "Settings"
-        "SEARCH" -> "Search"
-        else -> "Home"
-    }
+/** Which bar row a view belongs to: a channel page is part of Subscriptions. */
+private fun sectionOf(view: String): YouTubeSection =
+    if (view == "CHANNEL") YouTubeSection.SUBS else YouTubeSection.entries.firstOrNull { it.name == view } ?: YouTubeSection.HOME
 
 @Composable
 fun YouTubeScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var view by androidx.compose.runtime.saveable
         .rememberSaveable { mutableStateOf("HOME") }
     var query by androidx.compose.runtime.saveable
@@ -214,7 +158,7 @@ fun YouTubeScreen() {
     var accountShelves by remember { mutableStateOf<List<YouTubeApiClient.YouTubeShelf>>(emptyList()) }
     // device-flow login state: START → code handed out → polling → signed in
     var login by remember { mutableStateOf<String?>(null) }
-    // Signing in or out re-keys the account feeds and the rail's account row.
+    // Signing in or out re-keys the account feeds.
     var sessionTick by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -248,7 +192,7 @@ fun YouTubeScreen() {
             if (feedRequest != request) return@launch
             busy = false
             shelves = loaded.getOrDefault(emptyList())
-            if (loaded.isFailure || shelves.isEmpty()) notice = "Couldn't load videos. Check the connection, then press Retry."
+            if (loaded.isFailure || shelves.isEmpty()) notice = resources.getString(R.string.youtube_feed_failed)
         }
     }
 
@@ -272,9 +216,9 @@ fun YouTubeScreen() {
             busy = false
             results = found.getOrDefault(emptyList())
             if (found.isFailure) {
-                notice = "Couldn't search YouTube. Check the connection, then try again."
+                notice = resources.getString(R.string.youtube_search_failed)
             } else if (results.isEmpty()) {
-                notice = "No results for \"$q\""
+                notice = resources.getString(R.string.youtube_no_results, q)
             }
         }
     }
@@ -302,7 +246,7 @@ fun YouTubeScreen() {
             resolving = false
             val s = resolved.getOrNull()
             if (s == null || (s.videoUrl == null && s.muxedUrl == null && s.hlsUrl == null)) {
-                notice = "That video isn't available right now."
+                notice = resources.getString(R.string.youtube_video_unavailable)
                 playing = null
                 playingStreams = null
             } else {
@@ -357,7 +301,7 @@ fun YouTubeScreen() {
         }
     }
 
-    /** The rail's account row: signed out it opens the device sign-in, signed in it signs straight out. */
+    /** The bar's account row: signed out it opens the device sign-in, signed in it signs straight out. */
     fun accountAction() {
         if (com.carteltv.tv.data.youtube.YouTubeSession
                 .signedIn()
@@ -368,7 +312,7 @@ fun YouTubeScreen() {
             results = emptyList()
             sessionTick++
             com.carteltv.tv.ui.components.TransientStatus
-                .show("Signed out of YouTube.")
+                .show(resources.getString(R.string.youtube_signed_out))
             refreshSubs(true)
         } else {
             login = "START"
@@ -387,7 +331,13 @@ fun YouTubeScreen() {
         val restoredQueue = restoreQueueIds.mapNotNull { videoId -> history.firstOrNull { it.videoId == videoId } }
         val video =
             history.firstOrNull { it.videoId == id }
-                ?: YouTubeApiClient.YouTubeVideo(id, "YouTube video", channel = null, duration = null, thumb = null)
+                ?: YouTubeApiClient.YouTubeVideo(
+                    id,
+                    resources.getString(R.string.youtube_video_placeholder),
+                    channel = null,
+                    duration = null,
+                    thumb = null,
+                )
         play(video, restoredQueue.ifEmpty { listOf(video) })
     }
     LaunchedEffect(login, sessionTick) {
@@ -403,12 +353,12 @@ fun YouTubeScreen() {
                     .suspendRunCatching { YouTubeApiClient.likedVideos() }
                     .getOrNull()
                     ?.takeIf { it.isNotEmpty() }
-                    ?.let { add(YouTubeApiClient.YouTubeShelf("Liked videos", it.take(24))) }
+                    ?.let { add(YouTubeApiClient.YouTubeShelf(resources.getString(R.string.youtube_liked_videos), it.take(24))) }
                 com.carteltv.tv.core
                     .suspendRunCatching { YouTubeApiClient.watchLater() }
                     .getOrNull()
                     ?.takeIf { it.isNotEmpty() }
-                    ?.let { add(YouTubeApiClient.YouTubeShelf("Watch later", it.take(24))) }
+                    ?.let { add(YouTubeApiClient.YouTubeShelf(resources.getString(R.string.youtube_watch_later_rail), it.take(24))) }
             }
     }
 
@@ -428,7 +378,7 @@ fun YouTubeScreen() {
             channelBusy = false
             val c = loaded.getOrNull()
             if (loaded.isFailure || c == null) {
-                channelNotice = "Couldn't load $name. Check the connection and try again."
+                channelNotice = resources.getString(R.string.youtube_channel_failed, name)
             } else {
                 channel = c
                 channelNotice = null
@@ -449,122 +399,109 @@ fun YouTubeScreen() {
         }
     }
 
+    val entry = remember { FocusRequester() }
+    var pickTick by remember { mutableIntStateOf(0) }
+    val picked = YouTubeNav.request
+    LaunchedEffect(picked) {
+        if (picked == null) return@LaunchedEffect
+        YouTubeNav.request = null
+        when (picked) {
+            YouTubeSection.ACCOUNT -> {
+                accountAction()
+                return@LaunchedEffect
+            }
+
+            YouTubeSection.SEARCH -> {
+                openSearch()
+            }
+
+            else -> {
+                view = picked.name
+                if (picked == YouTubeSection.SUBS) refreshSubs(false)
+                if (shelves.isEmpty() && !busy) loadFeed()
+            }
+        }
+        // A pick from the bar starts its page afresh and takes the remote down to it.
+        FocusMemoryStore.clear(youTubeZone(view))
+        pickTick++
+    }
+    LaunchedEffect(pickTick) { if (pickTick > 0) entry.awaitFocus() }
+    SideEffect {
+        YouTubeNav.current = sectionOf(view)
+        YouTubeNav.unseenSubs = unseenSubCount
+    }
+
     val streams = playingStreams
     val current = playing
-    // YouTube is a full-surface app: the global rail steps aside for its own section rail.
-    com.carteltv.tv.ui.nav
-        .HideBarWhile()
-    Box(Modifier.fillMaxSize().background(YouTubeBg)) {
+    Box(Modifier.fillMaxSize()) {
         if (streams != null && current != null) {
-            // Full-screen playback
-            YouTubeEmbeddedPlayer(
-                videoId = current.videoId,
-                streams = streams,
-                next =
-                    run {
-                        val at = queue.indexOfFirst { it.videoId == current.videoId }
-                        if (at >= 0) queue.getOrNull(at + 1) else null
-                    },
-                channel = current.channel,
-                channelId = current.channelId,
-                publishedMs = current.publishedMs,
-                queue = queue,
-                onOpenQueue = if (queue.isNotEmpty()) ({}) else null,
-                onClosed = ::closePlayer,
-                onEnded = ::playNextOrClose,
-                onPlayNext = ::playNextOrClose,
-            )
+            // Full-screen playback owns the whole display, bar included.
+            com.carteltv.tv.ui.nav
+                .HideBarWhile()
+            Box(Modifier.fillMaxSize().background(YouTubeBg)) {
+                YouTubeEmbeddedPlayer(
+                    videoId = current.videoId,
+                    streams = streams,
+                    next =
+                        run {
+                            val at = queue.indexOfFirst { it.videoId == current.videoId }
+                            if (at >= 0) queue.getOrNull(at + 1) else null
+                        },
+                    channel = current.channel,
+                    channelId = current.channelId,
+                    publishedMs = current.publishedMs,
+                    queue = queue,
+                    onOpenQueue = if (queue.isNotEmpty()) ({}) else null,
+                    onClosed = ::closePlayer,
+                    onEnded = ::playNextOrClose,
+                    onPlayNext = ::playNextOrClose,
+                    onPlayQueued = { play(it, queue) },
+                )
+            }
         } else {
-            val signedIn =
-                remember(login, sessionTick) {
-                    com.carteltv.tv.data.youtube.YouTubeSession
-                        .signedIn()
-                }
-            val selectedTab = selectedTabFor(view)
-            // The one frame every section uses: masthead with the title and clock, then the section rail and
-            // stage on the shared safe margins. Search and the account live in the rail, like every other app.
-            ScreenPage {
-                Row(Modifier.fillMaxSize()) {
-                    YouTubeRail(
-                        selected = selectedTab,
-                        signedIn = signedIn,
-                        unseenSubCount = unseenSubCount,
-                        onSelect = { label ->
-                            when (label) {
-                                "Search" -> {
-                                    openSearch()
-                                }
-
-                                "Home" -> {
-                                    view = "HOME"
-                                    if (shelves.isEmpty() && !busy) loadFeed()
-                                }
-
-                                "Trending" -> {
-                                    view = "TRENDING"
-                                    if (shelves.isEmpty() && !busy) loadFeed()
-                                }
-
-                                "Subscriptions" -> {
-                                    view = "SUBS"
-                                    refreshSubs(false)
-                                }
-
-                                "Library" -> {
-                                    view = "LIBRARY"
-                                }
-
-                                "History" -> {
-                                    view = "HISTORY"
-                                }
-
-                                "Settings" -> {
-                                    view = "SETTINGS"
-                                }
+            ScreenPage(bleedTop = true, bleedStart = true) {
+                StagedScreen {
+                    YouTubeStage(
+                        view = view,
+                        entry = entry,
+                        resetTick = pickTick,
+                        shelves = shelves,
+                        extraShelves =
+                            remember(libTick, subFeed, accountShelves) {
+                                accountShelves + localShelves(context, subFeed)
+                            },
+                        results = results,
+                        query = query,
+                        busy = busy,
+                        notice = notice,
+                        libTick = libTick,
+                        subs = subs,
+                        subFeed = subFeed,
+                        subBusy = subBusy,
+                        channel = channel,
+                        channelBusy = channelBusy,
+                        channelNotice = channelNotice,
+                        onQuery = {
+                            query = it
+                            if (it.isBlank()) {
+                                results = emptyList()
+                                busy = false
                             }
                         },
-                        onAccount = ::accountAction,
+                        onSearch = { doSearch(query) },
+                        onRecentSearch = ::doSearch,
+                        onRetryFeed = ::loadFeed,
+                        onClearHistory = {
+                            YouTubeLibrary.clearHistory()
+                            libTick++
+                        },
+                        onPlay = ::play,
+                        onMenu = { menuFor = it },
+                        onToggleSaved = ::toggleSaved,
+                        onOpenChannel = ::openChannel,
+                        onToggleSub = ::toggleSub,
+                        onRefreshSubs = { refreshSubs(true) },
                     )
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            YouTubeStage(
-                                view = view,
-                                shelves = shelves,
-                                extraShelves = remember(libTick, subFeed, accountShelves) { accountShelves + localShelves(subFeed) },
-                                results = results,
-                                query = query,
-                                busy = busy,
-                                notice = notice,
-                                libTick = libTick,
-                                subs = subs,
-                                subFeed = subFeed,
-                                subBusy = subBusy,
-                                channel = channel,
-                                channelBusy = channelBusy,
-                                channelNotice = channelNotice,
-                                onQuery = {
-                                    query = it
-                                    if (it.isBlank()) {
-                                        results = emptyList()
-                                        busy = false
-                                    }
-                                },
-                                onSearch = { doSearch(query) },
-                                onRecentSearch = ::doSearch,
-                                onRetryFeed = ::loadFeed,
-                                onClearHistory = {
-                                    YouTubeLibrary.clearHistory()
-                                    libTick++
-                                },
-                                onPlay = ::play,
-                                onMenu = { menuFor = it },
-                                onToggleSaved = ::toggleSaved,
-                                onOpenChannel = ::openChannel,
-                                onToggleSub = ::toggleSub,
-                                onRefreshSubs = { refreshSubs(true) },
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -599,13 +536,18 @@ fun YouTubeScreen() {
                     v.channelId?.let { id ->
                         {
                             menuFor = null
-                            openChannel(id, v.channel ?: "Channel")
+                            openChannel(id, v.channel ?: resources.getString(R.string.youtube_channel))
                         }
                     },
                 onToggleSub =
                     v.channelId?.let { id ->
                         {
-                            toggleSub(YouTubeSubscriptions.Sub(id, v.channel ?: "Channel"))
+                            toggleSub(
+                                YouTubeSubscriptions.Sub(
+                                    id,
+                                    v.channel ?: resources.getString(R.string.youtube_channel),
+                                ),
+                            )
                             menuFor = null
                         }
                     },
@@ -618,7 +560,15 @@ fun YouTubeScreen() {
                         .signedIn()
                 }
             var code by remember { mutableStateOf<YouTubeApiClient.DeviceCode?>(null) }
-            var status by remember { mutableStateOf(if (alreadySignedIn) "Signed in" else "Requesting a sign-in code…") }
+            var status by remember {
+                mutableStateOf(
+                    if (alreadySignedIn) {
+                        resources.getString(R.string.youtube_signed_in)
+                    } else {
+                        resources.getString(R.string.youtube_requesting_code)
+                    },
+                )
+            }
             val actionFocus =
                 remember {
                     androidx.compose.ui.focus
@@ -634,7 +584,7 @@ fun YouTubeScreen() {
                     val started = YouTubeApiClient.beginLogin()
                     code = started
                     if (started == null) {
-                        status = "Couldn't connect to YouTube."
+                        status = resources.getString(R.string.youtube_connect_failed)
                         return@LaunchedEffect
                     }
                     status = ""
@@ -652,14 +602,14 @@ fun YouTubeScreen() {
                                     com.carteltv.tv.data.youtube.YouTubeSession
                                         .granted(r.removePrefix("GRANTED:"))
                                     sessionTick++
-                                    status = "Signed in"
+                                    status = resources.getString(R.string.youtube_signed_in)
                                     com.carteltv.tv.ui.components.TransientStatus
-                                        .show("Signed in to YouTube.")
+                                        .show(resources.getString(R.string.youtube_signed_in_toast))
                                     refreshSubs(true)
                                     return@LaunchedEffect
                                 }
                                 if (r == "DENIED") {
-                                    status = "Sign-in wasn't completed."
+                                    status = resources.getString(R.string.youtube_sign_in_incomplete)
                                     return@LaunchedEffect
                                 }
                                 // Transient poll failures (network, slow_down races) must not
@@ -667,16 +617,21 @@ fun YouTubeScreen() {
                                 // only Google's terminal errors end the wait early.
                                 val err = r.removePrefix("ERROR:")
                                 if (err in
-                                    setOf("invalid_client", "invalid_grant", "expired_token", "invalid_request")
+                                    setOf("invalid_client", "invalid_grant", "expired_token", "invalid_request", "client")
                                 ) {
-                                    status = "Sign-in couldn't be verified."
+                                    status =
+                                        if (err == "client") {
+                                            resources.getString(R.string.youtube_credentials_failed)
+                                        } else {
+                                            resources.getString(R.string.youtube_verify_failed)
+                                        }
                                     return@LaunchedEffect
                                 }
                                 kotlinx.coroutines.delay(started.intervalSec.coerceAtLeast(5) * 1000)
                             }
                         }
                     }
-                    status = "The sign-in request expired."
+                    status = resources.getString(R.string.youtube_request_expired)
                 }
             }
             Box(
@@ -699,11 +654,9 @@ fun YouTubeScreen() {
                         Spacer(Modifier.width(ThemeSpec.Space.sm))
                         Text(
                             if (alreadySignedIn) {
-                                "YouTube account"
+                                stringResource(R.string.youtube_account)
                             } else {
-                                androidx.compose.ui.res.stringResource(
-                                    com.carteltv.tv.R.string.youtube_sign_in,
-                                )
+                                stringResource(R.string.youtube_sign_in)
                             },
                             fontSize = ThemeSpec.Type.title,
                             color = ThemeSemantics.textEmphatic,
@@ -727,7 +680,7 @@ fun YouTubeScreen() {
                             Spacer(Modifier.height(ThemeSpec.Space.md))
                             Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
                                 ActionButton(
-                                    "Sign out",
+                                    stringResource(R.string.youtube_sign_out),
                                     filled = false,
                                     modifier = Modifier.focusRequester(actionFocus),
                                 ) {
@@ -736,11 +689,11 @@ fun YouTubeScreen() {
                                     accountShelves = emptyList()
                                     sessionTick++
                                     com.carteltv.tv.ui.components.TransientStatus
-                                        .show("Signed out of YouTube.")
+                                        .show(resources.getString(R.string.youtube_signed_out))
                                     refreshSubs(true)
                                     login = null
                                 }
-                                ActionButton("Close", filled = true) { login = null }
+                                ActionButton(stringResource(R.string.youtube_close), filled = true) { login = null }
                             }
                         }
 
@@ -818,6 +771,16 @@ fun YouTubeScreen() {
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = ThemeSpec.Space.sm),
                             )
+                            com.carteltv.tv.data.youtube.YouTubeApiClient.publicClientNotice?.let { notice ->
+                                Text(
+                                    notice,
+                                    fontSize = ThemeSpec.Type.label,
+                                    color = YouTubeDim,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+                                )
+                            }
                             Spacer(Modifier.height(ThemeSpec.Space.cozy))
                             if (status.isNotBlank()) {
                                 Text(

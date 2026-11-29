@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.media3.common.Player
+import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.ui.theme.CartelTheme
 import com.carteltv.tv.ui.player.PlayerScreenContent
@@ -37,7 +38,7 @@ class PlayerHostActivity : ComponentActivity() {
         )
         val alternates = com.carteltv.tv.engine.playback.AlternateSourceSelector.decode(intent.getStringExtra("alternates"))
 
-        AppPreferences.addRecent("${tune.refId}|${tune.title}|${tune.url}")
+        AppPreferences.addRecent(tune.refId, tune.title, tune.url)
 
         val pipAction: (() -> Unit)? = if (
             android.os.Build.VERSION.SDK_INT < 34 &&
@@ -51,6 +52,10 @@ class PlayerHostActivity : ComponentActivity() {
                     refId = tune.refId,
                     alternates = alternates,
                     onOpenPictureInPicture = pipAction,
+                    onOpenTitle = { pick ->
+                        startActivity(MainActivity.titleIntent(this, pick))
+                        finish()
+                    },
                     onClosed = { finish() },
                 )
             }
@@ -91,7 +96,7 @@ class PlayerHostActivity : ComponentActivity() {
         PictureInPictureParams.Builder().apply {
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 setTitle(intent.getStringExtra("title").orEmpty().ifBlank { "CartelTV" })
-                setSubtitle(if (intent.getStringExtra("refId")?.startsWith("live:") == true) "Live TV" else "Video")
+                setSubtitle(if (intent.getStringExtra("refId")?.startsWith("live:") == true) getString(R.string.nav_live) else getString(R.string.player_video))
             }
             val size = runCatching { activePlayer()?.videoSize }.getOrNull()
             pipAspect(size?.width ?: 0, size?.height ?: 0, size?.unappliedRotationDegrees ?: 0)

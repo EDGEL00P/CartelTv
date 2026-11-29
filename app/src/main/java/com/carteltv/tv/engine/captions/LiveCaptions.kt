@@ -77,10 +77,6 @@ object LiveCaptions {
         _found.value = emptySet()
     }
 
-    /** Watched long enough (20 s) without seeing any caption text. */
-    fun noneFound(now: Long = System.currentTimeMillis()): Boolean =
-        _found.value.isEmpty() && watchingSince > 0 && now - watchingSince > 20_000
-
     /** Watching this channel's captions at all (TS and HLS streams). */
     fun watching(): Boolean = watchingSince > 0
 

@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         google()
         mavenCentral()
@@ -20,4 +21,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "CartelTV"
 include(":app")
+include(":core:common")
+include(":core:network")
 include(":baselineprofile")

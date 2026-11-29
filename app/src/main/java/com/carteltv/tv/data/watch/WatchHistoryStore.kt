@@ -43,13 +43,6 @@ object WatchHistoryStore {
     const val MAX_ITEMS = 12
     const val FINISHED = 0.95f
 
-    private val NO_LOOKUP = setOf(
-        "com.google.android.youtube.tv", "com.google.android.youtube",
-        "com.google.android.youtube.tvkids", "io.gh.reisxd.tizentube.cobalt",
-        "com.liskovsoft.smarttubetv", "com.liskovsoft.smarttubetv.beta",
-        "tv.twitch.android.app", "tv.twitch.android.viewer",
-    )
-
     private val lock = Any()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())

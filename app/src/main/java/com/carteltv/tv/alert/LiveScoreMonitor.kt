@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -43,10 +42,6 @@ import com.carteltv.tv.system.ImmersiveModeController
  */
 object LiveScoreMonitor {
 
-    const val STATE_FINAL = "final"
-    const val STATE_USER_STOP = "user_stop"
-    const val STATE_RUNNING = "running"
-    const val STATE_CAP = "os_timeout"
 
     private const val KEY_FOLLOWS = "followed_games"   // "feed|gameName|ts" triples
     private const val POLL_MS = 45_000L
@@ -125,6 +120,12 @@ object LiveScoreMonitor {
         else -> "GOAL"
     }
 
+    private fun momentTitle(feed: String, moment: com.carteltv.tv.data.espn.ScoreDifferential.Moment): String = when {
+        moment == com.carteltv.tv.data.espn.ScoreDifferential.Moment.CLOSE -> "CLOSE GAME"
+        LeagueCatalog.pathFor(feed).startsWith("baseball/") -> "EXTRA INNINGS"
+        else -> "OVERTIME"
+    }
+
     private fun scoreLine(s: EspnScoreboardClient.Score): String = "${s.abbrB ?: "?"} ${s.scoreB ?: "-"} — ${s.scoreA ?: "-"} ${s.abbrA ?: "?"}"
 
     /** ⚽🔌 The poll-host service. Single instance. */
@@ -180,12 +181,12 @@ object LiveScoreMonitor {
             startForeground(STATUS_NOTIF_ID, statusNotification(0, "Checking the board…"))
 
             if (intent?.action == ACTION_STOP) {
-                scope.launch { runCatching { finish(STATE_USER_STOP) } }
+                scope.launch { runCatching { finish() } }
                 return START_NOT_STICKY
             }
 
             val followsAll = follows(this)
-            if (followsAll.isEmpty()) { runCatching { finish(STATE_USER_STOP) }; return START_NOT_STICKY }
+            if (followsAll.isEmpty()) { runCatching { finish() }; return START_NOT_STICKY }
 
             wake?.let { runCatching { it.release() } }
             wake = (getSystemService(POWER_SERVICE) as PowerManager)
@@ -205,12 +206,13 @@ object LiveScoreMonitor {
             val last = HashMap<String, EspnScoreboardClient.Score>()       // "feed|game" → last seen
             val lastPing = HashMap<String, Long>()               // alert cooldowns
             val alerted = HashMap<String, EspnScoreboardClient.Score>()    // baseline each alert is compared with
+            val announced = HashSet<String>()                    // "feed|game|moment", each said once
             try {
                 while (scope.isActive && !Thread.currentThread().isInterrupted) {
                     val ctx = this@ScoreMonitorService
                     val followsNow = follows(ctx)
-                    if (followsNow.isEmpty()) { finish(STATE_USER_STOP); return }
-                    if (System.currentTimeMillis() - started > MAX_RUN_MS) { finish(STATE_CAP); return }
+                    if (followsNow.isEmpty()) { finish(); return }
+                    if (System.currentTimeMillis() - started > MAX_RUN_MS) { finish(); return }
 
                     val byFeed = followsNow.groupBy({ it.first }, { it.second })
                     // One fetch per feed per cycle, shared by pruning and alert detection; a failed feed skips this cycle only.
@@ -238,7 +240,11 @@ object LiveScoreMonitor {
                             val base = alerted[k]
                             if (base == null) alerted[k] = s
                             if (base != null && s != base) {
-                                val headline = when (com.carteltv.tv.data.espn.ScoreDifferential.diff(base, s)) {
+                                val event = com.carteltv.tv.data.espn.ScoreDifferential.diff(base, s)
+                                val moment = com.carteltv.tv.data.espn.ScoreDifferential
+                                    .moment(LeagueCatalog.pathFor(feed), s)
+                                    ?.takeIf { "$k|$it" !in announced }
+                                val headline = if (moment != null) "${momentTitle(feed, moment)} · ${s.name}" else when (event) {
                                     com.carteltv.tv.data.espn.ScoreDifferential.Event.KICKOFF -> "🏈 KICKOFF · ${s.name}"
                                     com.carteltv.tv.data.espn.ScoreDifferential.Event.FINAL -> "🏁 FINAL · ${s.name} · ${scoreLine(s)}"
                                     com.carteltv.tv.data.espn.ScoreDifferential.Event.SCORE -> "${shout(feed)}! · ${s.name}"
@@ -251,6 +257,7 @@ object LiveScoreMonitor {
                                 } else if (nowMs - (lastPing[k] ?: 0) > 20_000) {
                                     lastPing[k] = nowMs
                                     alerted[k] = s
+                                    if (moment != null) announced.add("$k|$moment")
                                     // App on screen or scores hidden = alerts silenced
                                     if (!com.carteltv.tv.system.ImmersiveModeController.anyVisible &&
                                         !com.carteltv.tv.data.preferences.AppPreferences.spoilerShield
@@ -284,7 +291,7 @@ object LiveScoreMonitor {
                             .setContentTitle("🏁 All tracked games finished")
                             .setAutoCancel(true)
                             .build())
-                        finish(STATE_FINAL)
+                        finish()
                         return
                     }
 
@@ -297,7 +304,7 @@ object LiveScoreMonitor {
                 // A superseding start cancels this loop; finishing here would tear down the successor's wake lock and service.
                 throw e
             } catch (_: Exception) {
-                runCatching { finish(STATE_USER_STOP) }
+                runCatching { finish() }
             }
         }
 
@@ -308,7 +315,7 @@ object LiveScoreMonitor {
             games.firstNotNullOfOrNull { g -> last["$feed|$g"] }?.let { "${it.abbrB} ${it.scoreB}-${it.scoreA} ${it.abbrA}" } ?: feed
         }
 
-        private fun finish(state: String) {
+        private fun finish() {
             wake?.let { runCatching { it.release() } }
             wake = null
             nm.cancel(STATUS_NOTIF_ID)
@@ -319,7 +326,7 @@ object LiveScoreMonitor {
         // Android 15+ ends a dataSync service after 6 h in 24 h and crashes the app if it does not stop within seconds.
         override fun onTimeout(startId: Int, fgsType: Int) {
             loopJob?.cancel()
-            finish(STATE_CAP)
+            finish()
         }
 
         override fun onDestroy() {

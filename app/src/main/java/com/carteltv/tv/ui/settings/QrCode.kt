@@ -8,11 +8,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlin.math.floor
@@ -38,7 +40,7 @@ fun QrCode(
         }
     if (matrix == null) {
         Text(
-            "This text is too long for a QR code.",
+            stringResource(R.string.settings_this_text_is_too_long_for),
             fontSize = ThemeSpec.Type.label,
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
@@ -49,7 +51,9 @@ fun QrCode(
     val n = matrix.size
     val quiet = 4
     val total = n + 2 * quiet
-    Canvas(modifier = modifier.size(cellSize * total).semantics { contentDescription = "QR code for pairing" }) {
+    val qrCtx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    Canvas(modifier = modifier.size(cellSize * total).semantics { contentDescription = resources.getString(R.string.settings_qr_code_for_pairing) }) {
         // Whole-pixel modules, centred: fractional cells smear modules together
         // and phone cameras cannot read the code off the screen.
         val cs = floor(size.width / total).coerceAtLeast(1f)

@@ -1,98 +1,96 @@
 package com.carteltv.tv.ui.settings
 
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.ui.components.TransientStatus
-import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.core.suspendRunCatching
 
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.ThemeSemantics
-import android.content.Intent
+import android.content.Context
+import com.carteltv.tv.ui.components.TvDialogs
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.tv.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.update.ReleaseUpdater
-import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
-import com.carteltv.tv.engine.stability.NotificationMirror
-import com.carteltv.tv.data.trakt.TraktAuth
-import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.nav.Nav
-import com.carteltv.tv.system.SleepTimerState
 import com.carteltv.tv.ui.theme.*
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import kotlinx.coroutines.launch
-import com.carteltv.tv.ui.catalog.ActionButton
-import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.TvDialogs
-import com.carteltv.tv.ui.components.TvTextField
-import com.carteltv.tv.ui.components.OverlayCoordinator
-import com.carteltv.tv.data.events.Holidays
-import com.carteltv.tv.ui.home.NowOn
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.components.glassRow
-import com.carteltv.tv.ui.components.glassRowDim
-import com.carteltv.tv.ui.components.glassRowText
+private fun homeRowName(
+    ctx: Context,
+    id: String,
+): String =
+    ctx.getString(
+        when (id) {
+            "sports" -> R.string.home_row_live_sports
+            "continue" -> R.string.catalog_continue_watching
+            "mylist" -> R.string.home_row_my_list
+            "episodes" -> R.string.home_row_new_episodes
+            "sports:upcoming" -> R.string.home_row_upcoming
+            "sports:results" -> R.string.home_row_results
+            "live" -> R.string.nav_live
+            "yt-trending" -> R.string.home_row_youtube
+            "streaming-services" -> R.string.home_row_streaming
+            "catalog" -> R.string.nav_on_demand
+            else -> R.string.home_row_cinemas
+        },
+    )
+
+/** Home's rows in their order; picking one offers to show, hide or move it. */
+private fun pickHomeRow(ctx: Context) {
+    val order = AppPreferences.homeRows()
+    val hidden = AppPreferences.hiddenHomeRows()
+    val names =
+        order.map { id ->
+            val name = homeRowName(ctx, id)
+            if (id in hidden) ctx.getString(R.string.settings_home_row_hidden, name) else name
+        }
+    TvDialogs.menu(ctx.getString(R.string.settings_home_rows), names) { editHomeRow(ctx, order[it]) }
+}
+
+private fun editHomeRow(
+    ctx: Context,
+    id: String,
+) {
+    val hidden = AppPreferences.hiddenHomeRows()
+    val actions =
+        listOf(
+            ctx.getString(if (id in hidden) R.string.settings_show else R.string.settings_hide),
+            ctx.getString(R.string.settings_move_up),
+            ctx.getString(R.string.settings_move_down),
+        )
+    TvDialogs.menu(homeRowName(ctx, id), actions, onCancel = { pickHomeRow(ctx) }) { pick ->
+        if (pick == 0) {
+            AppPreferences.setHiddenHomeRows(if (id in hidden) hidden - id else hidden + id)
+        } else {
+            val order = AppPreferences.homeRows().toMutableList()
+            val from = order.indexOf(id)
+            val to = (from + if (pick == 1) -1 else 1).coerceIn(order.indices)
+            order.add(to, order.removeAt(from))
+            AppPreferences.setHomeRows(order)
+        }
+        pickHomeRow(ctx)
+    }
+}
+
 internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUiState) {
     scope.item {
         val ctx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
         var sinkOn by remember { mutableStateOf(com.carteltv.tv.data.remap.KeyRemapService.isEnabled(ctx)) }
@@ -128,18 +126,18 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
-        Section("Launcher and boot controls")
+        Section(stringResource(R.string.settings_launcher_and_boot_controls))
         ValueRow(
-            title = if (sinkOn) "Accessibility service · Active" else "Accessibility service · Inactive",
+            title = if (sinkOn) stringResource(R.string.settings_accessibility_service_active) else stringResource(R.string.settings_accessibility_service_inactive),
             desc = when {
-                sinkOn -> "The Home override and system-wide remote bindings are in use."
-                canWrite -> "Permission available. Select Enable to turn it on."
-                else -> "Select to open the accessibility settings. No ADB is needed."
+                sinkOn -> stringResource(R.string.settings_the_home_override_and_system_wide)
+                canWrite -> stringResource(R.string.settings_permission_available_select_enable_to_turn)
+                else -> stringResource(R.string.settings_select_to_open_the_accessibility_settings)
             },
             value = when {
-                sinkOn -> "ACTIVE"
-                canWrite -> "Enable"
-                else -> "Open"
+                sinkOn -> stringResource(R.string.settings_active)
+                canWrite -> stringResource(R.string.settings_enable)
+                else -> stringResource(R.string.settings_open)
             },
             focus = focus,
         ) {
@@ -163,7 +161,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
                     AppPreferences.overrideHomeButton = true
                     overrideHome = true
                     com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
-                    grantLine = "The accessibility service is on."
+                    grantLine = resources.getString(R.string.settings_the_accessibility_service_is_on)
                 }
             } else {
                 com.carteltv.tv.data.remap.KeyRemapService.openAccessibilitySettings(ctx)
@@ -172,13 +170,13 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         grantLine?.let { Result(it) }
 
         ToggleRow(
-            title = "Replace the default launcher",
-            desc = "Send the default launcher's Home screen back to CartelTV without animation",
+            title = stringResource(R.string.settings_replace_the_default_launcher),
+            desc = stringResource(R.string.settings_send_the_default_launchers_home_screen),
             value = overrideHome,
             focus = null,
         ) {
             if (!sinkOn) {
-                TransientStatus.show("Turn on the accessibility service first")
+                TransientStatus.show(resources.getString(R.string.settings_turn_on_the_accessibility_service_first))
                 return@ToggleRow
             }
             overrideHome = !overrideHome
@@ -187,24 +185,24 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         }
 
         ToggleRow(
-            title = "Enhanced home detection",
-            desc = "Intercept the Home key directly so the default launcher never flashes",
+            title = stringResource(R.string.settings_enhanced_home_detection),
+            desc = stringResource(R.string.settings_intercept_the_home_key_directly_so),
             value = enhancedHome,
             focus = null,
         ) {
             if (!sinkOn) {
-                TransientStatus.show("Turn on the accessibility service first")
+                TransientStatus.show(resources.getString(R.string.settings_turn_on_the_accessibility_service_first))
                 return@ToggleRow
             }
             enhancedHome = !enhancedHome
             AppPreferences.enhancedHomeDetection = enhancedHome
             com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
         }
-        Caption("Enhanced home detection may affect the volume button long-press on some remotes. If the default launcher still flashes, turn the accessibility service off and on again.")
+        Caption(stringResource(R.string.settings_enhanced_home_detection_may_affect_the))
 
         ToggleRow(
-            title = "Lock the Back button on Home",
-            desc = "Stop Back from exiting CartelTV to the default launcher",
+            title = stringResource(R.string.settings_lock_the_back_button_on_home),
+            desc = stringResource(R.string.settings_stop_back_from_exiting_carteltv_to),
             value = overrideBack,
             focus = null,
         ) {
@@ -213,8 +211,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         }
 
         ToggleRow(
-            title = "Start at boot",
-            desc = "Open CartelTV automatically when the device starts",
+            title = stringResource(R.string.settings_start_at_boot),
+            desc = stringResource(R.string.settings_open_carteltv_automatically_when_the_device),
             value = startOnBoot,
             focus = null,
         ) {
@@ -223,8 +221,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         }
 
         ToggleRow(
-            title = "Android TV Watch Next row",
-            desc = "Show Android TV Watch Next programmes on Home",
+            title = stringResource(R.string.settings_android_tv_watch_next_row),
+            desc = stringResource(R.string.settings_show_android_tv_watch_next_programmes),
             value = showWatchNext,
             focus = null,
         ) {
@@ -233,20 +231,28 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             com.carteltv.tv.data.watch.WatchNextRepository.invalidate()
         }
 
+        ValueRow(
+            title = stringResource(R.string.settings_home_rows),
+            desc = stringResource(R.string.settings_home_rows_desc),
+            value = stringResource(R.string.settings_open),
+        ) {
+            pickHomeRow(ctx)
+        }
+
         // "Navigation Sounds" removed: the real click-sound gate is AppPreferences.focusSounds
         // (read in Theme.kt); navSounds never had a reader.
 
-        Section("Assigned keys")
+        Section(stringResource(R.string.settings_assigned_keys))
         val binds = remember(bindTick, st.capturePending) { AppPreferences.remapBindings() }
         if (binds.isEmpty()) {
-            Caption("No keys are assigned yet.")
+            Caption(stringResource(R.string.settings_no_keys_are_assigned_yet))
         } else {
             binds.forEach { b ->
                 ValueRow(
                     title = "${com.carteltv.tv.data.remap.KeyRemap.keyLabel(b.keyCode)} · " +
-                        if (b.flavor == com.carteltv.tv.data.remap.KeyRemap.Flavor.PLAIN) "Press" else "Hold",
+                        if (b.flavor == com.carteltv.tv.data.remap.KeyRemap.Flavor.PLAIN) stringResource(R.string.settings_press) else stringResource(R.string.settings_hold),
                     desc = com.carteltv.tv.data.remap.KeyRemap.actionById(b.action)?.label ?: b.action,
-                    value = "Clear", focus = null,
+                    value = stringResource(R.string.settings_clear), focus = null,
                 ) {
                     AppPreferences.clearRemapBinding(b)
                     com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
@@ -255,8 +261,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             }
         }
 
-        Section("New assignment")
-        Caption("Select an action, then assign a key to it.")
+        Section(stringResource(R.string.settings_new_assignment))
+        Caption(stringResource(R.string.settings_select_an_action_then_assign_a))
         var pickedAction by remember { mutableStateOf<String?>(null) }
         com.carteltv.tv.data.remap.KeyRemap.ACTIONS.forEach { a ->
             ChoiceRow(
@@ -266,9 +272,9 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             ) { pickedAction = a.id }
         }
         ValueRow(
-            title = "Assign a key · Short press",
-            desc = "The action runs when the key is pressed briefly",
-            value = "Assign", focus = null,
+            title = stringResource(R.string.settings_assign_a_key_short_press),
+            desc = stringResource(R.string.settings_the_action_runs_when_the_key),
+            value = stringResource(R.string.settings_assign), focus = null,
         ) {
             pickedAction?.let {
                 st.actionForCapture = it
@@ -276,16 +282,16 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             }
         }
         ValueRow(
-            title = "Assign a key · Long press",
-            desc = "The action runs when the key is held for about one second",
-            value = "Assign", focus = null,
+            title = stringResource(R.string.settings_assign_a_key_long_press),
+            desc = stringResource(R.string.settings_the_action_runs_when_the_key_2),
+            value = stringResource(R.string.settings_assign), focus = null,
         ) {
             pickedAction?.let {
                 st.actionForCapture = it
                 st.capturePending = com.carteltv.tv.data.remap.KeyRemap.Flavor.LONG
             }
         }
-        if (pickedAction == null) Caption("Select an action first.")
+        if (pickedAction == null) Caption(stringResource(R.string.settings_select_an_action_first))
     }
 }
 
@@ -328,9 +334,9 @@ internal fun KeyCaptureOverlay(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Press a key", fontSize = ThemeSpec.Type.title, fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(stringResource(R.string.settings_press_a_key), fontSize = ThemeSpec.Type.title, fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Spacer(Modifier.height(ThemeSpec.Space.sm))
-            Text("Press or hold the key you want to assign. Press Back to cancel.",
+            Text(stringResource(R.string.settings_press_or_hold_the_key_you),
                 fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }

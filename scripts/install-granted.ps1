@@ -23,6 +23,12 @@ function Adb { & $adb -s $Device @args }
 function AdbQuiet { & $adb -s $Device @args 2>&1 | Out-String }
 
 if (-not $GrantOnly) {
+    # Without an explicit -Apk, send the smaller per-ABI split unless it is older than the universal APK.
+    if (-not $PSBoundParameters.ContainsKey('Apk')) {
+        $abi = (AdbQuiet shell getprop ro.product.cpu.abi).Trim()
+        $split = $Apk -replace '\.apk$', "-$abi.apk"
+        if ((Test-Path $split) -and (-not (Test-Path $Apk) -or (Get-Item $split).LastWriteTime -ge (Get-Item $Apk).LastWriteTime.AddMinutes(-2))) { $Apk = $split }
+    }
     if (-not (Test-Path $Apk)) { throw "APK not found: $Apk (build it first: :app:assemble$Variant)" }
     $out = AdbQuiet install -r -g $Apk
     if ($out -notmatch "Success") { throw "Install failed: $out" }

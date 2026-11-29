@@ -5,25 +5,9 @@ option(DOVI_ENABLE_LIBDOVI "Link against a real libdovi static library" OFF)
 set(DOVI_LIBDOVI_STATIC_LIB "" CACHE FILEPATH "Path to libdovi static archive (.a)")
 set(DOVI_LIBDOVI_INCLUDE_DIR "" CACHE PATH "Path to libdovi C headers")
 set(DOVI_LIBDOVI_PREBUILT_ROOT "" CACHE PATH "Root path containing ABI folders for prebuilt libdovi artifacts")
-# Gradle passes OFF when DOVI native is disabled.
 option(CARTEL_BUILD_DOVI "Build the Dolby Vision bridge (dovi_bridge)" ON)
 
 find_library(log-lib log)
-
-# Native Dolby Vision Profile 7 FEL output through the Amlogic amstream dual-layer port
-# (core/player/amlfel). Self-contained: no libdovi, only the NDK log and android (ANativeWindow) libraries.
-option(AML_FEL_NATIVE_ENABLED "Build optional Amlogic FEL bridge" OFF)
-if(AML_FEL_NATIVE_ENABLED)
-add_library(
-    aml_fel
-    SHARED
-    aml_fel_native.cpp
-)
-target_compile_features(aml_fel PRIVATE cxx_std_17)
-target_compile_options(aml_fel PRIVATE -Wall -Wextra -Werror)
-target_link_options(aml_fel PRIVATE "-Wl,-z,max-page-size=16384")
-target_link_libraries(aml_fel ${log-lib} android)
-endif()
 
 if (CARTEL_BUILD_DOVI)
 add_library(
@@ -87,6 +71,10 @@ if (DOVI_ENABLE_LIBDOVI
     message(STATUS "libdovi enabled for ABI=${ANDROID_ABI} lib=${_dovi_resolved_static_lib}")
     target_link_libraries(dovi_bridge dovi_static ${log-lib})
 else()
+    # Release builds must not ship a stub on the ABI that does the Dolby Vision conversion.
+    if (DOVI_REQUIRE_ARM64_LIBDOVI AND ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "libdovi prebuilt missing for arm64-v8a; release builds require third_party/libdovi/android-arm64/lib/libdovi.a")
+    endif()
     target_compile_definitions(dovi_bridge PRIVATE DOVI_REAL_LINKED=0)
     if (DOVI_ENABLE_LIBDOVI)
         # Universal builds target ABIs (armeabi-v7a, x86) with no prebuilt libdovi archive.

@@ -124,12 +124,6 @@ class YouTubeClientGate(
         return true
     }
 
-    fun gatedClients(): Set<String> {
-        val now = clockMs()
-        gatedUntilMs.entries.removeAll { it.value <= now }
-        return gatedUntilMs.keys.toSet()
-    }
-
     fun clear() {
         gatedUntilMs.clear()
         refusalStrikes.clear()

@@ -10,10 +10,14 @@ import android.content.Intent
 import android.os.Environment
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.carteltv.tv.data.espn.LeagueCatalog
+import com.carteltv.tv.data.espn.ScoreboardRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -38,6 +42,10 @@ class RecordingService : Service() {
         const val EXTRA_DURATION_MS = "duration_ms"
         const val EXTRA_MAX_BYTES = "max_bytes"
         const val EXTRA_DEST = "dest"   // "smb://..." for SMB target; default device
+        private const val EXTRA_FEED = "feed"
+        private const val EXTRA_GAME = "game"
+        private const val EXTRA_GAME_START = "game_start"
+        private const val OVERTIME_POLL_MS = 60_000L
         const val ACTION_STOP = "com.carteltv.tv.recording.STOP"
         const val STOP_EXTRA_ID = "notif_id"
 
@@ -46,20 +54,39 @@ class RecordingService : Service() {
             url: String,
             title: String,
             durationMs: Long = 60_000L,
-            maxBytes: Long = 0L,
-            dest: String? = null,
-        ) {
-            val i = Intent(ctx, RecordingService::class.java)
+        ) = launch(ctx, request(ctx, url, title, durationMs))
+
+        /** Starts a scheduled job; a game job carries its game, so the capture can run into overtime. */
+        fun start(ctx: Context, job: RecordingScheduler.Job) {
+            val i = request(ctx, job.url, job.title, RecordingScheduler.captureDuration(job))
+                .putExtra(EXTRA_MAX_BYTES, job.maxBytes)
+                .putExtra(EXTRA_FEED, job.feed).putExtra(EXTRA_GAME, job.game)
+                .putExtra(EXTRA_GAME_START, job.startMs)
+            job.dest?.let { i.putExtra(EXTRA_DEST, it) }
+            launch(ctx, i)
+        }
+
+        private fun request(ctx: Context, url: String, title: String, durationMs: Long): Intent =
+            Intent(ctx, RecordingService::class.java)
                 .putExtra(EXTRA_URL, url).putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_DURATION_MS, durationMs)
-                .putExtra(EXTRA_MAX_BYTES, maxBytes)
-            dest?.let { i.putExtra(EXTRA_DEST, it) }
+
+        private fun launch(ctx: Context, i: Intent) {
             // startForegroundService for reliable background record
             if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         @Volatile var capturing: Boolean = false
             private set
+
+        /** When the running capture is due to end; meaningful only while [capturing]. */
+        @Volatile var captureEndsAt = 0L
+            private set
+
+        @Volatile private var gameKey: String? = null
+
+        /** "feed|game" of the running capture; null when it is not a game or nothing is recording. */
+        val capturingGame: String? get() = gameKey.takeIf { capturing }
 
         fun stopCapture(ctx: Context) {
             val i = Intent(ctx, RecordingService::class.java).setAction(ACTION_STOP)
@@ -88,7 +115,7 @@ class RecordingService : Service() {
                 NotificationChannel(CH_ID, "Recordings", NotificationManager.IMPORTANCE_LOW))
         }
         val notifId = (NOTIF_ID_BASE + startId)
-        startForeground(notifId, buildNotification(intent?.getStringExtra(EXTRA_TITLE) ?: "recording", 0L, notifId))
+        startForeground(notifId, buildNotification(intent?.getStringExtra(EXTRA_TITLE) ?: "recording", notifId))
 
         if (intent?.action == ACTION_STOP) {
             capture?.stop()
@@ -116,7 +143,7 @@ class RecordingService : Service() {
             else -> LocalCaptureSink(File(recordingsDir(this), "${safeName}_${tsFmt.format(Date())}.ts"))
         }
 
-        startForeground(notifId, buildNotification(title, 0L, notifId))
+        startForeground(notifId, buildNotification(title, notifId))
 
         // One-capture law: a second start supersedes — stop the previous
         // capture first so its STOP button / onDestroy never orphan it.
@@ -124,8 +151,24 @@ class RecordingService : Service() {
         capture = HlsCapture(url, sink) { LocalCaptureSink(File(recordingsDir(this), "${safeName}_${tsFmt.format(Date())}.ts")) }
         val c = capture!!
         capturing = true
+        val scheduledEnd = System.currentTimeMillis() + durMs
+        captureEndsAt = scheduledEnd
+        val feed = intent.getStringExtra(EXTRA_FEED)
+        val game = intent.getStringExtra(EXTRA_GAME)
+        gameKey = if (feed != null && game != null) "$feed|$game" else null
+        val overtime = if (feed != null && game != null) {
+            val gameStart = intent.getLongExtra(EXTRA_GAME_START, 0L)
+            scope.launch { followGame(c, feed, game, gameStart, scheduledEnd, durMs) }
+        } else {
+            null
+        }
         scope.launch {
-            val end = try { c.run(maxDurationMs = durMs, maxBytes = maxBytes) } finally { if (capture === c) capturing = false }
+            val end = try {
+                c.run(maxDurationMs = durMs, maxBytes = maxBytes)
+            } finally {
+                overtime?.cancel()
+                if (capture === c) capturing = false
+            }
             // A superseded capture must not demote or stop the service its successor is running in.
             val superseded = capture !== c
             val finalTitle = if (end == CaptureEnd.NetworkFallback || c.fellBack) "$title (on device — network folder unreachable)"
@@ -139,6 +182,29 @@ class RecordingService : Service() {
             }
         }
         return START_REDELIVER_INTENT
+    }
+
+    /** Keeps [c] running while its game is still being played; with no scoreboard the scheduled end stands. */
+    private suspend fun followGame(
+        c: HlsCapture, feed: String, game: String, gameStart: Long, scheduledEnd: Long, durMs: Long,
+    ) {
+        var end = scheduledEnd
+        delay((scheduledEnd - GameRecordingPolicy.WATCH_BEFORE_END_MS - System.currentTimeMillis()).coerceAtLeast(0L))
+        while (scope.isActive && capture === c) {
+            // Read straight from the source: the shared cache answers a failed fetch with the last board.
+            val state = com.carteltv.tv.core.suspendRunCatching {
+                ScoreboardRepository.source.scoreboardOrNull(LeagueCatalog.pathFor(feed), null)
+            }.getOrNull()
+                ?.firstOrNull { it.name == game && GameRecordingPolicy.sameGame(it.startMs, gameStart) }
+                ?.state
+            val next = GameRecordingPolicy.endAt(scheduledEnd, end, System.currentTimeMillis(), state)
+            if (next > end && capture === c) {
+                c.extendTo(durMs + (next - scheduledEnd))
+                end = next
+                captureEndsAt = next
+            }
+            delay(OVERTIME_POLL_MS)
+        }
     }
 
     // Android 15+ ends a dataSync service after 6 h in 24 h and crashes the app if it does not stop within seconds.
@@ -162,7 +228,7 @@ class RecordingService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun buildNotification(title: String, elapsedMs: Long, notifId: Int): Notification {
+    private fun buildNotification(title: String, notifId: Int): Notification {
         val stopIntent = PendingIntent.getService(
             this, notifId,
             Intent(this, RecordingService::class.java).setAction(ACTION_STOP).putExtra(STOP_EXTRA_ID, notifId),

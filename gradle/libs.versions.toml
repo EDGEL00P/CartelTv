@@ -14,12 +14,14 @@ checkerQual = "3.43.0"
 serializationJson = "1.13.0"
 coroutines = "1.11.0"
 smbj = "0.15.0"
+dadb = "2.0.0"
 tdlibAndroid = "0.1.1"
 voskAndroid = "0.3.75"
 junit = "4.13.2"
 robolectric = "4.18"
 roborazzi = "1.79.0"
 zxing = "3.5.4"
+okhttp = "4.12.0"
 haze = "1.7.3"
 benchmark = "1.5.0"
 profileinstaller = "1.4.1"
@@ -56,12 +58,16 @@ media3-container = { module = "androidx.media3:media3-container", version.ref = 
 media3-decoder = { module = "androidx.media3:media3-decoder", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+android-gradle-api = { module = "com.android.tools.build:gradle-api", version.ref = "agp" }
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checkerQual" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 tdlib-android-core = { module = "io.github.tdlib-android:core", version.ref = "tdlibAndroid" }
 smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
+dadb = { module = "dev.mobile:dadb", version.ref = "dadb" }
 vosk-android = { module = "com.alphacephei:vosk-android", version.ref = "voskAndroid" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
@@ -83,6 +89,7 @@ roborazzi = ["roborazzi", "roborazzi-compose", "roborazzi-junit-rule"]
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 android-test = { id = "com.android.test", version.ref = "agp" }

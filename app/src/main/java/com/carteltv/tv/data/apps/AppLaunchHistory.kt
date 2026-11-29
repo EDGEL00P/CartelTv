@@ -1,11 +1,11 @@
 package com.carteltv.tv.data.apps
 
-import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Process
+import com.carteltv.tv.data.cleaner.DeviceCleaner
 
 /**
  * No-ADB recent-apps foreground tracker.
@@ -79,9 +79,7 @@ object AppLaunchHistory {
 
     fun closeApp(ctx: Context, pkg: String) {
         forget(ctx, pkg)
-        runCatching {
-            ctx.getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(pkg)
-        }
+        DeviceCleaner.stop(ctx, pkg)
     }
 
     fun recentPackages(ctx: Context, limit: Int = 12): List<String> {
@@ -99,8 +97,7 @@ object AppLaunchHistory {
                 val ev = UsageEvents.Event()
                 while (events != null && events.hasNextEvent()) {
                     events.getNextEvent(ev)
-                    @Suppress("DEPRECATION")
-                    if (ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
                         seen[ev.packageName] = maxOf(seen[ev.packageName] ?: 0L, ev.timeStamp)
                     }
                 }
@@ -113,8 +110,7 @@ object AppLaunchHistory {
 
     fun hasUsageAccess(ctx: Context): Boolean = runCatching {
         val ops = ctx.getSystemService(AppOpsManager::class.java) ?: return false
-        @Suppress("DEPRECATION")
-        ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
+        ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
             AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 

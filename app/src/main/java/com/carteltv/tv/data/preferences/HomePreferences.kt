@@ -3,32 +3,33 @@ package com.carteltv.tv.data.preferences
 import android.content.SharedPreferences
 
 /**
- * Home screen preferences: visible rows, hidden apps, launch counts, section visits, onboarding.
+ * Home screen preferences: row order and visibility, hidden apps, launch counts, section visits, onboarding.
  *
  * Extracted from [AppPreferences] — home UI state has its own responsibility.
  */
 class HomePreferences(private val sp: SharedPreferences) {
 
-    /** Canonical row ids in their default presentation order. */
-    val homeRowDefaults = listOf("continue", "apps", "live", "movies", "foryou", "discovery", "youtube")
+    /** Home's row ids in their default order. */
+    private val homeRowDefaults =
+        listOf(
+            "sports", "continue", "mylist", "episodes", "sports:upcoming", "sports:results",
+            "live", "yt-trending", "streaming-services", "catalog", "recommended",
+        )
 
-    /** Visible rows, in the user's chosen order. Unknown ids are dropped. */
+    /** Every row id, hidden ones included, in the viewer's order. Unknown ids are dropped, new ones go last. */
     fun homeRows(): List<String> {
-        val stored = sp.getString("home_rows", null)
-            ?: return homeRowDefaults
-        val parsed = stored.split(",").map { it.trim() }.filter { it in homeRowDefaults }
-        return (parsed + homeRowDefaults.filterNot { it in parsed }).distinct()
+        val stored = sp.getString("home_row_order", null)?.split(",").orEmpty().filter { it in homeRowDefaults }.distinct()
+        return stored + homeRowDefaults.filterNot { it in stored }
     }
 
     fun setHomeRows(order: List<String>) {
-        sp.edit().putString("home_rows", order.joinToString(",")).apply()
+        sp.edit().putString("home_row_order", order.joinToString(",")).apply()
     }
 
-    fun hideHomeRow(id: String) = setHomeRows(homeRows() - id)
-    fun showHomeRowAt(id: String, index: Int = Int.MAX_VALUE) {
-        val cur = homeRows() - id
-        val at = index.coerceIn(0, cur.size)
-        setHomeRows(cur.subList(0, at) + id + cur.drop(at))
+    fun hiddenHomeRows(): Set<String> = sp.getStringSet("home_rows_hidden", null)?.toSet().orEmpty()
+
+    fun setHiddenHomeRows(ids: Set<String>) {
+        sp.edit().putStringSet("home_rows_hidden", ids).apply()
     }
 
     fun hiddenApps(): MutableSet<String> =
@@ -36,6 +37,14 @@ class HomePreferences(private val sp: SharedPreferences) {
 
     fun setHiddenApps(pkgs: Set<String>) {
         sp.edit().putStringSet("hidden_apps", pkgs).apply()
+    }
+
+    /** Pinned apps in the viewer's own order. */
+    fun favouriteApps(): List<String> =
+        sp.getString("favourite_apps", null)?.split(",").orEmpty().filter { it.isNotBlank() }
+
+    fun setFavouriteApps(order: List<String>) {
+        sp.edit().putString("favourite_apps", order.distinct().joinToString(",")).apply()
     }
 
     fun bumpLaunchCount(pkg: String) {

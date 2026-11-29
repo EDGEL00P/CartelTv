@@ -2,22 +2,33 @@
 
 package com.carteltv.tv.ui.player
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.PlaybackException
@@ -25,11 +36,14 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import com.carteltv.tv.AppScope
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.chapters.ChapterScrobbleStore
+import com.carteltv.tv.data.discovery.MetaSummary
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.watch.EPISODE_TITLE
+import com.carteltv.tv.data.watch.MediaTitle
 import com.carteltv.tv.data.watch.Scrobble
 import com.carteltv.tv.data.watch.scrobbleFor
 import com.carteltv.tv.engine.chapters.ChapterSkip
@@ -39,8 +53,8 @@ import com.carteltv.tv.engine.playback.servedTsForHls
 import com.carteltv.tv.engine.stability.PlaybackFailure
 import com.carteltv.tv.engine.stability.StreamReconnectPolicy
 import com.carteltv.tv.system.SleepTimerState
-import com.carteltv.tv.ui.catalog.RatingBadge
 import com.carteltv.tv.ui.live.GuideData
+import com.carteltv.tv.ui.player.EndShelf
 import com.carteltv.tv.ui.player.PlayerControlState
 import com.carteltv.tv.ui.player.PlayerErrorCard
 import com.carteltv.tv.ui.player.PlayerHandover
@@ -50,18 +64,17 @@ import com.carteltv.tv.ui.player.PlayerRemote
 import com.carteltv.tv.ui.player.PlayerVideoView
 import com.carteltv.tv.ui.player.ReportNowPlaying
 import com.carteltv.tv.ui.player.UpNextCard
+import com.carteltv.tv.ui.player.atEndOfTitle
 import com.carteltv.tv.ui.player.buildCartelPlayer
 import com.carteltv.tv.ui.player.cartelExtractors
 import com.carteltv.tv.ui.player.cartelHttpFactory
 import com.carteltv.tv.ui.player.cartelMediaItem
-import com.carteltv.tv.ui.player.hdrClass
+import com.carteltv.tv.ui.player.endOfTitlePicks
 import com.carteltv.tv.ui.player.neighbourChannel
 import com.carteltv.tv.ui.player.playerSurface
 import com.carteltv.tv.ui.player.providerDataSource
 import com.carteltv.tv.ui.player.rememberPlayerRemote
 import com.carteltv.tv.ui.player.rememberVideoGeometry
-import com.carteltv.tv.ui.player.resolutionClass
-import com.carteltv.tv.ui.player.videoCodecClass
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import dev.chrisbanes.haze.rememberHazeState
@@ -92,11 +105,8 @@ private class PlayerSurfaceMemory {
             .AtomicBoolean(false)
 }
 
-/**
- * The intro card sits this far above the bottom edge, which clears the compact (BAR) deck if the viewer
- * calls it up while the card is still showing.
- */
-private val INTRO_BOTTOM_INSET = 130.dp
+/** How long the similar-titles shelf waits after playback has run out. */
+private const val END_SHELF_TIMEOUT_MS = 120_000L
 
 /**
  * Media3 player host with overlay: state machine UI, track picker, data pool, audio sync, and
@@ -109,6 +119,7 @@ fun PlayerScreenContent(
     refId: String,
     alternates: List<com.carteltv.tv.engine.playback.AlternateSource> = emptyList(),
     onOpenPictureInPicture: (() -> Unit)? = null,
+    onOpenTitle: (MetaSummary) -> Unit,
     onClosed: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -165,6 +176,7 @@ fun PlayerScreenContent(
                     tune = next
                 },
                 onOpenPictureInPicture = onOpenPictureInPicture,
+                onOpenTitle = onOpenTitle,
                 onClosed = onClosed,
             )
         }
@@ -182,12 +194,14 @@ private fun PlayerSurface(
     nextSource: suspend () -> String?,
     onSourceChange: (PlayerTune, PlayerHandover) -> Unit,
     onOpenPictureInPicture: (() -> Unit)?,
+    onOpenTitle: (MetaSummary) -> Unit,
     onClosed: () -> Unit,
 ) {
     val streamUrl = tune.url
     val title = tune.title
     val refId = tune.refId
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val isLive = refId.startsWith("live:")
 
@@ -198,6 +212,17 @@ private fun PlayerSurface(
                 ?.streamMeta(streamUrl)
         }
 
+    val timing = remember(streamUrl) { PlayerTiming(refId, isLive) }
+    val onlineSubtitles =
+        remember(streamUrl) {
+            PlayerOnlineSubtitles(
+                refId,
+                streamUrl,
+                isLive,
+                java.io.File(context.cacheDir, "subtitles"),
+                resources.getString(R.string.player_subtitle_found_online),
+            )
+        }
     val player =
         remember(streamUrl) {
             if (isLive) {
@@ -211,16 +236,21 @@ private fun PlayerSurface(
                 context,
                 live = isLive,
                 deepBuffer = AppPreferences.deepBufferActive,
+                sync = timing.sync,
                 sourceFactory =
                     com.carteltv.tv.engine.playback.LenientMediaSourceFactory(
-                        providerDataSource(
+                        NextEpisodeHead.sourceFor(
                             context,
-                            if (isLive) {
-                                com.carteltv.tv.engine.playback.LiveRetryDataSource
-                                    .Factory(http)
-                            } else {
-                                http
-                            },
+                            streamUrl,
+                            providerDataSource(
+                                context,
+                                if (isLive) {
+                                    com.carteltv.tv.engine.playback.LiveRetryDataSource
+                                        .Factory(http)
+                                } else {
+                                    http
+                                },
+                            ),
                         ),
                         if (isLive) {
                             com.carteltv.tv.engine.captions.LiveCaptions
@@ -289,50 +319,45 @@ private fun PlayerSurface(
     var thumbFrame by remember(streamUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var skipSegments by remember(streamUrl) { mutableStateOf(emptyList<com.carteltv.tv.engine.chapters.ChapterSkip.Segment>()) }
     var fileChapters by remember(streamUrl) { mutableStateOf(emptyList<ChapterSkip.Chapter>()) }
+    var communitySkips by remember(streamUrl) { mutableStateOf(emptyList<ChapterSkip.Segment>()) }
+    LaunchedEffect(streamUrl) {
+        com.carteltv.tv.data.chapters.IntroSkipDatabase.parseRefId(refId)?.let {
+            communitySkips =
+                com.carteltv.tv.data.chapters.IntroSkipDatabase
+                    .fetch(it)
+        }
+    }
     var activeSkip by remember(streamUrl) { mutableStateOf<com.carteltv.tv.engine.chapters.ChapterSkip.Segment?>(null) }
 
-    var introUp by remember(streamUrl) { mutableStateOf(false) }
     val introShown = memory.introShown
     val resumeMs = remember(streamUrl) { if (refId.startsWith("live:")) 0L else AppPreferences.titleResumeMs(refId) }
     var introCert by remember(streamUrl) { mutableStateOf<com.carteltv.tv.data.discovery.Classifications.Rating?>(null) }
-    var introTech by remember(streamUrl) { mutableStateOf("") }
-    var introArt by remember(streamUrl) { mutableStateOf<String?>(null) }
-    LaunchedEffect(introUp) {
-        if (!introUp || refId.startsWith("live:")) return@LaunchedEffect
-        suspendRunCatching {
-            com.carteltv.tv.data.stremio.OnlineTitleInfoLoader
-                .load(refId)
-        }.getOrNull()?.let {
-            introArt = it.episodeThumb ?: it.poster
-        }
+    val parsedTitle = remember(title) { MediaTitle.parse(title) }
+    var online by remember(refId) { mutableStateOf<com.carteltv.tv.data.stremio.OnlineTitleInfo?>(null) }
+    LaunchedEffect(refId) {
+        online =
+            suspendRunCatching {
+                com.carteltv.tv.data.stremio.OnlineTitleInfoLoader
+                    .load(refId)
+            }.getOrNull()
     }
     LaunchedEffect(streamUrl) {
         if (!refId.startsWith("live:") && !refId.startsWith("recording:")) {
             introCert =
                 com.carteltv.tv.data.discovery.Classifications.forTitle(
                     if (refId.startsWith("series:")) "tv" else "movie",
-                    title,
+                    parsedTitle.name,
                 )
         }
     }
-    LaunchedEffect(introUp) {
-        if (!introUp) return@LaunchedEffect
-        // Give track selection a beat so the technical line reads the real formats, not placeholders.
-        delay(600L)
-        val f = player.videoFormat
-        introTech =
-            if (f == null) {
-                ""
-            } else {
-                listOfNotNull(
-                    resolutionClass(f.width, f.height).takeIf { it.isNotBlank() },
-                    videoCodecClass(f.codecs, f.sampleMimeType).takeIf { it.isNotBlank() },
-                    hdrClass(f.colorInfo, f.codecs).takeIf { it != "SDR" },
-                ).joinToString(" \u00b7 ")
-            }
-        delay(7_000L)
-        introUp = false
+    // The end of a title with nothing queued after it offers similar ones.
+    var endPicks by remember(refId) { mutableStateOf(emptyList<MetaSummary>()) }
+    LaunchedEffect(refId) {
+        endPicks = suspendRunCatching { endOfTitlePicks(refId, parsedTitle.name, parsedTitle.year) }.getOrNull().orEmpty()
     }
+    var endReached by remember(streamUrl) { mutableStateOf(false) }
+    var ended by remember(streamUrl) { mutableStateOf(false) }
+    var endDismissed by remember(streamUrl) { mutableStateOf(false) }
 
     data class NextEpisode(
         val url: String,
@@ -397,7 +422,7 @@ private fun PlayerSurface(
         if (slot != null) {
             onTune(PlayerTune(slot.url, slot.title, slot.refId))
         } else if (wanted != null) {
-            numberNotice = "No channel $wanted"
+            numberNotice = resources.getString(R.string.player_no_channel, wanted)
             delay(1_800L)
             numberNotice = null
         }
@@ -410,6 +435,30 @@ private fun PlayerSurface(
         } ?: false
 
     var upNextCancelled by remember(streamUrl) { mutableStateOf(false) }
+
+    // The next episode's opening is saved near the end of this one, for a shorter gap at the swap.
+    LaunchedEffect(nextEp, upNextCancelled) {
+        val next = nextEp ?: return@LaunchedEffect
+        if (upNextCancelled || AppPreferences.upNextMode == "off") return@LaunchedEffect
+        val maxConnections = AppPreferences.activeProvider()?.health?.maxCons
+        while (
+            !NextEpisodeHead.due(
+                maxConnections,
+                com.carteltv.tv.recording.RecordingService.capturing,
+                player.currentPosition,
+                player.duration,
+            )
+        ) {
+            delay(2_000L)
+        }
+        val headers =
+            com.carteltv.tv.data.xtream.ProviderSession.current
+                ?.streamMeta(next.url)
+                ?.headers
+                .orEmpty()
+        NextEpisodeHead.fetch(context, next.url, providerDataSource(context, cartelHttpFactory(headers)))
+    }
+
     var upNextCountdownMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
 
     BackHandler { onClosed() }
@@ -488,7 +537,7 @@ private fun PlayerSurface(
                     player.stop()
                     player.prepare()
                 } else {
-                    playbackError = "The stream stopped. Wait a moment, then retry."
+                    playbackError = resources.getString(R.string.player_the_stream_stopped_wait_a_moment)
                     playbackDetail = null
                 }
             }
@@ -617,7 +666,7 @@ private fun PlayerSurface(
                         player.stop()
                         if (!recover(com.carteltv.tv.engine.stability.ChannelTuneRecoveryPolicy.Failure.TRANSIENT)) {
                             playbackError =
-                                "The stream did not start. Wait a moment, then retry."
+                                resources.getString(R.string.player_the_stream_did_not_start_wait)
                         }
                     }
                     handler.postDelayed(this, 2_000L)
@@ -667,28 +716,9 @@ private fun PlayerSurface(
                 override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                     if (isLive || autoTracksDone || tracks.groups.none { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }) return
                     autoTracksDone = true
-                    // System caption defaults: an explicit in-app language always wins; otherwise CaptioningManager decides.
-                    val captions =
-                        com.carteltv.tv.engine.captions.SystemCaptions
-                            .defaults(context)
-                    applyTrackChoice(
-                        player,
-                        chooseTracks(
-                            getTrackList(tracks, TrackType.AUDIO),
-                            getTrackList(tracks, TrackType.SUBTITLE),
-                            AppPreferences.preferredAudioLanguage,
-                            com.carteltv.tv.engine.captions.SystemCaptions.subtitlePref(
-                                AppPreferences.preferredSubtitleLanguage,
-                                captions,
-                                java.util.Locale
-                                    .getDefault()
-                                    .language,
-                            ),
-                            java.util.Locale
-                                .getDefault()
-                                .language,
-                        ),
-                    )
+                    applyPreferredTracks(context, player, tracks)
+                    // A title that was given a subtitle from online starts with it showing.
+                    onlineSubtitles.select(player, tracks)
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -696,9 +726,14 @@ private fun PlayerSurface(
                         playbackError = null
                         policy.reset()
                         ladder.onReady(android.os.SystemClock.elapsedRealtime())
-                        // First ready of the stream raises the intro title card, once.
-                        if (introShown.compareAndSet(false, true)) introUp = true
+                        // First ready of the stream raises the deck to introduce the title, once.
+                        if (introShown.compareAndSet(false, true) && memory.deck.value == PlayerControlState.HIDDEN &&
+                            liveOverlay == null
+                        ) {
+                            memory.deck.value = PlayerControlState.PEEK
+                        }
                     }
+                    ended = playbackState == Player.STATE_ENDED
                     handler.removeCallbacks(stall)
                     if (isLive && playbackState == Player.STATE_BUFFERING &&
                         player.playWhenReady
@@ -706,20 +741,31 @@ private fun PlayerSurface(
                         handler.postDelayed(stall, PlaybackStallGuard.STALL_MS)
                     }
                     if (playbackState == Player.STATE_ENDED) {
-                        // Episodic VOD auto-advances (unless Up Next is Off); anything else leaves the player.
+                        // Episodic VOD auto-advances (unless Up Next is Off). Otherwise the player stays for
+                        // the similar-titles shelf where there is one to show, and leaves where there is not.
                         val ne = nextEp
-                        if (ne != null && !upNextCancelled && AppPreferences.upNextMode != "off") playNext(ne) else onClosed()
+                        when {
+                            ne != null && !upNextCancelled && AppPreferences.upNextMode != "off" -> playNext(ne)
+                            ne != null || endPicks.isEmpty() || endDismissed -> onClosed()
+                        }
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
                     android.util.Log.e("CartelPlayer", "Playback error [${error.errorCodeName}]: ${error.message}", error)
+                    if (memory.deck.value == PlayerControlState.PEEK) memory.deck.value = PlayerControlState.HIDDEN
                     val limit = PlaybackFailure.of(error) == PlaybackFailure.SessionLimit
                     if (limit) {
                         // Retrying a refused slot only deepens the provider's lockout.
                         sessionConflict = com.carteltv.tv.recording.RecordingService.capturing
-                        playbackError = "Your provider's connection limit has been reached" +
-                            if (sessionConflict) ". A recording is using your only connection." else ". Wait a minute, then retry."
+                        playbackError = resources.getString(R.string.player_your_providers_connection_limit_has_been) +
+                            if (sessionConflict) {
+                                resources.getString(
+                                    R.string.player_a_recording_is_using_your_only,
+                                )
+                            } else {
+                                resources.getString(R.string.player_wait_a_minute_then_retry)
+                            }
                         return
                     }
                     if (isLive && !tsRetried && error.servedTsForHls()) {
@@ -750,7 +796,7 @@ private fun PlayerSurface(
                     if (!isLive && !switchingSource && hasAlternates()) {
                         // This source cannot play: carry on from the same point with the next one.
                         switchingSource = true
-                        playbackError = "This source failed. Trying another\u2026"
+                        playbackError = resources.getString(R.string.player_this_source_failed_trying_another)
                         scope.launch {
                             val link = nextSource()
                             if (link != null) {
@@ -790,9 +836,10 @@ private fun PlayerSurface(
                     androidx.media3.common.MediaMetadata
                         .Builder()
                         .setTitle(title)
-                        .apply { if (isLive) setArtist("Live") }
+                        .apply { if (isLive) setArtist(resources.getString(R.string.player_live)) }
                         .build(),
-                ).build(),
+                ).apply { onlineSubtitles.remembered()?.let { setSubtitleConfigurations(listOf(it)) } }
+                .build(),
         )
         player.setPlaybackSpeed(AppPreferences.titleSpeed(refId))
         player.prepare()
@@ -833,10 +880,15 @@ private fun PlayerSurface(
                 }
             }
             savePlaybackProgress(refId, title, streamUrl, pos, dur, spd)
+            nextEp
+                ?.takeIf {
+                    com.carteltv.tv.data.watch.WatchNextPublisher
+                        .isComplete(pos, dur)
+                }?.let { AppPreferences.queueUpNext(it.refId, it.title, it.url, fromRef = refId) }
         }
     }
 
-    ReportNowPlaying(player, title, if (refId.startsWith("live:")) "Live" else null)
+    ReportNowPlaying(player, title, if (refId.startsWith("live:")) stringResource(R.string.player_live) else null)
     ChapterProgress(player, refId, fileChapters)
 
     LaunchedEffect(streamUrl) {
@@ -869,7 +921,14 @@ private fun PlayerSurface(
             }
             activeSkip =
                 com.carteltv.tv.engine.chapters.ChapterSkip
-                    .active(skipSegments, pos)
+                    .active(ChapterSkip.merge(skipSegments, communitySkips), pos)
+            endReached =
+                atEndOfTitle(
+                    positionMs = pos,
+                    durationMs = player.duration,
+                    inCredits = activeSkip?.kind == com.carteltv.tv.engine.chapters.ChapterSkip.Kind.CREDITS,
+                    ended = player.playbackState == Player.STATE_ENDED,
+                )
             upNextCountdownMs =
                 if (nextEp != null && !upNextCancelled && AppPreferences.upNextMode == "early" &&
                     player.playbackState == Player.STATE_READY
@@ -897,7 +956,10 @@ private fun PlayerSurface(
     LaunchedEffect(liveId != null) {
         if (liveId == null) return@LaunchedEffect
         val client = com.carteltv.tv.data.xtream.ProviderSession.current ?: return@LaunchedEffect
-        suspendRunCatching { com.carteltv.tv.data.xtream.LiveChannels.all(client) }
+        suspendRunCatching {
+            com.carteltv.tv.data.xtream.LiveChannels
+                .all(client)
+        }
     }
     var guideSlots by remember(liveId) { mutableStateOf(emptyList<com.carteltv.tv.data.xtream.GuideModel.Slot>()) }
     LaunchedEffect(liveId) {
@@ -908,8 +970,15 @@ private fun PlayerSurface(
             com.carteltv.tv.ui.live.GuideData.slots[id]
                 .orEmpty()
     }
+    // What is on air changes by the clock, not only when the channel does.
+    val guideMinute by produceState(0L, liveId) {
+        while (liveId != null) {
+            value = System.currentTimeMillis() / 60_000L
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+        }
+    }
     val meta =
-        remember(streamUrl, title, refId, guideSlots, liveStream, nextEp) {
+        remember(streamUrl, title, refId, guideSlots, liveStream, nextEp, guideMinute, online, introCert) {
             val now = System.currentTimeMillis()
             val current =
                 guideSlots.firstOrNull {
@@ -920,19 +989,19 @@ private fun PlayerSurface(
             val upcoming = guideSlots.filter { it.startMs > now }.take(3)
             val next = upcoming.firstOrNull()
             PlayerMeta(
-                title = title,
+                title = if (refId.startsWith("live:")) title else online?.name ?: parsedTitle.name,
                 subtitle =
                     if (refId.startsWith("live:")) {
-                        "Live"
+                        resources.getString(R.string.player_live)
                     } else if (refId.startsWith("recording:")) {
-                        "Recording"
+                        resources.getString(R.string.player_recording)
                     } else {
-                        ""
+                        parsedTitle.episodeLine(online?.episodeTitle).orEmpty()
                     },
                 isLive = refId.startsWith("live:"),
                 refId = refId,
                 nextTitle = next?.title.orEmpty(),
-                nextEpisodeLabel = nextEp?.title.orEmpty(),
+                nextEpisodeLabel = nextEp?.title?.let { MediaTitle.parse(it).episodeLine() ?: it }.orEmpty(),
                 nextRefId = nextEp?.refId.orEmpty(),
                 streamUrl = if (refId.startsWith("live:")) streamUrl else "",
                 channelName =
@@ -948,10 +1017,21 @@ private fun PlayerSurface(
                         )
                     } ?: 0,
                 nowTitle = current?.title.orEmpty(),
-                nowStartMs = current?.startMs ?: 0L,
-                nowStopMs = current?.stopMs ?: 0L,
+                nowSlot = current,
                 nextStartMs = next?.startMs ?: 0L,
                 queueTitles = upcoming.map { it.title }.filter { it.isNotBlank() },
+                logoArtUrl = online?.logo,
+                facts =
+                    if (refId.startsWith("live:")) {
+                        ""
+                    } else {
+                        listOfNotNull(
+                            online?.year ?: parsedTitle.year,
+                            online?.runtime,
+                            online?.genres?.joinToString(", ")?.takeIf { it.isNotBlank() },
+                        ).joinToString(" \u00b7 ")
+                    },
+                cert = introCert,
             )
         }
 
@@ -969,6 +1049,12 @@ private fun PlayerSurface(
         }
     }
 
+    // Only over bare video, and never in place of a next episode, a question or an error.
+    fun endShelfUp() =
+        endReached && !endDismissed && endPicks.isNotEmpty() && nextEp == null && playbackError == null &&
+            passOutLeft == null &&
+            (memory.deck.value == PlayerControlState.HIDDEN || memory.deck.value == PlayerControlState.PEEK)
+
     // The card's own rule reads the remote, so the remote is named before it is built.
     lateinit var remote: PlayerRemote
     remote =
@@ -978,11 +1064,11 @@ private fun PlayerSurface(
             deck = memory.deck,
             onClose = onClosed,
         ) {
-            intercept = { ev ->
+            intercept = { key ->
                 // "Are you still watching?" owns the screen: any key but Back keeps playing.
                 val wasAsking = passOut.asking
                 passOut.input(android.os.SystemClock.elapsedRealtime())
-                if (wasAsking && ev.key != Key.Back) {
+                if (wasAsking && key != Key.Back) {
                     passOutLeft = null
                     player.play()
                     true
@@ -1020,9 +1106,7 @@ private fun PlayerSurface(
                     true
                 }
             }
-            sheetUp = { liveOverlay != null }
-            // Any input waves off the intro title card without eating the key's normal action.
-            onAnyKey = { introUp = false }
+            sheetUp = { liveOverlay != null || endShelfUp() }
             // OK jumps past an intro or recap that is on; otherwise it shows the deck.
             onOk = {
                 activeSkip?.let {
@@ -1055,6 +1139,21 @@ private fun PlayerSurface(
         delay(150L)
         thumbs.frameAt(target)?.let { thumbFrame = it }
     }
+    // A skip prompt matters more than the opening deck, which would sit over it.
+    LaunchedEffect(activeSkip != null) {
+        if (activeSkip != null && memory.deck.value == PlayerControlState.PEEK) memory.deck.value = PlayerControlState.HIDDEN
+    }
+    val endUp = endShelfUp() && remote.seekTarget == null
+    // The shelf takes the opening deck's place, and does not wait for an answer forever.
+    LaunchedEffect(endUp) {
+        if (endUp && memory.deck.value == PlayerControlState.PEEK) memory.deck.value = PlayerControlState.HIDDEN
+    }
+    LaunchedEffect(endUp && ended) {
+        if (endUp && ended) {
+            delay(END_SHELF_TIMEOUT_MS)
+            onClosed()
+        }
+    }
     // On screen only over bare video: not while a seek is pending, the deck is up, or playback has failed.
     val cardUp =
         upNextCountdownMs != null && nextEp != null &&
@@ -1086,8 +1185,10 @@ private fun PlayerSurface(
     // is kept so any descendant that does read the backdrop still gets a valid (here, unused) state.
     val glassState = rememberHazeState(blurEnabled = !com.carteltv.tv.ui.theme.ThemeAccessibility.reduceTransparency)
     androidx.compose.runtime.CompositionLocalProvider(com.carteltv.tv.ui.theme.LocalGlassBackdrop provides glassState) {
-        Box(
-            Modifier.fillMaxSize().background(PlayerChrome.floor).playerSurface(remote),
+        PlayerFloor(
+            source = remember(videoViews) { { videoViews.firstOrNull()?.videoSurfaceView as? android.view.SurfaceView } },
+            lit = memory.deck.value != PlayerControlState.HIDDEN || liveOverlay != null,
+            modifier = Modifier.fillMaxSize().background(PlayerChrome.floor).playerSurface(remote),
         ) {
             PlayerVideoView(player, geometry, Modifier.fillMaxSize()) { view ->
                 videoViews.clear()
@@ -1100,12 +1201,34 @@ private fun PlayerSurface(
                 remote = remote,
                 onPlayNext = nextEp?.let { ne -> { playNext(ne) } },
                 geometry = geometry,
-                onVoiceBoostChange = {
+                onAudioChainChange = {
                     // Renderers are fixed when a player is built, so the player is swapped for one with the new chain.
                     onRebuild(PlayerHandover(player.currentPosition, player.playWhenReady))
                 },
                 onOpenPictureInPicture = onOpenPictureInPicture,
-                chapters = fileChapters.map { it.startMs },
+                onOpenSidePanel =
+                    if (isLive) {
+                        {
+                            memory.deck.value = PlayerControlState.HIDDEN
+                            liveOverlay = LiveOverlay.CHANNELS
+                        }
+                    } else {
+                        null
+                    },
+                onOpenSchedule =
+                    if (isLive) {
+                        {
+                            memory.deck.value = PlayerControlState.HIDDEN
+                            liveOverlay = LiveOverlay.GUIDE
+                        }
+                    } else {
+                        null
+                    },
+                sleepTimer = true,
+                chapters = fileChapters,
+                chapterFrame = thumbs?.let { it::frameAt },
+                timing = timing,
+                onlineSubtitles = onlineSubtitles,
             )
 
             if (isLive) {
@@ -1118,108 +1241,110 @@ private fun PlayerSurface(
                     if ("live:${s.streamId}" == refId) {
                         remote.focusSurface()
                     } else {
-                        com.carteltv.tv.data.xtream.ProviderSession.current?.let { c -> onTune(PlayerTune(c.liveUrl(s.streamId), s.name, "live:${s.streamId}")) }
-                    }
-                }
-                when (liveOverlay) {
-                    LiveOverlay.CHANNELS ->
-                        LiveChannelPanel(
-                            playingId = liveId,
-                            onTune = tuneLive,
-                            onGuide = { liveOverlay = LiveOverlay.GUIDE },
-                            onDismiss = closeLive,
-                        )
-                    LiveOverlay.GUIDE -> LiveGuideOverlay(playingId = liveId, onTune = tuneLive, onDismiss = closeLive)
-                    null -> Unit
-                }
-            }
-
-            zapTo?.let { target ->
-                Column(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = ThemeSpec.Safe.vertical, end = ThemeSpec.Safe.horizontal)
-                        .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true, elevation = 18.dp)
-                        .padding(horizontal = ThemeSpec.Space.xl, vertical = ThemeSpec.Space.md),
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    val stream = target.refId.removePrefix("live:").toLongOrNull()?.let { com.carteltv.tv.data.xtream.LiveChannels.byId(it) }
-                    val number = stream?.let { channelNumberOf(com.carteltv.tv.data.xtream.LiveChannels.cached(), it) } ?: 0
-                    if (number > 0) {
-                        Text(
-                            number.toString(),
-                            fontSize = ThemeSpec.Type.display,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = ThemeSpec.Font.mono,
-                            color = PlayerChrome.ink,
-                            maxLines = 1,
-                        )
-                    }
-                    Text(
-                        com.carteltv.tv.data.xtream.GuideModel.displayName(target.title),
-                        fontSize = ThemeSpec.Type.title,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (number > 0) PlayerChrome.inkMuted else PlayerChrome.ink,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                    // What the viewer is landing on, before the stream has loaded.
-                    val onNow =
-                        stream?.let { s ->
-                            val at = System.currentTimeMillis()
-                            com.carteltv.tv.ui.live.GuideData.slots[s.streamId].orEmpty().firstOrNull {
-                                com.carteltv.tv.data.xtream.GuideModel.phase(it, at) == com.carteltv.tv.data.xtream.GuideModel.Phase.LIVE
-                            }
+                        com.carteltv.tv.data.xtream.ProviderSession.current?.let { c ->
+                            onTune(PlayerTune(c.liveUrl(s.streamId), s.name, "live:${s.streamId}"))
                         }
-                    if (onNow != null) {
-                        Text(
-                            "${onNow.title}  ·  ${timeLeftLabel(onNow.stopMs - System.currentTimeMillis())}",
-                            fontSize = ThemeSpec.Type.label,
-                            color = PlayerChrome.inkDim,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
                     }
                 }
-            }
-
-            if (zapTo == null && (typedNumber.isNotEmpty() || numberNotice != null)) {
-                Column(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = ThemeSpec.Safe.vertical, end = ThemeSpec.Safe.horizontal)
-                        .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true, elevation = 18.dp)
-                        .padding(horizontal = ThemeSpec.Space.xl, vertical = ThemeSpec.Space.md),
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    if (typedNumber.isNotEmpty()) {
-                        Text(
-                            typedNumber,
-                            fontSize = ThemeSpec.Type.display,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = ThemeSpec.Font.mono,
-                            color = PlayerChrome.ink,
-                            maxLines = 1,
-                        )
-                        typedNumber.toIntOrNull()?.let { channelSlotByNumber(it) }?.let {
-                            Text(
-                                it.title,
-                                fontSize = ThemeSpec.Type.meta,
-                                color = PlayerChrome.inkMuted,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                // The panel slides in from the edge it lives on; the guide opens as a zoom out of the picture.
+                AnimatedContent(
+                    targetState = liveOverlay,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = { liveOverlayTransition(targetState) },
+                    label = "liveOverlay",
+                ) { overlay ->
+                    when (overlay) {
+                        LiveOverlay.CHANNELS -> {
+                            LiveChannelPanel(
+                                playingId = liveId,
+                                onTune = tuneLive,
+                                onGuide = { liveOverlay = LiveOverlay.GUIDE },
+                                onDismiss = closeLive,
                             )
                         }
-                    } else {
-                        Text(
-                            numberNotice.orEmpty(),
-                            fontSize = ThemeSpec.Type.title,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PlayerChrome.ink,
-                            maxLines = 1,
-                        )
+
+                        LiveOverlay.GUIDE -> {
+                            LiveGuideOverlay(playingId = liveId, onTune = tuneLive, onDismiss = closeLive)
+                        }
+
+                        null -> {
+                            Box(Modifier.fillMaxSize())
+                        }
                     }
                 }
+            }
+
+            val slate =
+                zapTo?.let { target ->
+                    val stream =
+                        target.refId
+                            .removePrefix(
+                                "live:",
+                            ).toLongOrNull()
+                            ?.let {
+                                com.carteltv.tv.data.xtream.LiveChannels
+                                    .byId(it)
+                            }
+                    val number =
+                        stream?.let {
+                            channelNumberOf(
+                                com.carteltv.tv.data.xtream.LiveChannels
+                                    .cached(),
+                                it,
+                            )
+                        } ?: 0
+                    // What the viewer is landing on, before the stream has loaded.
+                    val at = System.currentTimeMillis()
+                    val slots = stream?.let { com.carteltv.tv.ui.live.GuideData.slots[it.streamId] }.orEmpty()
+                    val onNow =
+                        slots.firstOrNull {
+                            com.carteltv.tv.data.xtream.GuideModel
+                                .phase(it, at) == com.carteltv.tv.data.xtream.GuideModel.Phase.LIVE
+                        }
+                    SlateContent(
+                        number = number.takeIf { it > 0 }?.toString(),
+                        name =
+                            com.carteltv.tv.data.xtream.GuideModel
+                                .displayName(target.title),
+                        stream = stream,
+                        slot = onNow,
+                        upcoming = upcomingAfter(slots, onNow, at),
+                    )
+                } ?: if (typedNumber.isNotEmpty() || numberNotice != null) {
+                    SlateContent(
+                        number = typedNumber.ifEmpty { null },
+                        name =
+                            if (typedNumber.isNotEmpty()) {
+                                typedNumber
+                                    .toIntOrNull()
+                                    ?.let {
+                                        channelSlotByNumber(
+                                            it,
+                                        )
+                                    }?.title
+                            } else {
+                                numberNotice
+                            },
+                        entering = typedNumber.isNotEmpty(),
+                    )
+                } else {
+                    null
+                }
+            // The slate keeps its last words while it leaves, so it slides out whole rather than emptying first.
+            val lastSlate = remember { mutableStateOf<SlateContent?>(null) }
+            if (slate != null) lastSlate.value = slate
+            // A lower third over a clean picture; with the deck up it moves to the top corner, clear of the controls.
+            val lowerThird = remote.deck.value == PlayerControlState.HIDDEN
+            AnimatedVisibility(
+                visible = slate != null,
+                modifier =
+                    Modifier
+                        .align(if (lowerThird) Alignment.BottomCenter else Alignment.TopEnd),
+                enter = fadeIn(ThemeSpec.Motion.tweenSlow()) + slideInVertically(ThemeSpec.Motion.tweenSlow()) { it / 4 },
+                exit = fadeOut(ThemeSpec.Motion.tweenMid()) + slideOutVertically(ThemeSpec.Motion.tweenMid()) { it / 8 },
+                label = "channelSlate",
+            ) {
+                lastSlate.value?.let { ChannelSlate(it, lowerThird) }
             }
 
             passOutLeft?.let { left ->
@@ -1242,7 +1367,7 @@ private fun PlayerSurface(
                         }
                         Spacer(Modifier.height(ThemeSpec.Space.md))
                         Text(
-                            "Are you still watching?",
+                            stringResource(R.string.player_are_you_still_watching),
                             fontSize = ThemeSpec.Type.titleL,
                             fontWeight = FontWeight.Bold,
                             fontFamily = ThemeSpec.Font.broadcast,
@@ -1252,139 +1377,11 @@ private fun PlayerSurface(
                         )
                         Spacer(Modifier.height(ThemeSpec.Space.sm))
                         Text(
-                            "Press any button to keep playing. Playback stops in $left seconds.",
+                            stringResource(R.string.player_press_any_button_to_keep_playing, left),
                             fontSize = ThemeSpec.Type.meta,
                             color = PlayerChrome.inkMuted,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                // A channel tuned from the guide comes ready while the guide is still up; the card must not draw over it.
-                visible = introUp && playbackError == null && liveOverlay == null,
-                // The house entrance. The exit is the short one: any key waves the card away, and that must not feel slow.
-                enter = fadeIn(ThemeSpec.Motion.tweenSlow()) + slideInVertically(ThemeSpec.Motion.tweenSlow()) { it / 4 },
-                exit = fadeOut(ThemeSpec.Motion.tweenMid()) + slideOutVertically(ThemeSpec.Motion.tweenMid()) { it / 6 },
-                modifier = Modifier.align(Alignment.BottomStart),
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(androidx.compose.ui.graphics.Color.Transparent, PlayerChrome.scrimBottom.copy(alpha = 0.72f)),
-                            ),
-                        ).padding(
-                            start = ThemeSpec.Space.margin,
-                            end = ThemeSpec.Space.margin,
-                            top = ThemeSpec.Space.lg,
-                            bottom = INTRO_BOTTOM_INSET,
-                        ),
-                ) {
-                    Row(
-                        Modifier.widthIn(max = 560.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-                    ) {
-                        introArt?.let { art ->
-                            coil3.compose.AsyncImage(
-                                model = art,
-                                contentDescription = null,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                modifier =
-                                    Modifier
-                                        .width(62.dp)
-                                        .aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                                        .border(1.dp, PlayerChrome.hairline, RoundedCornerShape(ThemeSpec.Card.cornerSm)),
-                            )
-                        }
-                        Column(Modifier.weight(1f)) {
-                            val label =
-                                when {
-                                    isLive -> "LIVE"
-                                    resumeMs > 0 -> "RESUMING"
-                                    else -> "NOW PLAYING"
-                                }
-                            Text(
-                                label,
-                                fontSize = ThemeSpec.Type.micro,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isLive) PlayerChrome.ink else ThemeSemantics.accentBright,
-                                letterSpacing = ThemeSpec.Type.trackCaps,
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(ThemeSpec.Card.pill))
-                                        .background(if (isLive) ThemeSemantics.live.copy(alpha = 0.22f) else PlayerChrome.well)
-                                        .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.xs),
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.height(ThemeSpec.Space.xs))
-                            Text(
-                                if (refId.startsWith("live:")) meta.nowTitle.ifBlank { meta.channelName.ifBlank { title } } else title,
-                                fontSize = ThemeSpec.Type.titleL,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = ThemeSpec.Font.broadcast,
-                                color = PlayerChrome.ink,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            val sub =
-                                when {
-                                    refId.startsWith("live:") -> meta.nextTitle.takeIf { it.isNotBlank() }?.let { "Up next \u00b7 $it" }
-                                    meta.subtitle.isNotBlank() -> meta.subtitle
-                                    else -> null
-                                }
-                            sub?.let {
-                                Text(
-                                    it,
-                                    fontSize = ThemeSpec.Type.label,
-                                    color = PlayerChrome.inkMuted,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
-                                )
-                            }
-                            Row(
-                                Modifier.padding(top = ThemeSpec.Space.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-                            ) {
-                                introCert?.let { RatingBadge(it) }
-                                if (introTech.isNotBlank()) {
-                                    Text(
-                                        introTech,
-                                        fontSize = ThemeSpec.Type.label,
-                                        color = PlayerChrome.inkMuted,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (!refId.startsWith("live:")) {
-                                val dur = runCatching { player.duration }.getOrDefault(0L)
-                                if (dur > 0) {
-                                    Box(
-                                        Modifier
-                                            .padding(top = ThemeSpec.Space.xs)
-                                            .width(320.dp)
-                                            .height(3.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(PlayerChrome.track),
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth(
-                                                    (resumeMs.toFloat() / dur).coerceIn(0f, 1f),
-                                                ).fillMaxHeight()
-                                                .background(ThemeSemantics.accent),
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1400,7 +1397,7 @@ private fun PlayerSurface(
                             }.getOrNull()
                     }
                     UpNextCard(
-                        title = nextOnline?.episodeTitle ?: ne.title,
+                        title = nextOnline?.episodeTitle ?: MediaTitle.parse(ne.title).let { it.episodeLine() ?: it.name },
                         thumbUrl = nextOnline?.episodeThumb,
                         overview = nextOnline?.episodeOverview,
                         secondsLeft = (remaining / 1000 + 1).toInt(),
@@ -1409,32 +1406,64 @@ private fun PlayerSurface(
                             remote.focusSurface()
                             upNextCancelled = true
                         },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(ThemeSpec.Space.xl),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(ThemeSpec.Space.xl).deckRise(0),
                     )
                 }
             }
 
-            activeSkip?.takeIf { remote.seekTarget == null && remote.deck.value == PlayerControlState.HIDDEN }?.let { seg ->
-                Row(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(ThemeSpec.Space.xl)
-                        .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill), heavy = true, elevation = 18.dp)
-                        .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-                ) {
-                    PlayerGlyphIcon(PlayerGlyph.PLAY, ThemeSemantics.accentBright, 18.dp)
-                    Text(
-                        seg.kind.label,
-                        fontSize = ThemeSpec.Type.meta,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PlayerChrome.ink,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                    Text("OK", fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, fontFamily = ThemeSpec.Font.mono, maxLines = 1)
+            // OK belongs to the Up Next card, the still-watching question and the error card while one is up.
+            val skipShown =
+                remote.seekTarget == null && remote.deck.value == PlayerControlState.HIDDEN &&
+                    !cardUp && !endUp && passOutLeft == null && playbackError == null
+            val skip = activeSkip?.takeIf { skipShown }
+            // The pill keeps its label while it leaves.
+            val lastSkip = remember { mutableStateOf(skip) }
+            if (skip != null) lastSkip.value = skip
+            AnimatedVisibility(
+                visible = skip != null,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(ThemeSpec.Space.xl),
+                enter = fadeIn(ThemeSpec.Motion.tweenSlow()) + slideInVertically(ThemeSpec.Motion.tweenSlow()) { it / 4 },
+                exit = fadeOut(ThemeSpec.Motion.tweenMid()),
+                label = "skipPill",
+            ) {
+                lastSkip.value?.let { seg ->
+                    Row(
+                        Modifier
+                            .playerGlass(RoundedCornerShape(ThemeSpec.Card.pill), heavy = true)
+                            .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+                    ) {
+                        PlayerGlyphIcon(PlayerGlyph.PLAY, ThemeSemantics.accentBright, 18.dp)
+                        Text(
+                            seg.kind.label,
+                            fontSize = ThemeSpec.Type.meta,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PlayerChrome.ink,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "OK",
+                            fontSize = ThemeSpec.Type.micro,
+                            color = PlayerChrome.inkDim,
+                            fontFamily = ThemeSpec.Font.mono,
+                            maxLines = 1,
+                        )
+                    }
                 }
+            }
+
+            // Entrance only: an exit would keep the shelf's focus and Back handler alive after it is dismissed.
+            if (endUp) {
+                EndShelf(
+                    picks = endPicks,
+                    onPick = onOpenTitle,
+                    // Put away during the credits, they play on; after the end there is nothing left to watch.
+                    onDismiss = { if (ended) onClosed() else endDismissed = true },
+                    onGone = { remote.focusSurface() },
+                    modifier = Modifier.align(Alignment.BottomStart).deckRise(0),
+                )
             }
 
             playbackError?.let { errText ->
@@ -1446,7 +1475,14 @@ private fun PlayerSurface(
                         retryPlayback()
                     },
                     onClose = onClosed,
-                    retryLabel = if (sessionConflict) "Stop recording and play" else "Retry",
+                    retryLabel =
+                        if (sessionConflict) {
+                            stringResource(
+                                R.string.player_stop_recording_and_play,
+                            )
+                        } else {
+                            stringResource(R.string.catalog_retry)
+                        },
                 )
             }
         }
@@ -1541,4 +1577,105 @@ private fun chaptersOf(player: Player): List<com.carteltv.tv.engine.chapters.Cha
         }
     }
     return emptyList()
+}
+
+/** What the channel slate says: a zap target or the digits being typed. */
+private data class SlateContent(
+    val number: String?,
+    val name: String?,
+    /** The viewer is still typing digits: the number carries a caret and the accent. */
+    val entering: Boolean = false,
+    val stream: com.carteltv.tv.data.xtream.XtreamClient.LiveStream? = null,
+    val slot: com.carteltv.tv.data.xtream.GuideModel.Slot? = null,
+    val upcoming: List<com.carteltv.tv.data.xtream.GuideModel.Slot> = emptyList(),
+)
+
+/**
+ * How the live overlays come and go: the channel panel slides in from its own edge, the guide settles out
+ * of a slight zoom as if pulled from the picture, and either leaves with a quick fade.
+ */
+private fun liveOverlayTransition(target: LiveOverlay?): ContentTransform {
+    val enter =
+        when (target) {
+            LiveOverlay.CHANNELS -> fadeIn(ThemeSpec.Motion.tweenSlow()) + slideInHorizontally(ThemeSpec.Motion.tweenSlow()) { -it / 10 }
+            LiveOverlay.GUIDE -> fadeIn(ThemeSpec.Motion.tweenSlow()) + scaleIn(ThemeSpec.Motion.tweenSlow(), initialScale = 1.06f)
+            null -> EnterTransition.None
+        }
+    // Both overlays fill the screen, so there is no size to animate between them.
+    return ContentTransform(enter, fadeOut(ThemeSpec.Motion.tweenFast()), sizeTransform = null)
+}
+
+/**
+ * The channel slate for a zap or a typed number: the channel number set large beside its logo, then the
+ * same stage the guide uses. Over a clean picture it is a lower third running into the foot of the screen;
+ * with the deck up ([lowerThird] false) it folds to a card in the top corner, clear of the controls.
+ * A new number rolls up into place, the way a mechanical counter turns.
+ */
+@Composable
+private fun ChannelSlate(
+    content: SlateContent,
+    lowerThird: Boolean,
+) {
+    val (number, name, entering, stream, slot, upcoming) = content
+    val now = remember(content.stream, slot) { System.currentTimeMillis() }
+    val frame =
+        if (lowerThird) {
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to PlayerChrome.floor.copy(alpha = 0.72f),
+                        1f to PlayerChrome.floor.copy(alpha = 0.94f),
+                    ),
+                ).padding(start = ThemeSpec.Safe.horizontal, end = ThemeSpec.Safe.horizontal, top = 72.dp, bottom = ThemeSpec.Safe.vertical)
+        } else {
+            Modifier
+                .padding(horizontal = ThemeSpec.Safe.horizontal, vertical = ThemeSpec.Safe.vertical)
+                .widthIn(min = 280.dp, max = 520.dp)
+                .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true)
+                .padding(horizontal = ThemeSpec.Space.xl, vertical = ThemeSpec.Space.lg)
+        }
+    Row(
+        frame,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xl),
+    ) {
+        stream?.let {
+            com.carteltv.tv.ui.live
+                .ChannelLogo(it, if (lowerThird) 80.dp else 56.dp)
+        }
+        if (number != null) {
+            AnimatedContent(
+                targetState = number,
+                transitionSpec = {
+                    (slideInVertically(ThemeSpec.Motion.tweenMid()) { it / 2 } + fadeIn(ThemeSpec.Motion.tweenMid())) togetherWith
+                        (slideOutVertically(ThemeSpec.Motion.tweenFast()) { -it / 2 } + fadeOut(ThemeSpec.Motion.tweenFast())) using
+                        SizeTransform(clip = true)
+                },
+                label = "slateNumber",
+            ) { shown ->
+                Text(
+                    if (entering) "$shown▍" else shown,
+                    fontSize = ThemeSpec.Type.display * 1.5f,
+                    fontWeight = FontWeight.Bold,
+                    color = if (entering) ThemeSemantics.accentBright else PlayerChrome.ink,
+                    style = PlayerTabular,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (name != null) {
+            StageCopy(
+                title = slot?.title ?: name,
+                slot = slot,
+                now = now,
+                inks = StageInks.picture,
+                modifier = Modifier.weight(1f, fill = lowerThird),
+                caption = name.takeIf { slot != null },
+                channelName = stream?.name,
+            )
+        }
+        if (lowerThird) UpNext(upcoming, StageInks.picture, Modifier.width(230.dp))
+    }
 }

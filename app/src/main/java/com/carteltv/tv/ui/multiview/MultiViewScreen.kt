@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -29,10 +28,11 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -43,6 +43,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.LiveChannels
@@ -56,8 +57,9 @@ import com.carteltv.tv.ui.components.FilterChip
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.clickableTv
+import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.entryFocus
+import com.carteltv.tv.ui.components.swallowTaps
 import com.carteltv.tv.ui.live.ChannelLogo
 import com.carteltv.tv.ui.player.AudioFocusHandoff
 import com.carteltv.tv.ui.player.BufferingPill
@@ -70,6 +72,7 @@ import com.carteltv.tv.ui.player.cartelLiveMediaItem
 import com.carteltv.tv.ui.player.neighbourChannel
 import com.carteltv.tv.ui.player.providerDataSource
 import com.carteltv.tv.ui.theme.*
+import com.carteltv.tv.ui.theme.glassPane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -198,14 +201,14 @@ fun MultiViewScreen(
             horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(2 to "2 tiles", 3 to "3 tiles", 4 to "4 tiles").forEach { (n, label) ->
-                FilterChip(label, cells == n) { cells = n }
+            listOf(2, 3, 4).forEach { n ->
+                FilterChip(stringResource(R.string.multiview_tiles, n), cells == n) { cells = n }
             }
-            FilterChip("Save", false) { savePrompt = true }
-            FilterChip("Load", false) { showLoadMenu = true }
+            FilterChip(stringResource(R.string.common_save), false) { savePrompt = true }
+            FilterChip(stringResource(R.string.multiview_load), false) { showLoadMenu = true }
             Spacer(Modifier.weight(1f))
             Text(
-                "Audio plays from the highlighted tile",
+                stringResource(R.string.multiview_audio_hint),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
@@ -282,7 +285,7 @@ fun MultiViewScreen(
                                     }
                                 } else {
                                     Text(
-                                        "Press OK to add a channel",
+                                        stringResource(R.string.multiview_add_hint),
                                         fontSize = ThemeSpec.Type.body,
                                         color = ThemeSemantics.textSecondary,
                                         modifier = Modifier.align(Alignment.Center),
@@ -305,7 +308,7 @@ fun MultiViewScreen(
     val player = shownPlayer
     if (slot != null && player != null) {
         val channelTitle = GuideModel.displayName(slot.title)
-        ReportNowPlaying(player, channelTitle, "Live")
+        ReportNowPlaying(player, channelTitle, stringResource(R.string.home_live))
         // The audio tile also answers the system's media keys: one session, rebuilt as focus
         // moves to another tile. A remote stop pauses the whole screen, exactly as its own
         // play key does; the live item already advertises no seeking.
@@ -344,20 +347,22 @@ fun MultiViewScreen(
 
     if (showLoadMenu) {
         // Asked for once. From composition proper, every recomposition behind the dialog would file a new one.
+        val menuContext = LocalContext.current
+        val resources = LocalResources.current
         LaunchedEffect(showLoadMenu) {
             val saved = AppPreferences.multiViewLayouts(AppPreferences.activeProviderId)
             TvDialogs.menu(
-                "Saved layouts",
-                saved.map { it.name } + if (saved.isNotEmpty()) listOf("Delete…") else emptyList(),
-                cancelLabel = "Back",
+                resources.getString(R.string.multiview_saved_layouts),
+                saved.map { it.name } + if (saved.isNotEmpty()) listOf(resources.getString(R.string.multiview_delete)) else emptyList(),
+                cancelLabel = resources.getString(R.string.common_back),
                 onCancel = { showLoadMenu = false },
             ) { i ->
                 if (saved.isEmpty() || i == saved.size) {
                     if (saved.isNotEmpty()) {
                         TvDialogs.menu(
-                            "Select a layout to delete",
+                            resources.getString(R.string.multiview_select_delete),
                             saved.map { it.name },
-                            cancelLabel = "Back",
+                            cancelLabel = resources.getString(R.string.common_back),
                             onCancel = {},
                         ) { j -> AppPreferences.deleteMultiViewLayout(AppPreferences.activeProviderId, saved[j].name) }
                     }
@@ -525,7 +530,7 @@ private fun TileFailure(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                "This channel can't be played. Press OK to retry.",
+                stringResource(R.string.multiview_failed),
                 fontSize = ThemeSpec.Type.body,
                 color = ThemeSemantics.textEmphatic,
                 textAlign = TextAlign.Center,
@@ -534,7 +539,7 @@ private fun TileFailure(
             Spacer(Modifier.height(ThemeSpec.Space.md))
             // The tile is the button, so the chip borrows the tile's focus: the deck's surface, ring and lift.
             Text(
-                "Retry",
+                stringResource(R.string.catalog_retry),
                 fontSize = ThemeSpec.Type.meta,
                 fontWeight = FontWeight.Bold,
                 color = ThemeSemantics.textEmphatic,
@@ -584,16 +589,15 @@ private fun ChannelPicker(
                 } else {
                     false
                 }
-            }.clickableTv(hoverEffect = false, showHand = false) { onDismiss() },
+            }.dismissScrim { onDismiss() },
         contentAlignment = Alignment.Center,
     ) {
         Column(
             Modifier
                 .fillMaxWidth(0.7f)
                 .fillMaxHeight(0.85f)
-                .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                .background(ThemeSemantics.surfaceRest)
-                .clickableTv(hoverEffect = false, showHand = false) { }
+                .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                .swallowTaps()
                 .padding(ThemeSpec.Space.cozy),
         ) {
             Text(
@@ -653,10 +657,12 @@ private fun SaveNameDialog(
     onDismiss: () -> Unit,
 ) {
     // Asked for once, so the dialog outlives the recompositions of the screen behind it.
+    val saveContext = LocalContext.current
+    val resources = LocalResources.current
     LaunchedEffect(Unit) {
         TvDialogs.input(
-            "Save layout",
-            message = "Enter a name for this layout.",
+            resources.getString(R.string.multiview_save_layout),
+            message = resources.getString(R.string.multiview_name_layout),
             onCancel = onDismiss,
         ) { name -> if (name.isBlank()) onDismiss() else onName(name.trim()) }
     }

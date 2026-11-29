@@ -20,16 +20,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.trakt.TraktClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -54,11 +47,6 @@ object EpisodeAlertScheduler {
     private const val ACTION_SCAN = "com.carteltv.tv.alert.SCAN_EPISODES"
     private const val REQUEST_CODE = 0xE91
     private const val WORK_NAME = "carteltv_episode_scan"
-
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.json
-
-    @Serializable
-    data class AiringEpisode(val show: String, val season: Int, val episode: Int, val title: String = "")
 
     /**
      * Schedules the daily scan as unique periodic work (survives reboot, Doze and process death).
@@ -91,6 +79,8 @@ object EpisodeAlertScheduler {
 
     class EpisodeScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
         override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+            // The same daily wake books the coming games of teams set to record.
+            com.carteltv.tv.recording.GameRecordings.sync(applicationContext)
             // A failed scan backs off and retries a few times today instead of waiting a full day.
             if (scanOnce(applicationContext) || runAttemptCount >= MAX_ATTEMPTS) Result.success() else Result.retry()
         }
@@ -107,24 +97,12 @@ object EpisodeAlertScheduler {
 
             val today = LocalDate.now()
             val start = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val trakt = TraktClient(clientId, token, AppPreferences.traktClientSecret)
             val raw = runCatching {
-                com.carteltv.tv.data.trakt.TraktClient(clientId, token, AppPreferences.traktClientSecret)
-                    .getBlocking("/calendars/my/shows/$start/7")
+                trakt.getBlocking("/calendars/my/shows/$start/7")
             }.getOrNull() ?: return false
 
-            val episodes = runCatching {
-                json.parseToJsonElement(raw).jsonArray.mapNotNull { el ->
-                    val o = el.jsonObject
-                    val show = o["show"]?.jsonObject ?: return@mapNotNull null
-                    val ep = o["episode"]?.jsonObject ?: return@mapNotNull null
-                    AiringEpisode(
-                        show = show["title"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                        season = ep["season"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
-                        episode = ep["number"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
-                        title = ep["title"]?.jsonPrimitive?.content ?: "",
-                    )
-                }
-            }.getOrDefault(emptyList())
+            val episodes = trakt.parseCalendar(raw)
 
             if (episodes.isEmpty()) return true
 
@@ -146,7 +124,7 @@ object EpisodeAlertScheduler {
         }
     }
 
-    private fun notifyDigest(ctx: Context, byShow: List<Pair<String, List<AiringEpisode>>>) {
+    private fun notifyDigest(ctx: Context, byShow: List<Pair<String, List<TraktClient.CalendarEpisode>>>) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(

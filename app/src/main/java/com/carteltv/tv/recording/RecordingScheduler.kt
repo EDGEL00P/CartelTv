@@ -10,7 +10,6 @@ import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.engine.stability.SecretVault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Scheduled recordings: persisted (SecretVault-encrypted), triggered by exact
@@ -32,6 +31,9 @@ object RecordingScheduler {
         val padBeforeMs: Long = 0L,
         /** DVR padding: capture runs this much past the program end. */
         val padAfterMs: Long = 0L,
+        /** The league and scoreboard name of the game being recorded; null for an ordinary programme. */
+        val feed: String? = null,
+        val game: String? = null,
     )
 
     /** Alarm time: program start pulled forward by the before-padding. */
@@ -47,12 +49,12 @@ object RecordingScheduler {
     // and TriggerReceiver (main) would otherwise lose one side's update.
     private val ledgerLock = Any()
 
-    fun all(ctx: Context): List<Job> =
+    fun all(): List<Job> =
         SecretVault.decrypt(AppPreferences.scheduledJobsRaw)?.let { raw ->
             runCatching { json.decodeFromString<List<Job>>(raw) }.getOrDefault(emptyList())
         } ?: emptyList()
 
-    private fun write(ctx: Context, jobs: List<Job>) {
+    private fun write(jobs: List<Job>) {
         // Encrypt may fail (null): skip the write rather than blank the ledger.
         val cipher = SecretVault.encrypt(json.encodeToString(jobs)) ?: return
         AppPreferences.scheduledJobsRaw = cipher
@@ -85,20 +87,19 @@ object RecordingScheduler {
         )
     }
 
-    @Suppress("SameParameterValue")
+    /** Schedules a capture to device storage, padded by the user's DVR padding preferences. */
     fun schedule(
         ctx: Context, title: String, url: String, startMs: Long, durationMs: Long,
-        maxBytes: Long = 0L, dest: String? = null,
-        padBeforeMs: Long = AppPreferences.recPadBeforeMin * 60_000L,
-        padAfterMs: Long = AppPreferences.recPadAfterMin * 60_000L,
+        feed: String? = null, game: String? = null,
     ): Job {
         val job = Job(
             id = "sched_${System.currentTimeMillis()}",
             title = title, url = url, startMs = startMs, durationMs = durationMs,
-            maxBytes = maxBytes, dest = dest,
-            padBeforeMs = padBeforeMs.coerceAtLeast(0L), padAfterMs = padAfterMs.coerceAtLeast(0L),
+            padBeforeMs = (AppPreferences.recPadBeforeMin * 60_000L).coerceAtLeast(0L),
+            padAfterMs = (AppPreferences.recPadAfterMin * 60_000L).coerceAtLeast(0L),
+            feed = feed, game = game,
         )
-        synchronized(ledgerLock) { write(ctx, all(ctx).toMutableList().apply { add(job) }) }
+        synchronized(ledgerLock) { write(all() + job) }
 
         val am = alarmManager(ctx)
         arm(am, armTime(job), pi(ctx, job))
@@ -106,10 +107,10 @@ object RecordingScheduler {
     }
 
     fun cancel(ctx: Context, jobId: String): Boolean = synchronized(ledgerLock) {
-        val jobs = all(ctx)
+        val jobs = all()
         val victim = jobs.firstOrNull { it.id == jobId } ?: return false
         alarmManager(ctx).cancel(pi(ctx, victim))
-        write(ctx, jobs.filterNot { it.id == jobId })
+        write(jobs.filterNot { it.id == jobId })
         return true
     }
 
@@ -117,12 +118,12 @@ object RecordingScheduler {
      *  otherwise a refused foreground start (API 31+ cold start) silently loses the recording. */
     fun dueNow(ctx: Context): List<Job> {
         val now = System.currentTimeMillis()
-        return all(ctx).filter { armTime(it) <= now }
+        return all().filter { armTime(it) <= now }
     }
 
     /** Drop a fired job from the ledger. Call only after its start was accepted. */
     fun prune(ctx: Context, job: Job) = synchronized(ledgerLock) {
-        write(ctx, all(ctx).filterNot { it.id == job.id })
+        write(all().filterNot { it.id == job.id })
     }
 
     /** A start was refused: retry shortly instead of dropping or replaying immediately. */
@@ -134,7 +135,7 @@ object RecordingScheduler {
     fun rearmAll(ctx: Context) {
         val am = alarmManager(ctx)
         val now = System.currentTimeMillis()
-        all(ctx).filter { armTime(it) > now }.forEach { job ->
+        all().filter { armTime(it) > now }.forEach { job ->
             arm(am, armTime(job), pi(ctx, job))
         }
     }
@@ -147,7 +148,7 @@ object RecordingScheduler {
             val appCtx = ctx.applicationContext
             // Background starts can be refused on Android 12+; retry shortly and keep the job queued if so.
             try {
-                RecordingService.start(appCtx, job.url, job.title, captureDuration(job), job.maxBytes, job.dest)
+                RecordingService.start(appCtx, job)
             } catch (_: IllegalStateException) {
                 runCatching { retrySoon(appCtx, job) }
                 return

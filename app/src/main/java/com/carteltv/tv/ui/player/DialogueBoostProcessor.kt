@@ -10,11 +10,11 @@
 
 package com.carteltv.tv.ui.player
 
+import com.carteltv.tv.R
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.C
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -30,8 +30,9 @@ object DialogueBoost {
     private val STEREO_BAND_DB = floatArrayOf(0f, 1.5f, 3f, 4.5f)
     private val STEREO_WET = floatArrayOf(0f, 0.5f, 0.6f, 0.7f)
 
-    fun levelName(level: Int): String = when (level) {
-        0 -> "Off"; 1 -> "Subtle"; 2 -> "Medium"; 3 -> "Strong"; else -> "Off"
+    @androidx.annotation.StringRes
+    fun levelName(level: Int): Int = when (level) {
+        1 -> R.string.player_boost_subtle; 2 -> R.string.player_boost_medium; 3 -> R.string.player_boost_strong; else -> R.string.player_boost_off
     }
 
     fun centerGain(level: Int): Float =

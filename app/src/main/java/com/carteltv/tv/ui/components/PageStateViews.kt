@@ -16,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
@@ -34,7 +36,7 @@ fun PageLoading(modifier: Modifier = Modifier) {
 /**
  * A page that could not load, or has nothing to show: one line on what happened and the one way forward.
  * The copy sits on a floating glass card with an accent glyph, so an empty or failed page reads as the same
- * material as the rest of the app; the retry button is where the remote lands, so it is never a dead end.
+ * material as the rest of the app; its button is where the remote lands, so it is never a dead end.
  */
 @Composable
 internal fun PageStateContent(
@@ -90,7 +92,7 @@ internal fun PageStateContent(
 fun PageError(
     message: String,
     modifier: Modifier = Modifier,
-    retryLabel: String = "Retry",
+    retryLabel: String = stringResource(R.string.catalog_retry),
     onRetry: () -> Unit,
 ) {
     PageStateContent(title = message, modifier = modifier, retryLabel = retryLabel, onRetry = onRetry)

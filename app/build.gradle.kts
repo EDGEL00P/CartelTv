@@ -77,6 +77,15 @@ composeCompiler {
     includeComposeMappingFile = false
 }
 
+// Local speed-up: -Pcarteltv.abi=arm64-v8a builds one ABI, only when every requested task is a debug one.
+val allAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+val debugOnly = gradle.startParameter.taskNames.let { args ->
+    // Options and the value of --tests are not task names.
+    val tasks = args.filterIndexed { i, arg -> !arg.startsWith("-") && args.getOrNull(i - 1) != "--tests" }
+    tasks.isNotEmpty() && tasks.all { it.contains("Debug") || it.endsWith("installGranted") }
+}
+val buildAbis = providers.gradleProperty("carteltv.abi").orNull?.takeIf { debugOnly }?.let { listOf(it) } ?: allAbis
+
 android {
     namespace = "com.carteltv.tv"
     compileSdk {
@@ -96,7 +105,7 @@ android {
         // Universal coverage: arm64 (Shield/modern boxes), armeabi-v7a (Fire TV sticks and
         // 32-bit generic boxes), x86/x86_64 (emulators and x86 TVs). The decoder AARs already
         // ship all four ABIs; splits below emit per-arch APKs plus one universal APK.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
+        ndk { abiFilters += buildAbis }
         externalNativeBuild {
             cmake {
                 arguments += "-DDOVI_ENABLE_LIBDOVI=ON"
@@ -111,7 +120,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            include(*buildAbis.toTypedArray())
             isUniversalApk = true
         }
     }
@@ -134,6 +143,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            externalNativeBuild { cmake { arguments += "-DDOVI_REQUIRE_ARM64_LIBDOVI=ON" } }
         }
     }
 
@@ -234,6 +244,8 @@ tasks.register<Exec>("installGranted") {
 }
 
 dependencies {
+    implementation(project(":core:common"))
+    implementation(project(":core:network"))
     implementation(platform(libs.compose.bom))
     implementation(libs.bundles.compose)
     implementation(libs.bundles.coil)
@@ -267,6 +279,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     // SMB recording targets (com.hierynomus classes). Pinned; sole new dependency of the pass.
     implementation(libs.smbj)
+    // ADB protocol client for the Cleaner's loopback shell (force-stop, cache trim, file delete). Pinned.
+    implementation(libs.dadb)
     // Telegram MTProto (tdlib-android core). Pinned.
     implementation(libs.tdlib.android.core)
     // Offline voice STT (Vosk). Pinned; Apache 2.0. Adds JNA 5.18.1 transitively per its POM.

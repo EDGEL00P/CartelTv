@@ -1,11 +1,16 @@
 package com.carteltv.tv.data.provider
 
-import kotlinx.serialization.Serializable
 import com.carteltv.tv.data.preferences.Credentials
+import kotlinx.serialization.Serializable
 
 /** How a provider is reached. [host] is the server (Xtream), the playlist link (M3U) or the portal link (Stalker). */
-enum class ProviderType(val label: String) {
-    XTREAM("Xtream Codes"), M3U("M3U Playlist"), STALKER("Stalker Portal");
+enum class ProviderType(
+    val label: String,
+) {
+    XTREAM("Xtream Codes"),
+    M3U("M3U Playlist"),
+    STALKER("Stalker Portal"),
+    ;
 
     companion object {
         fun of(raw: String): ProviderType = entries.firstOrNull { it.name.equals(raw, true) } ?: XTREAM
@@ -33,13 +38,23 @@ data class Provider(
     val kind: ProviderType get() = ProviderType.of(type)
 
     companion object {
-        fun newId(): String = java.util.UUID.randomUUID().toString().take(8)
+        fun newId(): String =
+            java.util.UUID
+                .randomUUID()
+                .toString()
+                .take(8)
 
-        fun of(c: Credentials, name: String = hostLabel(c.host)): Provider =
-            Provider(newId(), name, c.host, c.user, c.pass)
+        fun of(
+            c: Credentials,
+            name: String = hostLabel(c.host),
+        ): Provider = Provider(newId(), name, c.host, c.user, c.pass)
 
         fun hostLabel(host: String): String =
-            host.substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { host }
+            host
+                .substringAfter("://")
+                .substringBefore('/')
+                .substringBefore(':')
+                .ifBlank { host }
     }
 }
 
@@ -60,16 +75,40 @@ data class ProviderHealth(
     val formats: List<String>? = null,
 ) {
     val isWarning: Boolean get() = status != null && !status.equals("Active", true)
-    val daysLeft: Int get() = if (expiryMs <= 0L) Int.MAX_VALUE else ((expiryMs - System.currentTimeMillis() + 86_399_999L) / 86_400_000L).toInt()
+    val daysLeft: Int get() =
+        if (expiryMs <=
+            0L
+        ) {
+            Int.MAX_VALUE
+        } else {
+            ((expiryMs - System.currentTimeMillis() + 86_399_999L) / 86_400_000L).toInt()
+        }
 }
 
 /** What the login screen is working on: a provider being edited, or a new one being added. */
 object ProviderEdit {
     @Volatile var targetId: String? = null
-    @Volatile var adding: Boolean = false
-    @Volatile var newType: ProviderType = ProviderType.XTREAM
 
-    fun edit(id: String) { targetId = id; adding = false }
-    fun add(type: ProviderType = ProviderType.XTREAM) { targetId = null; adding = true; newType = type }
-    fun clear() { targetId = null; adding = false; newType = ProviderType.XTREAM }
+    @Volatile var adding: Boolean = false
+
+    /** null means the caller has not picked a source; the login screen shows its picker step. */
+    @Volatile var newType: ProviderType? = null
+
+    fun edit(id: String) {
+        targetId = id
+        adding = false
+        newType = null
+    }
+
+    fun add(type: ProviderType? = null) {
+        targetId = null
+        adding = true
+        newType = type
+    }
+
+    fun clear() {
+        targetId = null
+        adding = false
+        newType = null
+    }
 }

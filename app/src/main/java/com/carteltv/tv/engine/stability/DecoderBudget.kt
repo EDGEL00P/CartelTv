@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
-import android.os.Build
 import android.os.StatFs
 import android.util.Log
 import androidx.annotation.OptIn

@@ -23,9 +23,14 @@ android {
     targetProjectPath = ":app"
 
     // The app's release type is signed outside Gradle, so the generated benchmark types need an installable key.
+    // The :core libraries only publish debug and release.
     buildTypes {
-        create("benchmarkRelease") { signingConfig = signingConfigs.getByName("debug") }
-        create("nonMinifiedRelease") { signingConfig = signingConfigs.getByName("debug") }
+        for (name in listOf("benchmarkRelease", "nonMinifiedRelease")) {
+            create(name) {
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += "release"
+            }
+        }
     }
 }
 

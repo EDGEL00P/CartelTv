@@ -5,7 +5,6 @@ import com.carteltv.tv.data.provider.Provider
 import com.carteltv.tv.data.provider.ProviderEdit
 import com.carteltv.tv.data.provider.ProviderHealth
 import com.carteltv.tv.data.provider.ProviderType
-import com.carteltv.tv.data.provider.StreamCredentials
 import com.carteltv.tv.data.xtream.ChannelGroupConfig
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.engine.stability.SecretVault

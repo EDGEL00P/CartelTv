@@ -1,76 +1,68 @@
 package com.carteltv.tv.ui.player
-import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.Player
-import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
-import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.live.hhmm
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusScaleState
-import kotlinx.coroutines.delay
 
-/** The deck leaves itself on screen for this long after the last key. */
+/**
+ * The audio or subtitle tracks of what is playing. With [timing], the panel offers a row that swaps
+ * it for the timing strip, so the correction is made with the picture in view. With [online], the
+ * subtitle panel offers a search for subtitles the stream does not carry.
+ */
 @Composable
 internal fun TrackPickerOverlay(
     player: ExoPlayer,
     trackType: TrackType,
     onDismiss: () -> Unit,
+    timing: PlayerTiming? = null,
+    online: PlayerOnlineSubtitles? = null,
 ) {
+    var adjusting by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    BackHandler { if (finding) finding = false else onDismiss() }
+    if (adjusting && timing != null) {
+        TimingBar(trackType, timing.ms(trackType)) { timing.set(trackType, it, player) }
+        return
+    }
     val focus = remember { FocusRequester() }
     val listState = rememberLazyGridState()
 
@@ -87,7 +79,8 @@ internal fun TrackPickerOverlay(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    val options = remember(currentTracks, trackType) { getTrackList(currentTracks, trackType) }
+    val pickerCtx = androidx.compose.ui.platform.LocalContext.current
+    val options = remember(currentTracks, trackType) { getTrackList(pickerCtx, currentTracks, trackType, pickerCtx::getString) }
     val focusIdx = options.indexOfFirst { it.isSelected }.coerceAtLeast(0)
     val available = options.count { !it.isOff }
     val recommended =
@@ -100,9 +93,12 @@ internal fun TrackPickerOverlay(
                     .language,
             )
         }
+    val search = online?.takeIf { trackType == TrackType.SUBTITLE && it.offered }
+    val timed = timing?.takeIf { available > 0 && it.offers(trackType) }
 
-    BackHandler { onDismiss() }
-    LaunchedEffect(Unit) {
+    // Also when the online page hands the panel back.
+    LaunchedEffect(finding) {
+        if (finding) return@LaunchedEffect
         if (focusIdx > 0 && focusIdx < options.size) listState.scrollToItem(focusIdx)
         suspendRunCatching { focus.awaitFocus() }
     }
@@ -119,94 +115,206 @@ internal fun TrackPickerOverlay(
                 .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true)
                 .padding(ThemeSpec.Space.lg),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                PlayerGlyphIcon(
-                    if (trackType ==
-                        TrackType.AUDIO
-                    ) {
-                        PlayerGlyph.VOICE
-                    } else {
-                        PlayerGlyph.SUBS
-                    },
-                    ThemeSemantics.accentBright,
-                    22.dp,
-                )
-                Text(
-                    if (trackType == TrackType.AUDIO) "Audio tracks" else "Subtitles",
-                    fontSize = ThemeSpec.Type.title,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = ThemeSpec.Font.broadcast,
-                    color = PlayerChrome.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    if (available == 0) "NONE" else "$available",
-                    fontSize = ThemeSpec.Type.micro,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = ThemeSpec.Font.mono,
-                    color = PlayerChrome.inkDim,
-                    modifier = Modifier.playerWell(false, CircleShape).padding(horizontal = ThemeSpec.Space.md, vertical = 3.dp),
-                    maxLines = 1,
-                )
-            }
-            Text(
-                if (available == 0) "No options in this stream." else "Press OK to select.",
-                fontSize = ThemeSpec.Type.label,
-                color = PlayerChrome.inkDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ThemeSpec.Space.cozy))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(PlayerChrome.hairline))
-            Spacer(Modifier.height(ThemeSpec.Space.sm))
-
-            if (available == 0) {
-                Text(
-                    if (trackType == TrackType.SUBTITLE) {
-                        "No subtitle tracks were found in this stream."
-                    } else {
-                        "No audio tracks were found in this stream."
-                    },
-                    fontSize = ThemeSpec.Type.meta,
-                    color = PlayerChrome.inkMuted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (finding && search != null) {
+                OnlineSubtitleList(search, player, onDismiss)
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(1),
-                    state = listState,
-                    // Only the list flexes, so the header and footer stay on-screen and the grid scrolls within.
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-                ) {
-                    itemsIndexed(
-                        options,
-                        key = { _, track -> "${track.groupIndex}_${track.trackIndex}_${track.isOff}" },
-                        contentType = { _, _ -> "track" },
-                    ) { idx, track ->
-                        TrackRowItem(
-                            track = track,
-                            focus = focus,
-                            focusHere = idx == focusIdx,
-                            recommended = track == recommended,
-                            onClick = {
-                                selectTrack(player, trackType, track)
-                                onDismiss()
-                            },
-                        )
+                TrackList(
+                    trackType = trackType,
+                    options = options,
+                    listState = listState,
+                    focus = focus,
+                    recommended = recommended,
+                    onPicked = { track ->
+                        if (trackType == TrackType.SUBTITLE) online?.chosen(currentTracks, track)
+                        selectTrack(player, trackType, track)
+                        onDismiss()
+                    },
+                )
+                if (search != null || timed != null) {
+                    Spacer(Modifier.height(ThemeSpec.Space.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
+                        if (search != null) {
+                            PickerActionRow(
+                                PlayerGlyph.SEARCH,
+                                stringResource(R.string.player_find_subtitles_online),
+                                stringResource(R.string.player_find_subtitles_online_detail),
+                                // With no tracks to list, this row is where the panel's focus starts.
+                                modifier = Modifier.weight(1f).then(if (available == 0) Modifier.focusRequester(focus) else Modifier),
+                            ) { finding = true }
+                        }
+                        if (timed != null) TimingRow(trackType, timed.ms(trackType), Modifier.weight(1f)) { adjusting = true }
                     }
                 }
             }
             Spacer(Modifier.height(ThemeSpec.Space.cozy))
             Text(
-                "Press Back to close.",
+                stringResource(if (finding) R.string.player_press_back_for_tracks else R.string.player_press_back_to_close),
                 fontSize = ThemeSpec.Type.label,
                 color = PlayerChrome.inkDim,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The panel's own page: its header, then the tracks or the line that says there are none. */
+@Composable
+private fun ColumnScope.TrackList(
+    trackType: TrackType,
+    options: List<TrackRow>,
+    listState: LazyGridState,
+    focus: FocusRequester,
+    recommended: TrackRow?,
+    onPicked: (TrackRow) -> Unit,
+) {
+    val focusIdx = options.indexOfFirst { it.isSelected }.coerceAtLeast(0)
+    val available = options.count { !it.isOff }
+    PickerHeader(
+        if (trackType == TrackType.AUDIO) PlayerGlyph.VOICE else PlayerGlyph.SUBS,
+        if (trackType == TrackType.AUDIO) stringResource(R.string.player_audio_tracks) else stringResource(R.string.player_subtitles),
+        if (available == 0) stringResource(R.string.player_none) else "$available",
+        if (available ==
+            0
+        ) {
+            stringResource(R.string.player_no_options_in_this_stream)
+        } else {
+            stringResource(R.string.player_press_ok_to_select)
+        },
+    )
+    if (available == 0) {
+        Text(
+            if (trackType == TrackType.SUBTITLE) {
+                stringResource(R.string.player_no_subtitle_tracks_were_found_in)
+            } else {
+                stringResource(R.string.player_no_audio_tracks_were_found_in)
+            },
+            fontSize = ThemeSpec.Type.meta,
+            color = PlayerChrome.inkMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(1),
+        state = listState,
+        // Only the list flexes, so the header and footer stay on-screen and the grid scrolls within.
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+    ) {
+        itemsIndexed(
+            options,
+            key = { _, track -> "${track.groupIndex}_${track.trackIndex}_${track.isOff}" },
+            contentType = { _, _ -> "track" },
+        ) { idx, track ->
+            TrackRowItem(
+                track = track,
+                focus = focus,
+                focusHere = idx == focusIdx,
+                recommended = track == recommended,
+                onClick = { onPicked(track) },
+            )
+        }
+    }
+}
+
+/** A picker panel's top: its mark and name, a count where there is one, and a line of guidance. */
+@Composable
+internal fun PickerHeader(
+    glyph: PlayerGlyph,
+    title: String,
+    count: String?,
+    hint: String,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
+        PlayerGlyphIcon(glyph, ThemeSemantics.accentBright, 22.dp)
+        Text(
+            title,
+            fontSize = ThemeSpec.Type.title,
+            fontWeight = FontWeight.Bold,
+            fontFamily = ThemeSpec.Font.broadcast,
+            color = PlayerChrome.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (count != null) {
+            Text(
+                count,
+                fontSize = ThemeSpec.Type.micro,
+                fontWeight = FontWeight.Bold,
+                fontFamily = ThemeSpec.Font.mono,
+                color = PlayerChrome.inkDim,
+                modifier = Modifier.playerWell(false, CircleShape).padding(horizontal = ThemeSpec.Space.md, vertical = 3.dp),
+                maxLines = 1,
+            )
+        }
+    }
+    Text(
+        hint,
+        fontSize = ThemeSpec.Type.label,
+        color = PlayerChrome.inkDim,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(ThemeSpec.Space.cozy))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(PlayerChrome.hairline))
+    Spacer(Modifier.height(ThemeSpec.Space.sm))
+}
+
+/** A row under a picker's list that opens something of its own; [value] is what that thing is set to now. */
+@Composable
+internal fun PickerActionRow(
+    glyph: PlayerGlyph,
+    title: String,
+    detail: String,
+    value: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
+    val content = if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink
+    Row(
+        modifier
+            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
+            .clip(shape)
+            .background(if (focused) PlayerChrome.focusFill else PlayerChrome.well)
+            .border(1.dp, if (focused) PlayerChrome.focusFill else PlayerChrome.hairline, shape)
+            .clickableNoIndication(interaction) { onClick() }
+            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
+    ) {
+        PlayerGlyphIcon(glyph, if (focused) content else ThemeSemantics.accentBright, 20.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = ThemeSpec.Type.meta,
+                fontWeight = FontWeight.Medium,
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                detail,
+                fontSize = ThemeSpec.Type.label,
+                color = if (focused) content.copy(alpha = 0.72f) else PlayerChrome.inkDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (value != null) {
+            Text(
+                value,
+                fontSize = ThemeSpec.Type.meta,
+                fontWeight = FontWeight.Bold,
+                style = PlayerTabular,
+                color = if (focused) content else ThemeSemantics.accentBright,
+                maxLines = 1,
             )
         }
     }
@@ -279,7 +387,15 @@ internal fun TrackRowItem(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        (if (recommended && !track.isSelected) listOf("BEST MATCH") else emptyList()).plus(track.badges).forEach { badge ->
+        (
+            if (recommended &&
+                !track.isSelected
+            ) {
+                listOf(stringResource(R.string.player_best_match))
+            } else {
+                emptyList()
+            }
+        ).plus(track.badges).forEach { badge ->
             Text(
                 badge,
                 fontSize = ThemeSpec.Type.micro,
@@ -299,15 +415,17 @@ internal fun TrackRowItem(
 }
 
 internal fun getTrackList(
+    context: Context,
     tracks: Tracks,
     type: TrackType,
+    text: (Int) -> String,
 ): List<TrackRow> {
     val mediaType = if (type == TrackType.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
     val found = mutableListOf<TrackRow>()
     tracks.groups.forEachIndexed { groupIdx, group ->
         if (group.type != mediaType) return@forEachIndexed
         for (trackIdx in 0 until group.length) {
-            val info = describeTrack(group.getTrackFormat(trackIdx), type)
+            val info = describeTrack(context, group.getTrackFormat(trackIdx), type)
             found +=
                 TrackRow(
                     title = info.title,
@@ -327,7 +445,18 @@ internal fun getTrackList(
             tracks.groups.none { g ->
                 g.type == mediaType && (0 until g.length).any { g.isTrackSelected(it) }
             }
-        rows.add(0, TrackRow("Off", "Turn subtitles off", emptyList(), isDisabled, -1, -1, isOff = true))
+        rows.add(
+            0,
+            TrackRow(
+                text(R.string.settings_off_2),
+                text(R.string.player_turn_subtitles_off),
+                emptyList(),
+                isDisabled,
+                -1,
+                -1,
+                isOff = true,
+            ),
+        )
     }
     return rows
 }
@@ -361,6 +490,7 @@ internal fun selectTrack(
     player.trackSelectionParameters =
         player.trackSelectionParameters
             .buildUpon()
-            .addOverride(override)
+            .setOverrideForType(override)
             .build()
 }
+

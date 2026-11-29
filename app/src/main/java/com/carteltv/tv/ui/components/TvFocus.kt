@@ -20,6 +20,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import com.carteltv.tv.ui.apps.AllAppsOverlayState
+import com.carteltv.tv.ui.apps.CleanerOverlayState
+import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.nav.ShellChrome
 
 /*
@@ -156,14 +158,22 @@ object OverlayCoordinator {
     /** Bumped when a modal that held focus leaves composition; the shell restores content focus. */
     var restoreTick by mutableStateOf(0)
 
+    /** In-page modals on screen; the shell takes the top bar down while there is one. */
+    var modals by mutableStateOf(0)
+
     fun canOpenTransient(): Boolean = !locked
 
-    fun anyOpen(): Boolean = locked || AllAppsOverlayState.open || TvDialogs.current != null
+    fun anyOpen(): Boolean = locked || AllAppsOverlayState.open || CleanerOverlayState.open || TvDialogs.current != null || AppLauncher.lockedOpen != null
 
     fun closeTransient() {
         AllAppsOverlayState.hide()
+        CleanerOverlayState.hide()
+        AppLauncher.dismissLockedOpen()
     }
 }
+
+/** Live focus traps, oldest first. Only the newest holds focus in, so a prompt stacked on a modal can take it. */
+private val focusTraps = mutableListOf<Any>()
 
 /** Keeps D-pad focus inside a modal and asks the shell to restore content focus when it closes. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -171,11 +181,17 @@ object OverlayCoordinator {
 fun Modifier.trapFocus(): Modifier {
     val everFocused = remember { booleanArrayOf(false) }
     DisposableEffect(Unit) {
-        onDispose { if (everFocused[0]) OverlayCoordinator.restoreTick++ }
+        OverlayCoordinator.modals++
+        focusTraps.add(everFocused)
+        onDispose {
+            focusTraps.removeAll { it === everFocused }
+            OverlayCoordinator.modals--
+            if (everFocused[0]) OverlayCoordinator.restoreTick++
+        }
     }
     return this
         .onFocusChanged { if (it.hasFocus) everFocused[0] = true }
-        .focusProperties { onExit = { cancelFocusChange() } }
+        .focusProperties { onExit = { if (focusTraps.lastOrNull() === everFocused) cancelFocusChange() } }
         .focusGroup()
 }
 

@@ -1,5 +1,6 @@
 package com.carteltv.tv.data.espn
 
+import com.carteltv.tv.data.preferences.AppPreferences
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -60,7 +61,9 @@ object EspnDateMapper {
         else -> window(zone, offset, nowMs).date.format(DateTimeFormatter.ofPattern("EEE d", locale))
     }
 
-    /** Kickoff as a clock time in [zone], or "" when unknown. */
+    /** Kickoff as a clock time in [zone], in the viewer's 12/24-hour setting, or "" when unknown. */
     fun clock(ms: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
-        if (ms <= 0L) "" else Instant.ofEpochMilli(ms).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm", locale))
+        if (ms <= 0L) "" else Instant.ofEpochMilli(ms).atZone(zone).format(DateTimeFormatter.ofPattern(timePattern(), locale))
+
+    fun timePattern(): String = if (AppPreferences.clock24) "HH:mm" else "h:mm a"
 }

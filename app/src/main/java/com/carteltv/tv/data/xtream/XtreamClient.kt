@@ -1,11 +1,18 @@
 package com.carteltv.tv.data.xtream
 import android.util.Base64
 import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.network.HttpFailure
+import com.carteltv.tv.data.network.HttpResponseStream
+import com.carteltv.tv.data.network.HttpRetryPolicy
+import com.carteltv.tv.data.network.HttpSupport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -15,8 +22,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.decodeToSequence
 import kotlinx.serialization.json.jsonPrimitive
-import java.net.HttpURLConnection
+import kotlinx.serialization.serializer
+import java.io.BufferedInputStream
 import java.net.URL
 import java.net.URLEncoder
 
@@ -62,11 +71,69 @@ open class XtreamClient(
         extra: String = "",
     ): JsonElement =
         withContext(Dispatchers.IO) {
-            val u = URLEncoder.encode(username, "UTF-8")
-            val p = URLEncoder.encode(password, "UTF-8")
-            val raw = getText("/player_api.php?username=$u&password=$p&action=$action$extra")
-            json.parseToJsonElement(raw.ifBlank { "[]" })
+            json.parseToJsonElement(getText(apiPath(action, extra)).ifBlank { "[]" })
         }
+
+    private fun apiPath(
+        action: String,
+        extra: String,
+    ): String {
+        val u = URLEncoder.encode(username, "UTF-8")
+        val p = URLEncoder.encode(password, "UTF-8")
+        return "/player_api.php?username=$u&password=$p&action=$action$extra"
+    }
+
+    /**
+     * A list action decoded row by row as the reply streams in, keeping only rows [keep] accepts. A full
+     * provider movie list runs to tens of MB of JSON; buffering it as a String and a JsonElement tree
+     * (what [api] does) cost about three times that and exhausted the SHIELD's 192 MB heap. A reply that
+     * is not a top-level array (an error object, a wrapped list) is small and goes through [decodeList].
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    private suspend fun <T> apiList(
+        action: String,
+        extra: String,
+        row: DeserializationStrategy<T>,
+        keep: (T) -> Boolean,
+    ): List<T> =
+        withContext(Dispatchers.IO) {
+            openOk("$baseUrl${apiPath(action, extra)}").use { stream ->
+                val input = BufferedInputStream(stream.body)
+                if (skipToFirstToken(input) != '['.code) {
+                    val raw = input.readBytes().decodeToString()
+                    return@use decodeList(row, json.parseToJsonElement(raw.ifBlank { "[]" })).filter(keep)
+                }
+                json
+                    .decodeToSequence(input, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)
+                    .mapNotNull { runCatching { json.decodeFromJsonElement(row, it) }.getOrNull() }
+                    .filter(keep)
+                    .toList()
+            }
+        }
+
+    /** A streaming GET that answered 2xx; 5xx answers retry under [HttpRetryPolicy] like [getText]'s do. */
+    private suspend fun openOk(url: String): HttpResponseStream {
+        val retry = HttpRetryPolicy()
+        while (true) {
+            val stream = HttpSupport.getStream(url, connectMs = 12_000, readMs = 30_000)
+            if (stream.code in 200..299) return stream
+            stream.close()
+            val failure = HttpFailure(stream.code, "HTTP ${stream.code}")
+            delay(retry.nextDelayMs(failure) ?: throw failure)
+        }
+    }
+
+    /** Consumes whitespace and a UTF-8 BOM, leaving [input] at the first JSON token, which is returned (-1 when empty). */
+    private fun skipToFirstToken(input: BufferedInputStream): Int {
+        while (true) {
+            input.mark(1)
+            val b = input.read()
+            if (b == -1) return -1
+            if (b == 0xEF || b == 0xBB || b == 0xBF || b.toChar().isWhitespace()) continue
+            input.reset()
+            return b
+        }
+    }
 
     @Serializable data class UserInfo(
         val username: String? = null,
@@ -146,8 +213,9 @@ open class XtreamClient(
     open suspend fun liveCategories(): List<Category> = englishOnly(decodeList(api("get_live_categories")))
 
     open suspend fun liveStreams(categoryId: String? = null): List<LiveStream> =
-        decodeList<LiveStream>(api("get_live_streams", categoryId?.let { "&category_id=$it" } ?: ""))
-            .filter { keep(it.name, it.categoryId, liveBlocked()) }
+        liveBlocked().let { blocked ->
+            apiList("get_live_streams", categoryFilter(categoryId), LiveStream.serializer()) { keep(it.name, it.categoryId, blocked) }
+        }
 
     @Serializable data class EpgEntry(
         val title: String? = null,
@@ -196,6 +264,7 @@ open class XtreamClient(
         val rating: String? = null,
         @SerialName("container_extension") val ext: String? = "mp4",
         @SerialName("category_id") val categoryId: String? = null,
+        @SerialName("added") val added: String? = null,
     )
 
     @Serializable data class VodInfo(
@@ -206,18 +275,22 @@ open class XtreamClient(
         val genre: String? = null,
         val duration: String? = null,
         val releasedate: String? = null,
+        /** The file type from the title's movie_data block, for pages opened without a listing row. */
+        val containerExtension: String? = null,
     )
 
     open suspend fun vodStreams(categoryId: String? = null): List<VodStream> =
-        decodeList<VodStream>(api("get_vod_streams", categoryId?.let { "&category_id=$it" } ?: ""))
-            .filter { keep(it.name, it.categoryId, vodBlocked()) }
+        vodBlocked().let { blocked ->
+            apiList("get_vod_streams", categoryFilter(categoryId), VodStream.serializer()) { keep(it.name, it.categoryId, blocked) }
+        }
 
     open suspend fun movieCategories(): List<Category> = englishOnly(decodeList(api("get_vod_categories")))
 
     open suspend fun vodInfo(vodId: Long): VodInfo? {
         val el = api("get_vod_info", "&vod_id=$vodId")
         val info = el.jsonObject["info"] ?: return null
-        return runCatching { json.decodeFromJsonElement<VodInfo>(info) }.getOrNull()
+        val ext = (el.jsonObject["movie_data"] as? JsonObject)?.get("container_extension") as? JsonPrimitive
+        return runCatching { json.decodeFromJsonElement<VodInfo>(info) }.getOrNull()?.copy(containerExtension = ext?.contentOrNull)
     }
 
     @Serializable data class Series(
@@ -263,8 +336,9 @@ open class XtreamClient(
     open suspend fun seriesCategories(): List<Category> = englishOnly(decodeList(api("get_series_categories")))
 
     open suspend fun series(categoryId: String? = null): List<Series> =
-        decodeList<Series>(api("get_series", categoryId?.let { "&category_id=$it" } ?: ""))
-            .filter { keep(it.name, it.categoryId, seriesBlocked()) }
+        seriesBlocked().let { blocked ->
+            apiList("get_series", categoryFilter(categoryId), Series.serializer()) { keep(it.name, it.categoryId, blocked) }
+        }
 
     /** episodes keyed by season number, e.g. info.episodes["1"][0..n] */
     open suspend fun seriesEpisodes(seriesId: Long): Map<Int, List<Episode>> {
@@ -416,9 +490,16 @@ open class XtreamClient(
     private suspend fun rawCategories(action: String): List<Category> =
         suspendRunCatching { decodeList<Category>(api(action)) }.getOrDefault(emptyList())
 
-    private inline fun <reified T> decodeList(el: JsonElement): List<T> {
+    private fun categoryFilter(categoryId: String?): String = categoryId?.let { "&category_id=$it" } ?: ""
+
+    private inline fun <reified T> decodeList(el: JsonElement): List<T> = decodeList(serializer<T>(), el)
+
+    private fun <T> decodeList(
+        row: DeserializationStrategy<T>,
+        el: JsonElement,
+    ): List<T> {
         val arr = if (el is JsonArray) el else (el as? JsonObject)?.values?.firstOrNull() as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { runCatching { json.decodeFromJsonElement<T>(it) }.getOrNull() }
+        return arr.mapNotNull { runCatching { json.decodeFromJsonElement(row, it) }.getOrNull() }
     }
 }
 

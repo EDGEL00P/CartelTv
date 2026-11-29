@@ -1,35 +1,20 @@
 package com.carteltv.tv.ui.catalog
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.discovery.DiscoveryFeeds
+import com.carteltv.tv.data.discovery.MetaRepository
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.stremio.StremioClient
 import com.carteltv.tv.data.xtream.ProviderSession
@@ -38,78 +23,38 @@ import com.carteltv.tv.nav.AppSection
 import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.nav.Route
 import com.carteltv.tv.nav.SectionNav
-import com.carteltv.tv.recording.RecordingService
+import com.carteltv.tv.ui.components.DeckCard
+import com.carteltv.tv.ui.components.DeckRail
+import com.carteltv.tv.ui.components.DeckShape
+import com.carteltv.tv.ui.components.DeckStage
 import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.FocusMemoryStore
-import com.carteltv.tv.ui.components.PosterTile
-import com.carteltv.tv.ui.components.RailFocusLine
-import com.carteltv.tv.ui.components.RailWrapState
-import com.carteltv.tv.ui.components.SectionTitle
+import com.carteltv.tv.ui.components.PageStateContent
 import com.carteltv.tv.ui.components.StagedScreen
 import com.carteltv.tv.ui.components.TvDialogs
-import com.carteltv.tv.ui.components.entryFocus
-import com.carteltv.tv.ui.components.keyFocusTarget
-import com.carteltv.tv.ui.components.railEdgeFade
-import com.carteltv.tv.ui.components.railWrapItem
-import com.carteltv.tv.ui.components.railWrapToStart
-import com.carteltv.tv.ui.components.rememberKeyFocusRegistry
-import com.carteltv.tv.ui.components.rememberRailWrapState
-import com.carteltv.tv.ui.components.restoreKeyFocus
-import com.carteltv.tv.ui.components.restoreRowFocus
+import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.shimmer
 import com.carteltv.tv.ui.components.tidyRailTitle
 import com.carteltv.tv.ui.home.resumeLine
 import com.carteltv.tv.ui.home.splitTitle
 import com.carteltv.tv.ui.live.GuideMetadata
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.nav.ShellChrome
+import com.carteltv.tv.ui.nav.ShellInsetStart
+import com.carteltv.tv.ui.nav.ShellStart
+import com.carteltv.tv.ui.nav.ShellTop
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 
 @Composable
 fun NeedProviderNotice() {
-    Column(
-        Modifier.fillMaxSize().padding(ThemeSpec.Space.margin),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.state_off_air),
-            fontSize = ThemeSpec.Type.title,
-            color = ThemeSemantics.textEmphatic,
-            fontWeight = FontWeight.Black,
-            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-            letterSpacing = 0.5.sp,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(ThemeSpec.Space.sm))
-        Text(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.state_off_air_hint),
-            fontSize = ThemeSpec.Type.meta,
-            color = ThemeSemantics.textSecondary,
-            maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(ThemeSpec.Space.lg))
-        // An empty screen needs something to act on, and the remote needs somewhere to land.
-        ActionButton("Open settings", filled = true, modifier = Modifier.entryFocus()) { SectionNav.go(AppSection.SETUP) }
-    }
-}
-
-/** Rail tile width: the Netflix/Disney+ browse rail — big 2:3 portrait poster boxes, ~4 across the 960dp canvas with a peek of the next. */
-private val RAIL_TILE_WIDTH = 200.dp
-
-private val CatalogGridPadding =
-    PaddingValues(
-        start = ThemeSpec.Space.margin + ThemeSpec.Space.sm,
-        end = ThemeSpec.Safe.horizontal + ThemeSpec.Space.sm,
-        top = ThemeSpec.Space.md,
-        bottom = ThemeSpec.Space.margin,
+    PageStateContent(
+        title = stringResource(com.carteltv.tv.R.string.state_off_air),
+        hint = stringResource(com.carteltv.tv.R.string.state_off_air_hint),
+        retryLabel = stringResource(R.string.catalog_open_settings),
+        onRetry = { SectionNav.go(AppSection.SETUP) },
     )
+}
 
 internal fun catalogGridLoading(
     hasProviderItems: Boolean,
@@ -120,240 +65,30 @@ internal fun catalogGridLoading(
     !hasProviderItems && !hasStremioItems &&
         (!providerLoadComplete || !stremioLoaded)
 
-/**
- * The rail's entry tile: the first poster takes focus when the page opens. A zone that already remembers a tile is
- * left to the identity restore, so a section arriving late at the top of the page never pulls focus away.
- */
+/** The stage's silhouette while catalogs load: the hero's lines, then a row of posters where the rail will sit. */
 @Composable
-private fun Modifier.entryTile(
-    key: String,
-    entryKey: String?,
-    zone: String,
-    requester: FocusRequester,
-): Modifier =
-    if (key != entryKey) {
-        this
-    } else {
-        entryFocus(enabled = FocusMemoryStore.peek(zone) == null, requester = requester)
-    }
-
-/** The provider rail's tile: the house poster pinned to the rail's fixed width, so provider rails and Stremio rails read as one design. */
-@Composable
-private fun CellPoster(
-    imageUrl: String?,
-    title: String,
-    subtitle: String? = null,
-    badge: String? = null,
-    progress: Float = 0f,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    PosterTile(
-        imageUrl = imageUrl,
-        title = title,
-        meta = subtitle,
-        badge = badge,
-        width = RAIL_TILE_WIDTH,
-        progress = progress,
-        onLongClick = onLongClick,
-        onClick = onClick,
-    )
-}
-
-/** The rails' own silhouette while catalogs load, so the page does not collapse into generic list rows. */
-@Composable
-private fun CatalogGridLoading() {
-    LazyColumn(
-        modifier = Modifier.shimmer(),
-        userScrollEnabled = false,
-        contentPadding = CatalogGridPadding,
-        verticalArrangement = Arrangement.spacedBy(RailContentHeadroom),
+internal fun CatalogGridLoading() {
+    val block = Modifier.clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised)
+    Column(
+        Modifier.fillMaxSize().shimmer().padding(start = ShellStart, top = ShellTop + ThemeSpec.Space.sm),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
     ) {
-        items(3) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.28f)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                        .background(ThemeSemantics.surfaceRaised),
-                )
-                LazyRow(
-                    userScrollEnabled = false,
-                    contentPadding = PaddingValues(vertical = RailContentHeadroom),
-                    horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-                ) {
-                    items(6) {
-                        Column(Modifier.width(RAIL_TILE_WIDTH)) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                                    .background(ThemeSemantics.surfaceRaised),
-                            )
-                            // The focused tile's caption, ghosted where the looming poster will reveal it.
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                                    .background(ThemeSemantics.surface2),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GridHead(
-    title: String,
-    count: String?,
-) {
-    SectionTitle(
-        tidyRailTitle(title),
-        Modifier.padding(top = ThemeSpec.Space.xs, bottom = ThemeSpec.Space.xs),
-        note = count,
-    )
-}
-
-/** One horizontal shelf: its heading, its tiles' stable keys in order, and the titles behind them (the A–Z index). */
-private data class CatalogRail(
-    val key: String,
-    val title: String,
-    val count: Int,
-    val keys: List<String>,
-    val titles: List<String> = emptyList(),
-)
-
-/** One rail tile: fixed width so the shelf reads as a slider; carries the identity focus target and the page entry. */
-@Composable
-private fun RailTile(
-    key: String,
-    entryKey: String?,
-    zone: String,
-    first: FocusRequester,
-    registry: MutableMap<String, FocusRequester>,
-    wrapState: RailWrapState,
-    wrapFirst: FocusRequester,
-    index: Int,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        Modifier
-            .width(RAIL_TILE_WIDTH)
-            .keyFocusTarget(registry, zone, key)
-            .entryTile(key, entryKey, zone, first)
-            .railWrapItem(wrapState, index)
-            .then(if (index == 0) Modifier.focusRequester(wrapFirst) else Modifier),
-    ) { content() }
-}
-
-/** The billboard's pick: a title, its art, a metadata line, the action's label and what OK does. */
-internal data class HeroPick(
-    val title: String,
-    val art: String?,
-    val meta: String?,
-    val cta: String,
-    val onOpen: () -> Unit,
-)
-
-/** The rail key the billboard rides on. It carries no item keys, so the flat focus-restore index is unshifted. */
-private const val HERO_RAIL_KEY = "hero"
-
-/** The billboard's height on the 540dp canvas: a tall, cinematic feature box that still leaves the rails room. */
-private val HERO_HEIGHT = 264.dp
-
-/**
- * The featured billboard that leads the On Demand page, the way every real catalog opens on a title.
- * A Continue-watching card wins (it is what the viewer is mid-way through), then the provider's first
- * film/series, then the first add-on title that carries art. Null when nothing has art to show.
- */
-private fun <T> buildHeroPick(
-    cw: List<AppPreferences.RecentEntry>,
-    cwArt: Map<String, String>,
-    providerFilled: List<XtreamClient.Category>,
-    rows: Map<String, List<T>>,
-    providerTitle: (T) -> String,
-    providerArt: (T) -> String?,
-    providerOpen: (T) -> Unit,
-    stremioFilled: List<CatalogRow>,
-    stremioType: String,
-): HeroPick? {
-    cw.firstOrNull()?.let { e ->
-        val parts = splitTitle(e.title)
-        val art = e.poster.ifBlank { null } ?: cwArt[GuideMetadata.cwArtKey(e.title)]
-        return HeroPick(parts.name, art, resumeLine(parts, e.positionMs, e.durationMs), "Resume") {
-            if (e.url.isNotBlank()) Nav.push(Route.Player(e.url, e.title, e.ref))
-        }
-    }
-    providerFilled.firstOrNull()?.let { c ->
-        rows[c.category_id]?.firstOrNull()?.let { t ->
-            return HeroPick(providerTitle(t), providerArt(t), null, "More info") { providerOpen(t) }
-        }
-    }
-    stremioFilled.forEach { row ->
-        row.items.firstOrNull { !it.background.isNullOrBlank() || !it.poster.isNullOrBlank() }?.let { m ->
-            val meta =
-                listOfNotNull(
-                    m.releaseInfo?.take(4)?.takeIf { it.isNotBlank() },
-                    m.imdbRating?.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                ).joinToString(" · ").ifBlank { null }
-            return HeroPick(m.name, m.background ?: m.poster, meta, "More info") {
-                Nav.push(Route.Meta(m.type ?: stremioType, m.id, m.name, m.poster))
-            }
-        }
-    }
-    return null
-}
-
-/** The billboard itself: full-bleed key art under the house veil, title and meta at the foot, one filled action. */
-@Composable
-internal fun CatalogHero(pick: HeroPick) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(HERO_HEIGHT)
-            .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-            .background(ThemeSemantics.surfaceRest),
-    ) {
-        HeroArt(pick.art, pick.title, Modifier.fillMaxSize())
-        Column(Modifier.align(Alignment.BottomStart).padding(ThemeSpec.Space.lg)) {
-            Text(
-                pick.title,
-                fontSize = ThemeSpec.Type.titleL,
-                fontFamily = ThemeSpec.Font.display,
-                fontWeight = FontWeight.Bold,
-                color = ThemeSemantics.textEmphatic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            pick.meta?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    it,
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
-                )
-            }
-            Spacer(Modifier.height(ThemeSpec.Space.md))
-            ActionButton(pick.cta, filled = true) { pick.onOpen() }
+        Box(Modifier.width(140.dp).height(12.dp).then(block))
+        Box(Modifier.width(360.dp).height(40.dp).then(block))
+        Box(Modifier.width(520.dp).height(14.dp).then(block))
+        Box(Modifier.width(180.dp).height(34.dp).then(block))
+        Spacer(Modifier.height(ThemeSpec.Space.xl))
+        Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter)) {
+            repeat(7) { Box(Modifier.width(DeckShape.POSTER.width.dp).height(DeckShape.POSTER.height.dp).then(block)) }
         }
     }
 }
 
 /**
- * One On Demand page of horizontal rails fed by every configured source: provider categories
- * (Xtream/M3U/Stalker) load one at a time, then Stremio add-on catalogs append below. No source is
- * hidden behind an either/or split, so whatever the user configured surfaces here automatically.
- * The toolbar above the scrolling catalog keeps the sort order, Search and the genre filter on
- * screen for the whole browse (NN/g: horizontal-only catalogs fatigue), and the
- * player's history for this kind of title opens the page as a Continue watching rail.
+ * One On Demand page: the shared deck stage fed by every configured source. Provider categories (Xtream, M3U,
+ * Stalker) load one at a time and Stremio add-on catalogs sit beside them, so whatever the user configured
+ * surfaces here. The genre and sort picks come from the top bar; the player's history for this kind of title
+ * leads the page as a Continue watching rail.
  */
 @Composable
 private fun <T> CombinedGrid(
@@ -362,10 +97,13 @@ private fun <T> CombinedGrid(
     loadProvider: suspend (String) -> List<T>,
     providerKey: (T) -> Any,
     providerSortKey: (T) -> CatalogSortKey,
-    providerTitle: (T) -> String,
-    providerCard: @Composable (T) -> Unit,
-    providerArt: (T) -> String?,
+    providerMeta: (T) -> String?,
+    /** The title's identity, name and poster, as the library would keep it. */
+    providerEntry: (T) -> AppPreferences.LibraryEntry,
+    providerBackdrop: (T) -> String?,
     providerOpen: (T) -> Unit,
+    providerPlay: ((T) -> Unit)?,
+    providerDescription: suspend (T) -> String?,
     stremioType: String,
     focusZone: String,
 ) {
@@ -373,9 +111,24 @@ private fun <T> CombinedGrid(
     val cwArt = rememberCwArt(continueWatching.entries)
     val cwHeading = stringResource(R.string.catalog_continue_watching)
     val cwRemoveLabel = stringResource(R.string.catalog_remove_continue)
-    // The toolbar's picks: a genre (null = All), a sort order.
-    var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    var sort by rememberSaveable { mutableStateOf(CatalogSort.FEATURED) }
+    val newestHeading = stringResource(R.string.catalog_newly_added)
+    val libraryAdd = stringResource(R.string.catalog_library_add)
+    val libraryRemove = stringResource(R.string.catalog_library_remove)
+    val playLabel = stringResource(R.string.catalog_play)
+    val resumeLabel = stringResource(R.string.catalog_resume)
+    val infoLabel = stringResource(R.string.catalog_more_info)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    // The picks made from the top bar's On Demand row: a genre (null = All), a sort order.
+    val filter = CatalogNav.filterFor(stremioType)
+    val genre = filter.genre
+    val sort = filter.sort
+    val genres = remember(providerCats) { genreChips(providerCats.orEmpty()) }
+    LaunchedEffect(stremioType, genres) { CatalogNav.genres = genres }
+    DisposableEffect(stremioType) {
+        CatalogNav.active = stremioType
+        onDispose { if (CatalogNav.active == stremioType) CatalogNav.active = null }
+    }
 
     val stremioRows = remember(stremioType) { mutableStateOf<List<CatalogRow>?>(null) }
 
@@ -384,40 +137,34 @@ private fun <T> CombinedGrid(
         stremioRows.value = loadCatalogRows(stremioType)
     }
 
-    // Custom shelves: the profile's own TMDB rows for this media kind.
-    var shelfRows by remember(stremioType) { mutableStateOf<List<CatalogRow>>(emptyList()) }
-    val shelfTick = ShelfRefresh.tick
-    LaunchedEffect(stremioType, shelfTick) {
+    // First-party content Sections: the house's own real-metadata rails (trending, popular, top rated, coming
+    // soon, in cinemas) for this media kind, ahead of the add-on rows below.
+    var contentRows by remember(stremioType) { mutableStateOf<List<CatalogRow>>(emptyList()) }
+    LaunchedEffect(stremioType, AppPreferences.tmdbKey) {
         val key = AppPreferences.tmdbKey
-        val shelves = AppPreferences.shelves().filter { it.media == if (stremioType == "movie") "movie" else "series" }
-        shelfRows =
-            if (key.isBlank()) {
-                emptyList()
-            } else {
-                shelves
-                    .map { sh ->
-                        val cards =
-                            suspendRunCatching {
-                                DiscoveryFeeds.discover(key, if (stremioType == "movie") "movie" else "tv", sh.genreId)
-                            }.getOrDefault(emptyList())
-                        CatalogRow(
-                            sh.title,
-                            cards.map { c ->
-                                StremioClient.Metum(
-                                    id = "tmdb:${if (stremioType == "movie") "movie" else "tv"}:${c.id}",
-                                    type = stremioType,
-                                    name = c.title,
-                                    poster = DiscoveryFeeds.posterUrl(c.poster),
-                                    releaseInfo = c.year,
-                                    imdbRating = c.rating?.let { "%.1f".format(it) },
-                                )
-                            },
-                        )
-                    }.filter { it.items.isNotEmpty() }
-            }
+        contentRows = if (key.isBlank()) emptyList() else loadContentRows(key, if (stremioType == "movie") "movie" else "tv")
     }
 
-    // Provider categories load one at a time: empty rows have no height, so per-row loading fired every request at once.
+    // First-party genre + theme Sections: every TMDB genre for this kind, then CartelTV's own curated vibes,
+    // real metadata, no add-on needed. One genre list shared by both.
+    var rawGenreRows by remember(stremioType) { mutableStateOf<List<CatalogRow>>(emptyList()) }
+    var rawThemeRows by remember(stremioType) { mutableStateOf<List<CatalogRow>>(emptyList()) }
+    LaunchedEffect(stremioType, AppPreferences.tmdbKey) {
+        val key = AppPreferences.tmdbKey
+        if (key.isBlank()) {
+            rawGenreRows = emptyList()
+            rawThemeRows = emptyList()
+            return@LaunchedEffect
+        }
+        val kind = if (stremioType == "movie") "movie" else "tv"
+        val genres = DiscoveryFeeds.genres(key, kind)
+        rawGenreRows = loadGenreRows(key, kind, genres)
+        rawThemeRows = loadThemeRows(key, kind, genres)
+    }
+    val genreRows = remember(rawGenreRows, sort) { rawGenreRows.map { it.copy(items = sortedForBrowse(it.items, sort, ::metumSortKey)) } }
+    val themeRows = remember(rawThemeRows, sort) { rawThemeRows.map { it.copy(items = sortedForBrowse(it.items, sort, ::metumSortKey)) } }
+
+    // Provider categories load one at a time: loading them together fired every request at once.
     val rows = remember(provider, providerCats) { androidx.compose.runtime.mutableStateMapOf<String, List<T>>() }
     var providerLoadComplete by remember(provider, providerCats) { mutableStateOf(false) }
     // Categories arrive before their rows; keep the skeleton until the sequential requests finish.
@@ -427,7 +174,7 @@ private fun <T> CombinedGrid(
         for (c in providerCats.orEmpty()) {
             val fresh = suspendRunCatching { loadProvider(c.category_id) }.getOrDefault(emptyList())
             if (ProviderSession.current !== provider) return@LaunchedEffect
-            rows[c.category_id] = fresh.take(30)
+            rows[c.category_id] = fresh
         }
         providerLoadComplete = true
     }
@@ -435,7 +182,15 @@ private fun <T> CombinedGrid(
     val providerFilled = providerCats.orEmpty().filter { !rows[it.category_id].isNullOrEmpty() }
     // A genre pick keeps the provider rails it names. Stremio add-on catalogs are not genre shelves — their
     // row titles ("Top", "Popular") name catalogs, not genres — so they stay on All (documented choice).
-    val visibleCats = remember(providerFilled, genre) { visibleCategoriesFor(providerFilled, genre) }
+    val visibleCats =
+        remember(providerFilled, genre) {
+            visibleCategoriesFor(providerFilled, genre).sortedBy { genreOf(it).lowercase() }
+        }
+    // The newest releases across every provider category, so a fresh film leads the page whatever shelf holds it.
+    val newest =
+        remember(rows, rows.values.sumOf { it.size }) {
+            sortedForBrowse(rows.values.flatten().distinctBy(providerKey), CatalogSort.NEWEST, providerSortKey).take(NEWEST_CAP)
+        }
     val sortedProviderRows =
         remember(visibleCats, rows, sort) {
             visibleCats.associate { c -> c.category_id to sortedForBrowse(rows[c.category_id].orEmpty(), sort, providerSortKey) }
@@ -443,24 +198,13 @@ private fun <T> CombinedGrid(
     val stremioFilled = stremioRows.value.orEmpty().filter { it.items.isNotEmpty() }
     val stremio =
         remember(stremioFilled, genre, sort) {
-            if (genre ==
-                null
-            ) {
+            if (genre == null) {
                 stremioFilled.map { row -> row.copy(items = sortedForBrowse(row.items, sort, ::metumSortKey)) }
             } else {
                 emptyList()
             }
         }
     val cw = continueWatching.entries
-    // The billboard leads the default browse (no genre pick): a real catalog opens on one title, not a wall of chips.
-    val heroPick =
-        remember(cw, providerFilled, stremioFilled, rows, genre, cwArt) {
-            if (genre != null) {
-                null
-            } else {
-                buildHeroPick(cw, cwArt, providerFilled, rows, providerTitle, providerArt, providerOpen, stremioFilled, stremioType)
-            }
-        }
     val loading =
         catalogGridLoading(
             hasProviderItems = providerFilled.isNotEmpty(),
@@ -469,314 +213,212 @@ private fun <T> CombinedGrid(
             stremioLoaded = stremioRows.value != null,
         )
 
-    // One rail per source section, in display order; the keys mirror the rail item keys exactly, so the
-    // order the rows render in is the order this list was built in.
-    val rails =
-        remember(visibleCats, rows, stremio, cw, genre, sort, shelfRows, heroPick) {
-            buildList {
-                if (heroPick != null) add(CatalogRail(HERO_RAIL_KEY, "", 0, emptyList()))
-                if (genre == null && cw.isNotEmpty()) {
-                    add(CatalogRail(CW_RAIL_KEY, cwHeading, cw.size, cw.map { "cw:${it.ref}" }, cw.map { splitTitle(it.title).name }))
-                }
-                visibleCats.forEach { c ->
-                    val items = sortedProviderRows[c.category_id].orEmpty()
-                    add(
-                        CatalogRail(
-                            "cat:${c.category_id}",
-                            c.category_name,
-                            items.size,
-                            items.map { "${c.category_id}:${providerKey(it)}" },
-                            items.map(providerTitle),
-                        ),
-                    )
-                }
-                stremio.forEachIndexed { r, row ->
-                    add(
-                        CatalogRail(
-                            "stremio:$r",
-                            row.title,
-                            row.items.size,
-                            row.items.mapIndexed { i, m -> "poster_stremio_$r:$i:${m.id}" },
-                            row.items.map { it.name },
-                        ),
-                    )
-                }
-                if (genre == null) {
-                    shelfRows.forEachIndexed { r, row ->
-                        add(
-                            CatalogRail(
-                                "shelf:$r",
-                                row.title,
-                                row.items.size,
-                                row.items.mapIndexed { i, m -> "poster_shelf_$r:$i:${m.id}" },
-                                row.items.map { it.name },
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    val itemKeys = remember(rails) { rails.flatMap { it.keys } }
-
-    // Identity-based focus restore: see FocusMemoryStore. The flat index maps back to its rail and tile.
-    val columnState = rememberLazyListState()
-    // Row states outlive data arrivals, so a late category never resets a rail the user already scrolled.
-    val rowStates = remember { mutableMapOf<String, LazyListState>() }
-    val focusRegistry = rememberKeyFocusRegistry()
-    // The first poster: the page's entry node and where Down from the toolbar lands.
-    val first = remember { FocusRequester() }
-    val entryKey = itemKeys.firstOrNull()
-    // A filter or a sort is changed from the toolbar, so the remote is on a chip when the rails reshape.
-    // The identity restore therefore runs only while nothing on this page holds focus (a first visit, or
-    // a return from another screen) — it must never yank focus off the control the user just pressed, nor off
-    // the top bar the user just moved up into.
-    var pageHoldsFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(itemKeys) {
-        if (!pageHoldsFocus && !ShellChrome.barFocused) {
-            restoreKeyFocus(focusZone, itemKeys, focusRegistry) { flat ->
-                var offset = 0
-                for ((railIndex, rail) in rails.withIndex()) {
-                    val local = flat - offset
-                    if (local < rail.keys.size) {
-                        columnState.scrollToItem(railIndex)
-                        withFrameNanos { } // let the rail's row attach before it scrolls
-                        rowStates[rail.key]?.scrollToItem(local)
-                        break
-                    }
-                    offset += rail.keys.size
-                }
+    val toggleSaved = { entry: AppPreferences.LibraryEntry ->
+        TvDialogs.menu(entry.name, listOf(if (AppPreferences.inLibrary(entry.id)) libraryRemove else libraryAdd)) {
+            if (AppPreferences.inLibrary(entry.id)) {
+                AppPreferences.removeFromLibrary(entry.id)
+            } else {
+                AppPreferences.addToLibrary(entry)
             }
         }
     }
 
-    Box(
-        Modifier.fillMaxSize().onFocusChanged { pageHoldsFocus = it.hasFocus },
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            BrowseToolbar(
-                genres = remember(providerCats) { genreChips(providerCats.orEmpty()) },
-                genre = genre,
-                onGenre = { g -> if (g != genre) genre = g },
-                sort = sort,
-                onSort = { s -> if (s != sort) sort = s },
-                onSearch = { SectionNav.go(AppSection.SEARCH) },
-                contentEntry = first,
+    fun providerCard(
+        rail: String,
+        t: T,
+    ): DeckCard {
+        val entry = providerEntry(t)
+        return DeckCard(
+            key = "$rail:${providerKey(t)}",
+            title = entry.name,
+            onClick = { providerOpen(t) },
+            subtitle = providerMeta(t),
+            art = entry.poster.ifBlank { null },
+            backdrop = providerBackdrop(t),
+            menu = { toggleSaved(entry) },
+            loadDescription = { providerDescription(t) },
+            primaryLabel = if (providerPlay != null) playLabel else infoLabel,
+            onPrimary = providerPlay?.let { play -> { play(t) } },
+            secondaryLabel = if (providerPlay != null) infoLabel else null,
+            onSecondary = if (providerPlay != null) ({ providerOpen(t) }) else null,
+        )
+    }
+
+    // [savedId] keeps each source's own library identity: add-on titles are filed under "stremio:".
+    fun metumCards(
+        items: List<StremioClient.Metum>,
+        savedId: (StremioClient.Metum) -> String = { it.id },
+        ranked: Boolean = false,
+    ): List<DeckCard> =
+        items.distinctBy { it.id }.let { if (ranked) it.take(TOP_RANKED) else it }.mapIndexed { i, m ->
+            val year = m.releaseInfo?.take(4)?.takeIf { it.isNotBlank() }
+            val rating = m.imdbRating?.takeIf { it.isNotBlank() }
+            DeckCard(
+                key = m.id,
+                title = m.name,
+                onClick = { Nav.push(Route.Meta(m.type ?: stremioType, m.id, m.name, m.poster)) },
+                subtitle =
+                    listOfNotNull(year, rating?.let { "★ $it" }, m.genres.firstOrNull()?.takeIf { it.isNotBlank() })
+                        .joinToString(" · ")
+                        .ifBlank { null },
+                art = m.poster ?: m.background,
+                backdrop = m.background ?: m.poster,
+                badge = if (ranked) resources.getString(R.string.catalog_rank, i + 1) else null,
+                menu = {
+                    toggleSaved(
+                        AppPreferences.LibraryEntry(
+                            id = savedId(m),
+                            type = (m.type ?: stremioType).let { if (it == "tv") "series" else it },
+                            name = m.name,
+                            poster = (m.poster ?: m.background).orEmpty(),
+                            backdrop = m.background.orEmpty(),
+                            year = year.orEmpty(),
+                            rating = rating.orEmpty(),
+                        ),
+                    )
+                },
+                description = m.description?.takeIf { it.isNotBlank() },
+                // Catalog listings often omit the synopsis; the details page's cached lookup has it.
+                loadDescription = {
+                    suspendRunCatching { MetaRepository.load(m.type ?: stremioType, m.id, m.name, m.poster) }.getOrNull()?.overview
+                },
+                primaryLabel = infoLabel,
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    loading -> {
-                        CatalogGridLoading()
+        }
+
+    // One rail per source section, in display order. A genre pick leaves only the provider shelves it names.
+    val rails =
+        remember(sortedProviderRows, newest, stremio, cw, cwArt, genre, contentRows, genreRows, themeRows) {
+            buildList {
+                fun rail(
+                    key: String,
+                    title: String,
+                    cards: List<DeckCard>,
+                ) = add(DeckRail(key, tidyRailTitle(title), DeckShape.POSTER, cards))
+
+                fun titleOf(row: CatalogRow) = row.titleRes?.let(context::getString) ?: row.title
+
+                if (genre == null) {
+                    rail(
+                        "cw",
+                        cwHeading,
+                        cw.map { e ->
+                            val parts = splitTitle(e.title)
+                            // The player saves history without art; the lookup Home's row uses fills the poster.
+                            val art = e.poster.ifBlank { null } ?: cwArt[GuideMetadata.cwArtKey(e.title)]
+                            DeckCard(
+                                key = e.ref,
+                                title = parts.name,
+                                onClick = { if (e.url.isNotBlank()) Nav.push(Route.Player(e.url, e.title, e.ref)) },
+                                subtitle = resumeLine(context::getString, parts, e.positionMs, e.durationMs),
+                                art = art,
+                                progress = if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f,
+                                menu = {
+                                    TvDialogs.menu(parts.name, listOf(cwRemoveLabel), onPick = { i ->
+                                        if (i == 0) continueWatching.onRemoved(e.ref)
+                                    })
+                                },
+                                primaryLabel = resumeLabel,
+                            )
+                        },
+                    )
+                    rail("new", newestHeading, newest.map { providerCard("new", it) })
+                    // Trending is an actual chart (TMDB's weekly popularity order), so it alone is ranked.
+                    contentRows.forEachIndexed { r, row ->
+                        rail("content:$r", titleOf(row), metumCards(row.items, ranked = row.titleRes == DiscoveryFeeds.Feed.TRENDING.label))
                     }
+                    themeRows.forEachIndexed { r, row -> rail("theme:$r", titleOf(row), metumCards(row.items)) }
+                }
+                visibleCats.forEach { c ->
+                    val items = sortedProviderRows[c.category_id].orEmpty().distinctBy(providerKey)
+                    rail("cat:${c.category_id}", genreOf(c), items.map { providerCard(c.category_id, it) })
+                }
+                stremio.forEachIndexed { r, row ->
+                    rail("stremio:$r", row.title, metumCards(row.items, savedId = { "stremio:${it.id}" }))
+                }
+                if (genre == null) {
+                    genreRows.forEachIndexed { r, row -> rail("genre:$r", row.title, metumCards(row.items)) }
+                }
+            }.filter { it.cards.isNotEmpty() }
+        }
 
-                    rails.isEmpty() -> {
-                        if (provider == null) {
-                            NeedProviderNotice()
-                        } else {
-                            // A delegated property can't smart-cast, so the pick is read once into a local.
-                            val pickedGenre = genre
-                            if (pickedGenre != null) {
-                                EmptyState(pickedGenre, hint = stringResource(R.string.catalog_genre_empty))
-                            } else {
-                                EmptyState(stringResource(R.string.vod_empty), hint = stringResource(R.string.vod_empty_hint))
-                            }
-                        }
-                    }
-
-                    else -> {
-                        // Every rail parks its focused card on the same line, the way a streaming catalog keeps its
-                        // sliders aligned while you browse down the page.
-                        RailFocusLine {
-                            LazyColumn(
-                                state = columnState,
-                                contentPadding = CatalogGridPadding,
-                                verticalArrangement = Arrangement.spacedBy(RailContentHeadroom),
-                            ) {
-                                items(rails, key = { it.key }) { rail ->
-                                    if (rail.key == HERO_RAIL_KEY) {
-                                        heroPick?.let { CatalogHero(it) }
-                                        return@items
-                                    }
-                                    val rowState = rowStates.getOrPut(rail.key) { LazyListState() }
-                                    val wrapState = rememberRailWrapState()
-                                    val wrapFirst = remember { FocusRequester() }
-                                    Column(Modifier.fillMaxWidth()) {
-                                        GridHead(rail.title, stringResource(R.string.catalog_titles_count, rail.count))
-                                        LazyRow(
-                                            state = rowState,
-                                            modifier =
-                                                Modifier
-                                                    .restoreRowFocus()
-                                                    .railEdgeFade(rowState)
-                                                    .railWrapToStart(wrapState, rowState, rail.count, wrapFirst),
-                                            // Focus headroom: the looming poster stays inside the row's own clip bounds.
-                                            contentPadding = PaddingValues(vertical = RailContentHeadroom),
-                                            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-                                        ) {
-                                            when {
-                                                rail.key == CW_RAIL_KEY -> {
-                                                    itemsIndexed(cw, key = { _, e -> "cw:${e.ref}" }) { index, e ->
-                                                        val parts = splitTitle(e.title)
-                                                        RailTile(
-                                                            "cw:${e.ref}",
-                                                            entryKey,
-                                                            focusZone,
-                                                            first,
-                                                            focusRegistry,
-                                                            wrapState,
-                                                            wrapFirst,
-                                                            index,
-                                                        ) {
-                                                            CellPoster(
-                                                                // The player saves history without art; the lookup Home's
-                                                                // row uses fills the poster — the tile's monogram stands in until then.
-                                                                imageUrl =
-                                                                    e.poster.ifBlank { null } ?: cwArt[GuideMetadata.cwArtKey(e.title)],
-                                                                title = parts.name,
-                                                                subtitle = resumeLine(parts, e.positionMs, e.durationMs),
-                                                                progress =
-                                                                    if (e.durationMs >
-                                                                        0
-                                                                    ) {
-                                                                        (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f)
-                                                                    } else {
-                                                                        0f
-                                                                    },
-                                                                onLongClick = {
-                                                                    TvDialogs.menu(parts.name, listOf(cwRemoveLabel), onPick = { i ->
-                                                                        if (i == 0) continueWatching.onRemoved(e.ref)
-                                                                    })
-                                                                },
-                                                                onClick = {
-                                                                    if (e.url.isNotBlank()) Nav.push(Route.Player(e.url, e.title, e.ref))
-                                                                },
-                                                            )
-                                                        }
-                                                    }
-                                                }
-
-                                                rail.key.startsWith("cat:") -> {
-                                                    val catId = rail.key.removePrefix("cat:")
-                                                    itemsIndexed(sortedProviderRows[catId].orEmpty(), key = {
-                                                        _,
-                                                        t,
-                                                        ->
-                                                        "$catId:${providerKey(t)}"
-                                                    }) { index, t ->
-                                                        RailTile(
-                                                            "$catId:${providerKey(t)}",
-                                                            entryKey,
-                                                            focusZone,
-                                                            first,
-                                                            focusRegistry,
-                                                            wrapState,
-                                                            wrapFirst,
-                                                            index,
-                                                        ) { providerCard(t) }
-                                                    }
-                                                }
-
-                                                rail.key.startsWith("shelf:") -> {
-                                                    val r = rail.key.removePrefix("shelf:").toInt()
-                                                    val row = shelfRows[r]
-                                                    itemsIndexed(row.items, key = { i, m -> "poster_shelf_$r:$i:${m.id}" }) { i, m ->
-                                                        RailTile(
-                                                            "poster_shelf_$r:$i:${m.id}",
-                                                            entryKey,
-                                                            focusZone,
-                                                            first,
-                                                            focusRegistry,
-                                                            wrapState,
-                                                            wrapFirst,
-                                                            i,
-                                                        ) {
-                                                            LabeledPoster(
-                                                                m,
-                                                                modifier = Modifier,
-                                                                onLongClick = {
-                                                                    AppPreferences.addToLibrary(
-                                                                        AppPreferences.LibraryEntry(
-                                                                            id = m.id,
-                                                                            type = stremioType,
-                                                                            name = m.name,
-                                                                            poster = m.poster.orEmpty(),
-                                                                            year = m.releaseInfo.orEmpty(),
-                                                                            rating = m.imdbRating.orEmpty(),
-                                                                        ),
-                                                                    )
-                                                                },
-                                                                onClick = { Nav.push(Route.Meta(stremioType, m.id, m.name, m.poster)) },
-                                                            )
-                                                        }
-                                                    }
-                                                }
-
-                                                else -> {
-                                                    val r = rail.key.removePrefix("stremio:").toInt()
-                                                    val row = stremio[r]
-                                                    itemsIndexed(row.items, key = { i, m -> "poster_stremio_$r:$i:${m.id}" }) { i, m ->
-                                                        RailTile(
-                                                            "poster_stremio_$r:$i:${m.id}",
-                                                            entryKey,
-                                                            focusZone,
-                                                            first,
-                                                            focusRegistry,
-                                                            wrapState,
-                                                            wrapFirst,
-                                                            i,
-                                                        ) {
-                                                            LabeledPoster(m, modifier = Modifier, onLongClick = {
-                                                                val ref = "stremio:${m.id}"
-                                                                val type = (m.type ?: stremioType).let { if (it == "tv") "series" else it }
-                                                                TvDialogs.menu(
-                                                                    m.name,
-                                                                    listOf(
-                                                                        if (AppPreferences.inLibrary(
-                                                                                ref,
-                                                                            )
-                                                                        ) {
-                                                                            "Remove from library"
-                                                                        } else {
-                                                                            "Add to library"
-                                                                        },
-                                                                    ),
-                                                                ) {
-                                                                    if (AppPreferences.inLibrary(ref)) {
-                                                                        AppPreferences.removeFromLibrary(ref)
-                                                                    } else {
-                                                                        AppPreferences.addToLibrary(
-                                                                            AppPreferences.LibraryEntry(
-                                                                                id = ref,
-                                                                                type = type,
-                                                                                name = m.name,
-                                                                                poster = (m.poster ?: m.background).orEmpty(),
-                                                                                backdrop = m.background.orEmpty(),
-                                                                                year = m.releaseInfo?.take(4).orEmpty(),
-                                                                                rating = m.imdbRating.orEmpty(),
-                                                                            ),
-                                                                        )
-                                                                    }
-                                                                }
-                                                            }, onClick = {
-                                                                Nav.push(Route.Meta(m.type ?: stremioType, m.id, m.name, m.poster))
-                                                            })
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    // Surprise me: a random title from the rails on screen. Continue watching stays out (it resumes rather than
+    // opens) and a name is one choice however many shelves carry it. The bar shows the row while this is set.
+    val surpriseTargets =
+        remember(rails) {
+            rails
+                .asSequence()
+                .filter { it.key != "cw" }
+                .flatMap { it.cards.asSequence() }
+                .distinctBy { it.title.lowercase() }
+                .toList()
+        }
+    var lastSurprise by remember(stremioType) { mutableStateOf<DeckCard?>(null) }
+    DisposableEffect(stremioType, surpriseTargets) {
+        val publish: (() -> Unit)? =
+            if (surpriseTargets.isEmpty()) {
+                null
+            } else {
+                {
+                    surprisePick(surpriseTargets, lastSurprise)?.let { card ->
+                        lastSurprise = card
+                        card.onClick()
                     }
                 }
+            }
+        CatalogNav.surprise = publish
+        onDispose { if (CatalogNav.surprise === publish) CatalogNav.surprise = null }
+    }
+
+    val entry = remember { FocusRequester() }
+    // A pick from the top bar reshapes the rails beneath it, so the page starts again and the remote follows
+    // the pick down to the first title.
+    var shownFilter by remember(stremioType) { mutableStateOf(filter) }
+    var resetTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(filter) {
+        if (filter == shownFilter) return@LaunchedEffect
+        shownFilter = filter
+        FocusMemoryStore.clear(focusZone)
+        resetTick++
+        entry.awaitFocus()
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        when {
+            loading -> {
+                CatalogGridLoading()
+            }
+
+            rails.isEmpty() -> {
+                // The page bleeds past the shell's start inset; the empty states pay the safe margin themselves.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(
+                            top = ShellTop,
+                            start = ShellInsetStart,
+                            end = ThemeSpec.Safe.horizontal - ThemeSpec.Space.margin,
+                        ),
+                ) {
+                    // A delegated property can't smart-cast, so the pick is read once into a local.
+                    val pickedGenre = genre
+                    when {
+                        provider == null -> NeedProviderNotice()
+                        pickedGenre != null -> EmptyState(pickedGenre, hint = stringResource(R.string.catalog_genre_empty))
+                        else -> EmptyState(stringResource(R.string.vod_empty), hint = stringResource(R.string.vod_empty_hint))
+                    }
+                }
+            }
+
+            else -> {
+                DeckStage(rails, focusZone, entry, resetTick = resetTick)
             }
         }
     }
 }
 
-/** The rail Continue watching rides on, keyed apart from every catalog rail. */
-private const val CW_RAIL_KEY = "cw"
+private const val NEWEST_CAP = 30
+private const val TOP_RANKED = 10
 
 @Composable
 internal fun MoviesContent() {
@@ -788,52 +430,51 @@ internal fun MoviesContent() {
         val fresh = activeClient?.let { suspendRunCatching { it.movieCategories() }.getOrDefault(emptyList()) }
         if (ProviderSession.current === activeClient) cats = fresh
     }
-    ScreenPage {
+    ScreenPage(bleedTop = true, bleedStart = true) {
         // The frame owns the backdrop; the staged section only tints it, so Movies and TV Shows read apart.
-        StagedScreen(section = com.carteltv.tv.nav.AppSection.MOVIES) {
+        StagedScreen {
             CombinedGrid(
                 provider = client,
                 providerCats = cats,
                 loadProvider = { client?.vodStreams(it) ?: emptyList() },
                 providerKey = { it.streamId },
-                providerSortKey = { CatalogSortKey(it.name, ratingValue(it.rating)) },
-                providerTitle = { it.name },
-                providerCard = { m ->
-                    val ref = "movie:${m.streamId}"
-                    CellPoster(
-                        imageUrl = m.icon,
-                        title = m.name,
-                        // IPTV film names carry the year in brackets ("The Matrix (1999)") — the caption's only year source.
-                        subtitle = posterMeta(titleYear(m.name), ratingLabel(m.rating)),
-                        badge = ratingLabel(m.rating),
-                        onLongClick = {
-                            TvDialogs.menu(
-                                m.name,
-                                listOf(if (AppPreferences.inLibrary(ref)) "Remove from library" else "Add to library"),
-                            ) {
-                                if (AppPreferences.inLibrary(ref)) {
-                                    AppPreferences.removeFromLibrary(ref)
-                                } else {
-                                    AppPreferences.addToLibrary(
-                                        AppPreferences.LibraryEntry(
-                                            id = ref,
-                                            type = "movie",
-                                            name = m.name,
-                                            poster = m.icon.orEmpty(),
-                                            year = titleYear(m.name).orEmpty(),
-                                            rating = ratingLabel(m.rating).orEmpty(),
-                                        ),
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            Nav.push(Route.Movie(m.streamId, m.name, m.ext, m.icon, m.rating))
-                        },
+                providerSortKey = {
+                    CatalogSortKey(
+                        it.name,
+                        ratingValue(it.rating),
+                        titleYear(it.name)?.toIntOrNull(),
+                        it.added?.toLongOrNull(),
                     )
                 },
-                providerArt = { it.icon },
+                // IPTV film names carry the year in brackets ("The Matrix (1999)"): the card's year source.
+                providerMeta = { m -> posterMeta(titleYear(m.name), ratingLabel(m.rating)) },
+                providerEntry = { m ->
+                    AppPreferences.LibraryEntry(
+                        id = "movie:${m.streamId}",
+                        type = "movie",
+                        name = m.name,
+                        poster = m.icon.orEmpty(),
+                        year = titleYear(m.name).orEmpty(),
+                        rating = ratingLabel(m.rating).orEmpty(),
+                    )
+                },
+                providerBackdrop = { it.icon },
                 providerOpen = { m -> Nav.push(Route.Movie(m.streamId, m.name, m.ext, m.icon, m.rating)) },
+                providerPlay = { m ->
+                    client?.let { c ->
+                        // The hero's Play is the detail page's Play: the provider's own movie URL, saved to history.
+                        // A portal that resolves the link only from the detail page has no URL yet, so OK opens
+                        // that page instead of a dead player.
+                        val url = c.movieUrl(m.streamId, m.ext)
+                        if (url.isBlank()) {
+                            Nav.push(Route.Movie(m.streamId, m.name, m.ext, m.icon, m.rating))
+                        } else {
+                            AppPreferences.addRecent("movie:${m.streamId}", m.name, url)
+                            Nav.push(Route.Player(url, m.name, "movie:${m.streamId}"))
+                        }
+                    }
+                },
+                providerDescription = { m -> suspendRunCatching { client?.vodInfo(m.streamId)?.plot }.getOrNull() },
                 stremioType = "movie",
                 focusZone = "movies",
             )
@@ -851,51 +492,31 @@ internal fun SeriesContent() {
         val fresh = activeClient?.let { suspendRunCatching { it.seriesCategories() }.getOrDefault(emptyList()) }
         if (ProviderSession.current === activeClient) cats = fresh
     }
-    ScreenPage {
-        StagedScreen(section = com.carteltv.tv.nav.AppSection.TV) {
+    ScreenPage(bleedTop = true, bleedStart = true) {
+        StagedScreen {
             CombinedGrid(
                 provider = client,
                 providerCats = cats,
                 loadProvider = { client?.series(it) ?: emptyList() },
                 providerKey = { it.seriesId },
-                providerSortKey = { CatalogSortKey(it.name, ratingValue(it.rating)) },
-                providerTitle = { it.name },
-                providerCard = { sv ->
-                    val ref = "series:${sv.seriesId}"
-                    CellPoster(
-                        // Poster first: a landscape backdrop crops badly inside 2:3 art.
-                        imageUrl = sv.cover ?: sv.backdrop?.firstOrNull(),
-                        title = sv.name,
-                        subtitle = posterMeta(sv.releaseDate?.take(4)?.takeIf { it.isNotBlank() }, ratingLabel(sv.rating)),
-                        badge = ratingLabel(sv.rating),
-                        onLongClick = {
-                            TvDialogs.menu(
-                                sv.name,
-                                listOf(if (AppPreferences.inLibrary(ref)) "Remove from library" else "Add to library"),
-                            ) {
-                                if (AppPreferences.inLibrary(ref)) {
-                                    AppPreferences.removeFromLibrary(ref)
-                                } else {
-                                    AppPreferences.addToLibrary(
-                                        AppPreferences.LibraryEntry(
-                                            id = ref,
-                                            type = "series",
-                                            name = sv.name,
-                                            poster = (sv.cover ?: sv.backdrop?.firstOrNull()).orEmpty(),
-                                            year = sv.releaseDate?.take(4).orEmpty(),
-                                            rating = ratingLabel(sv.rating).orEmpty(),
-                                        ),
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            Nav.push(Route.Series(sv.seriesId, sv.name, sv.cover, sv.plot))
-                        },
+                providerSortKey = {
+                    CatalogSortKey(it.name, ratingValue(it.rating), it.releaseDate?.take(4)?.toIntOrNull(), it.lastModified?.toLongOrNull())
+                },
+                providerMeta = { sv -> posterMeta(sv.releaseDate?.take(4)?.takeIf { it.isNotBlank() }, ratingLabel(sv.rating)) },
+                providerEntry = { sv ->
+                    AppPreferences.LibraryEntry(
+                        id = "series:${sv.seriesId}",
+                        type = "series",
+                        name = sv.name,
+                        poster = (sv.cover ?: sv.backdrop?.firstOrNull()).orEmpty(),
+                        year = sv.releaseDate?.take(4).orEmpty(),
+                        rating = ratingLabel(sv.rating).orEmpty(),
                     )
                 },
-                providerArt = { sv -> sv.cover ?: sv.backdrop?.firstOrNull() },
+                providerBackdrop = { sv -> sv.backdrop?.firstOrNull() ?: sv.cover },
                 providerOpen = { sv -> Nav.push(Route.Series(sv.seriesId, sv.name, sv.cover, sv.plot)) },
+                providerPlay = null,
+                providerDescription = { sv -> sv.plot },
                 stremioType = "series",
                 focusZone = "series",
             )

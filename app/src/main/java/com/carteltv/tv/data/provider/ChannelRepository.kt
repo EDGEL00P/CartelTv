@@ -1,7 +1,6 @@
 package com.carteltv.tv.data.provider
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
@@ -12,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import com.carteltv.tv.AppScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.carteltv.tv.data.apps.AppsRepository
-import com.carteltv.tv.core.ProviderIntentSanitizer
 
 /**
  * Android TV system App Channels reader.
@@ -182,16 +179,5 @@ object ChannelRepository {
             }
         }
         return out
-    }
-
-    /** Opens a program inside its originating app; falls back to package launch on failure. */
-    fun open(ctx: Context, packageName: String, program: Program): Boolean {
-        val launched = runCatching {
-            val intent = ProviderIntentSanitizer.fromProvider(program.intentUri, packageName) ?: return@runCatching false
-            ctx.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (launched) return true
-        return AppsRepository.launchApp(ctx, packageName)
     }
 }

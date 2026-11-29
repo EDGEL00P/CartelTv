@@ -1,160 +1,103 @@
 package com.carteltv.tv.ui.settings
 
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.ui.components.TransientStatus
-import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.core.suspendRunCatching
 
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import android.content.Intent
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.tv.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.network.isHttpUrl
-import com.carteltv.tv.update.ReleaseUpdater
-import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
 import com.carteltv.tv.engine.stability.NotificationMirror
 import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.system.SleepTimerState
 import com.carteltv.tv.ui.theme.*
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyCode
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.carteltv.tv.ui.catalog.ActionButton
-import com.carteltv.tv.ui.components.AutoSizeText
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.TvTextField
-import com.carteltv.tv.ui.components.OverlayCoordinator
-import com.carteltv.tv.data.events.Holidays
-import com.carteltv.tv.ui.home.NowOn
-import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.components.glassRow
-import com.carteltv.tv.ui.components.glassRowDim
-import com.carteltv.tv.ui.components.glassRowText
 internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: () -> Unit, onDebrid: () -> Unit) {
     scope.item {
         var tmdbOpen by remember { mutableStateOf(false) }
         var tmdbTick by remember { mutableIntStateOf(0) }
         val hasTmdb = remember(tmdbTick) { AppPreferences.tmdbKey.isNotBlank() }
+        Section(stringResource(R.string.set_linked_accounts))
         ValueRow(
-            title = if (TraktAuth.client != null) "Trakt · ${if (TraktAuth.needsReconnect) "Reconnect needed" else TraktAuth.userName ?: "Linked"}" else "Trakt",
-            desc = "Device authorization and history sync",
-            value = if (TraktAuth.client != null) "Manage" else "Link", focus = focus,
+            title = if (TraktAuth.client != null) stringResource(R.string.settings_trakt, if (TraktAuth.needsReconnect) stringResource(R.string.settings_reconnect_needed) else TraktAuth.userName ?: stringResource(R.string.settings_linked)) else "Trakt",
+            desc = stringResource(R.string.settings_device_authorization_and_history_sync),
+            value = if (TraktAuth.client != null) stringResource(R.string.settings_manage) else stringResource(R.string.settings_link), focus = focus,
         ) { onTrakt() }
         ValueRow(
-            title = if (hasTmdb) "TMDB · Configured" else "TMDB key",
-            desc = "themoviedb.org. Provides metadata and indexing",
-            value = if (hasTmdb) "Edit" else "Add", focus = null,
+            title = if (hasTmdb) stringResource(R.string.settings_tmdb_configured) else stringResource(R.string.settings_tmdb_key),
+            desc = stringResource(R.string.settings_themoviedb_org_provides_metadata_and_indexin),
+            value = if (hasTmdb) stringResource(R.string.settings_edit_2) else stringResource(R.string.settings_add), focus = null,
         ) { tmdbOpen = !tmdbOpen }
         if (tmdbOpen) {
             var key by remember { mutableStateOf(TextFieldValue(AppPreferences.tmdbKey, TextRange(AppPreferences.tmdbKey.length))) }
-            Section("TMDB API key")
+            Section(stringResource(R.string.settings_tmdb_api_key))
             TvTextField(
                 value = key,
                 onValueChange = { key = it },
                 modifier = Modifier
-                    .padding(start = ThemeSpec.Space.md, bottom = ThemeSpec.Space.sm)
+                    .padding(start = RowInset, bottom = ThemeSpec.Space.sm)
                     .widthIn(max = 420.dp),
             )
-            Row(Modifier.padding(start = ThemeSpec.Space.md, bottom = ThemeSpec.Space.sm), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-                ActionButton("Save", filled = key.text.isNotBlank()) { AppPreferences.tmdbKey = key.text; tmdbTick++; tmdbOpen = false }
+            Row(Modifier.padding(start = RowInset, bottom = ThemeSpec.Space.sm), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
+                ActionButton(stringResource(R.string.common_save), filled = key.text.isNotBlank()) { AppPreferences.tmdbKey = key.text; tmdbTick++; tmdbOpen = false }
                 if (hasTmdb) {
-                    ActionButton("Clear", filled = false) { AppPreferences.tmdbKey = ""; key = TextFieldValue(""); tmdbTick++ }
+                    ActionButton(stringResource(R.string.settings_clear), filled = false) { AppPreferences.tmdbKey = ""; key = TextFieldValue(""); tmdbTick++ }
                 }
             }
         }
         ValueRow(
-            title = if (AppPreferences.debridToken.isNotBlank()) "Debrid · Linked" else "Debrid",
-            desc = "Resolves sources and stores downloads",
-            value = if (AppPreferences.debridToken.isNotBlank()) "Manage" else "Link", focus = null,
+            title = if (AppPreferences.debridToken.isNotBlank()) stringResource(R.string.settings_debrid_linked) else "Debrid",
+            desc = stringResource(R.string.settings_resolves_sources_and_stores_downloads),
+            value = if (AppPreferences.debridToken.isNotBlank()) stringResource(R.string.settings_manage) else stringResource(R.string.settings_link), focus = null,
         ) { onDebrid() }
 
         val accScope = rememberCoroutineScope()
         val epgCtx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         var epgTick by remember { mutableIntStateOf(0) }
         var epgBusy by remember { mutableStateOf(false) }
-        Section("TV guide (EPG)")
+        Section(stringResource(R.string.settings_tv_guide_epg))
         val epgStatus = remember(epgTick, epgBusy) {
             val ok = AppPreferences.epgSyncOkMs
             when {
-                epgBusy -> "Updating…"
-                ok == 0L -> "Not downloaded yet"
+                epgBusy -> resources.getString(R.string.settings_updating)
+                ok == 0L -> resources.getString(R.string.settings_not_downloaded_yet)
                 else -> {
                     val mins = ((System.currentTimeMillis() - ok) / 60_000L).coerceAtLeast(0)
-                    "Updated " + if (mins < 60) "$mins min ago" else "${mins / 60} h ago"
+                    resources.getString(R.string.settings_updated) + if (mins < 60) resources.getString(R.string.settings_min_ago, mins) else resources.getString(R.string.settings_h_ago, mins / 60)
                 }
             }
         }
         ValueRow(
-            title = "Update guide now", desc = epgStatus,
-            value = if (epgBusy) "…" else "Update", focus = null,
+            title = stringResource(R.string.settings_update_guide_now), desc = epgStatus,
+            value = if (epgBusy) "…" else stringResource(R.string.settings_update), focus = null,
         ) {
             val client = ProviderSession.current
             if (epgBusy) return@ValueRow
             if (client == null) {
-                TransientStatus.show(NEED_PROVIDER)
+                TransientStatus.show(resources.getString(NEED_PROVIDER))
                 return@ValueRow
             }
             epgBusy = true
@@ -163,46 +106,46 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                     .getOrDefault(false)
                 epgBusy = false
                 epgTick++
-                TransientStatus.show(if (ok) "Guide updated." else "The guide could not be updated. Check the guide URL.")
+                TransientStatus.show(if (ok) resources.getString(R.string.settings_guide_updated) else resources.getString(R.string.settings_the_guide_could_not_be_updated))
             }
         }
         val customUrl = remember(epgTick) { AppPreferences.customXmltvUrl }
         ValueRow(
-            title = "Custom guide URL", desc = customUrl.ifBlank { "Using your provider's guide" },
-            value = if (customUrl.isNotBlank()) "Edit" else "Add", focus = null,
+            title = stringResource(R.string.settings_custom_guide_url), desc = customUrl.ifBlank { stringResource(R.string.settings_using_your_providers_guide) },
+            value = if (customUrl.isNotBlank()) stringResource(R.string.settings_edit_2) else stringResource(R.string.settings_add), focus = null,
         ) {
             TvDialogs.input(
-                "Custom XMLTV URL", initial = customUrl, hint = "https://…/guide.xml",
-                extraLabel = "Use provider's guide",
+                resources.getString(R.string.settings_custom_xmltv_url), initial = customUrl, hint = "https://…/guide.xml",
+                extraLabel = resources.getString(R.string.settings_use_providers_guide),
                 onExtra = { AppPreferences.customXmltvUrl = ""; AppPreferences.epgSyncOkMs = 0L; epgTick++ },
             ) { value ->
                 val v = value.trim()
                 val valid = v.isEmpty() || v.isHttpUrl()
                 if (valid) { AppPreferences.customXmltvUrl = v; AppPreferences.epgSyncOkMs = 0L; epgTick++ }
-                else TransientStatus.show(NEED_HTTP_URL)
+                else TransientStatus.show(resources.getString(NEED_HTTP_URL))
             }
         }
         ValueRow(
-            title = SUGGESTED_GUIDES, desc = "Free guides by country from EPG Share",
-            value = "Pick", focus = null,
+            title = stringResource(SUGGESTED_GUIDES), desc = stringResource(R.string.settings_free_guides_by_country_from_epg),
+            value = stringResource(R.string.settings_pick), focus = null,
         ) {
             val presets = com.carteltv.tv.data.xtream.EpgPresets.all
-            TvDialogs.menu(SUGGESTED_GUIDES, presets.map { it.label }) { i ->
+            TvDialogs.menu(resources.getString(SUGGESTED_GUIDES), presets.map { it.label }) { i ->
                 AppPreferences.customXmltvUrl = presets[i].url; AppPreferences.epgSyncOkMs = 0L; epgTick++
             }
         }
         val extraUrls = remember(epgTick) { AppPreferences.extraGuideUrls }
-        Caption("Extra guides supply channel listings that your provider's guide does not have. They are read in this order.")
+        Caption(stringResource(R.string.settings_extra_guides_supply_channel_listings_that))
         extraUrls.forEachIndexed { i, u ->
             ValueRow(
                 title = "${i + 1}. ${guideLabel(u)}", desc = u,
-                value = "Manage", focus = null,
+                value = stringResource(R.string.settings_manage), focus = null,
             ) { showGuideMenu(epgCtx, accScope, u) { epgTick++ } }
         }
         ValueRow(
-            title = "Add guide",
-            desc = "${extraUrls.size} of ${com.carteltv.tv.data.xtream.EpgSync.MAX_SOURCES - 1} extra guides",
-            value = "Add", focus = null,
+            title = stringResource(R.string.settings_add_guide),
+            desc = stringResource(R.string.settings_of_extra_guides, extraUrls.size, com.carteltv.tv.data.xtream.EpgSync.MAX_SOURCES - 1),
+            value = stringResource(R.string.settings_add), focus = null,
         ) { showAddGuide(epgCtx, accScope) { epgTick++ } }
         val idExport = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
@@ -212,27 +155,27 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                 val msg = withContext(Dispatchers.IO) {
                     runCatching {
                         val ids = com.carteltv.tv.data.xtream.EpgIndexDatabase.get(epgCtx).providerEpgIds()
-                        if (ids.isEmpty()) "No channel IDs yet. Open Live TV once, then try again."
+                        if (ids.isEmpty()) resources.getString(R.string.settings_no_channel_ids_yet_open_live)
                         else {
                             val text = com.carteltv.tv.data.xtream.EpgIdExport.format(ids)
                             (epgCtx.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("Could not open output stream"))
                                 .use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                            "Saved ${com.carteltv.tv.data.xtream.EpgIdExport.count(ids)} channel IDs."
+                            resources.getString(R.string.settings_saved_channel_ids, com.carteltv.tv.data.xtream.EpgIdExport.count(ids))
                         }
-                    }.getOrElse { "Export failed: ${it.message}" }
+                    }.getOrElse { resources.getString(R.string.settings_export_failed, it.message) }
                 }
                 TransientStatus.show(msg)
             }
         }
         ValueRow(
-            title = "Export channel IDs", desc = "Your channels' guide IDs in a text file, without login details",
-            value = "Export", focus = null,
+            title = stringResource(R.string.settings_export_channel_ids), desc = stringResource(R.string.settings_your_channels_guide_ids_in_a),
+            value = stringResource(R.string.settings_export), focus = null,
         ) {
             runCatching { idExport.launch("provider_epg_ids.txt") }
-                .onFailure { TransientStatus.show("No file picker available on this device.") }
+                .onFailure { TransientStatus.show(resources.getString(R.string.settings_no_file_picker_available_on_this)) }
         }
-        Caption("A custom URL replaces your provider's guide. Channels are matched by their guide ID.")
+        Caption(stringResource(R.string.settings_a_custom_url_replaces_your_providers))
         Section("Simkl")
         var simklTick by remember { mutableIntStateOf(0) }
         var simklMsg by remember { mutableStateOf("") }
@@ -241,16 +184,16 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
         val simklHasId = remember(simklTick) { com.carteltv.tv.data.simkl.SimklClient.isConfigured }
         var simklIdEdit by remember { mutableStateOf(false) }
         ValueRow(
-            title = if (simklConnected) "Simkl · ${com.carteltv.tv.data.simkl.SimklClient.userName.ifBlank { "Linked" }}" else "Simkl",
-            desc = if (simklHasId) "Device pairing. Syncs Continue Watching and Plan to Watch"
-                   else "Enter your Simkl client ID, or send it from the phone companion",
-            value = if (simklConnected) "Disconnect" else if (simklHasId) "Link" else "Client ID",
+            title = if (simklConnected) stringResource(R.string.settings_simkl, com.carteltv.tv.data.simkl.SimklClient.userName.ifBlank { stringResource(R.string.settings_linked) }) else "Simkl",
+            desc = if (simklHasId) stringResource(R.string.settings_device_pairing_syncs_continue_watching_and)
+                   else stringResource(R.string.settings_enter_your_simkl_client_id_or),
+            value = if (simklConnected) stringResource(R.string.settings_disconnect) else if (simklHasId) stringResource(R.string.settings_link) else stringResource(R.string.settings_client_id),
             focus = null,
         ) {
             when {
                 simklConnected -> {
                     com.carteltv.tv.data.simkl.SimklClient.signOut()
-                    simklTick++; simklMsg = "Signed out of Simkl."
+                    simklTick++; simklMsg = resources.getString(R.string.settings_signed_out_of_simkl)
                     simklPin = null
                 }
                 !simklHasId -> simklIdEdit = !simklIdEdit
@@ -259,11 +202,11 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                         val pin = com.carteltv.tv.data.simkl.SimklClient.startPairing()
                         simklPin = pin
                         val ok = com.carteltv.tv.data.simkl.SimklClient.pollPairing(pin)
-                        simklMsg = if (ok) "Simkl connected." else com.carteltv.tv.data.simkl.SimklClient.lastError
+                        simklMsg = if (ok) resources.getString(R.string.settings_simkl_connected) else com.carteltv.tv.data.simkl.SimklClient.lastError
                         simklPin = null
                         simklTick++
                     }.onFailure {
-                        simklMsg = it.message ?: "Simkl could not be connected"
+                        simklMsg = it.message ?: resources.getString(R.string.settings_simkl_could_not_be_connected)
                         simklPin = null
                     }
                 }
@@ -271,23 +214,23 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
         }
         if (simklHasId && !simklConnected) {
             ValueRow(
-                title = "Simkl client ID", desc = "Edit or remove the saved client ID",
-                value = "Edit", focus = null,
+                title = stringResource(R.string.settings_simkl_client_id), desc = stringResource(R.string.settings_edit_or_remove_the_saved_client),
+                value = stringResource(R.string.settings_edit_2), focus = null,
             ) { simklIdEdit = !simklIdEdit }
         }
         if (simklIdEdit) {
             var cid by remember { mutableStateOf(AppPreferences.simklClientId) }
             CompactField(
                 value = cid,
-                placeholder = "Simkl client ID",
-                modifier = Modifier.padding(start = ThemeSpec.Space.md, bottom = ThemeSpec.Space.sm).widthIn(max = 420.dp),
+                placeholder = stringResource(R.string.settings_simkl_client_id),
+                modifier = Modifier.padding(start = RowInset, bottom = ThemeSpec.Space.sm).widthIn(max = 420.dp),
             ) { cid = it }
-            Row(Modifier.padding(start = ThemeSpec.Space.md, bottom = ThemeSpec.Space.sm), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-                ActionButton("Save", filled = cid.isNotBlank()) {
+            Row(Modifier.padding(start = RowInset, bottom = ThemeSpec.Space.sm), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
+                ActionButton(stringResource(R.string.common_save), filled = cid.isNotBlank()) {
                     AppPreferences.simklClientId = cid; simklTick++; simklIdEdit = false
                 }
                 if (simklHasId) {
-                    ActionButton("Clear", filled = false) {
+                    ActionButton(stringResource(R.string.settings_clear), filled = false) {
                         AppPreferences.simklClientId = ""; cid = ""; simklTick++; simklIdEdit = false
                     }
                 }
@@ -295,7 +238,7 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
         }
         simklPin?.let { pin ->
             Column(
-                Modifier.padding(start = ThemeSpec.Space.md, top = ThemeSpec.Space.sm),
+                Modifier.padding(start = RowInset, top = ThemeSpec.Space.sm),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 QrCode(text = pin.qrUrl, cellSize = 6.dp)
@@ -308,28 +251,28 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(ThemeSpec.Space.xs))
-                Text("Go to ${pin.verifyUrl}", fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(stringResource(R.string.settings_go_to, pin.verifyUrl), fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
         if (simklMsg.isNotBlank() && simklPin == null) Result(simklMsg)
 
-        Section("Stremio Cloud")
+        Section(stringResource(R.string.settings_stremio_cloud))
         var stremioTick by remember { mutableIntStateOf(0) }
         var stremioMsg by remember { mutableStateOf("") }
         var stremioSession by remember { mutableStateOf<com.carteltv.tv.data.stremio.StremioAccount.LinkSession?>(null) }
         val stremioConnected = remember(stremioTick) { com.carteltv.tv.data.stremio.StremioAccount.isConnected }
         ValueRow(
-            title = if (stremioConnected) "Stremio · ${com.carteltv.tv.data.stremio.StremioAccount.email.ifBlank { "Linked" }}" else "Stremio account",
-            desc = "Link with a code from your phone. Syncs cloud add-ons and watch history",
-            value = if (stremioConnected) "Sync add-ons" else "Link",
+            title = if (stremioConnected) stringResource(R.string.settings_stremio, com.carteltv.tv.data.stremio.StremioAccount.email.ifBlank { stringResource(R.string.settings_linked) }) else stringResource(R.string.settings_stremio_account),
+            desc = stringResource(R.string.settings_link_with_a_code_from_your),
+            value = if (stremioConnected) stringResource(R.string.settings_sync_add_ons) else stringResource(R.string.settings_link),
             focus = null,
         ) {
             if (stremioConnected) {
                 accScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val res = com.carteltv.tv.data.stremio.StremioAccount.syncAddonsToPreferences()
                     stremioMsg = res.fold(
-                        onSuccess = { n -> "Synced $n new Stremio add-on(s)." },
-                        onFailure = { e -> "Sync failed: ${e.message}" },
+                        onSuccess = { n -> resources.getString(R.string.settings_synced_new_stremio_add_on_s, n) },
+                        onFailure = { e -> resources.getString(R.string.settings_sync_failed, e.message) },
                     )
                 }
             } else {
@@ -342,15 +285,15 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                             // Import cloud addons right away so On Demand rows populate without a second tap.
                             val synced = com.carteltv.tv.data.stremio.StremioAccount.syncAddonsToPreferences()
                             synced.fold(
-                                onSuccess = { n -> "Stremio linked. Imported $n add-on(s)." },
-                                onFailure = { e -> "Stremio linked, but add-ons could not be synced: ${e.message}" },
+                                onSuccess = { n -> resources.getString(R.string.settings_stremio_linked_imported_add_on_s, n) },
+                                onFailure = { e -> resources.getString(R.string.settings_stremio_linked_but_add_ons_could, e.message) },
                             )
                         } else com.carteltv.tv.data.stremio.StremioAccount.lastError
                         stremioSession = null
                         stremioTick++
                     }.onFailure {
                         if (it is kotlinx.coroutines.CancellationException) throw it
-                        stremioMsg = it.message ?: "Stremio could not be linked"
+                        stremioMsg = it.message ?: resources.getString(R.string.settings_stremio_could_not_be_linked)
                         stremioSession = null
                     }
                 }
@@ -358,7 +301,7 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
         }
         stremioSession?.let { sess ->
             Column(
-                Modifier.padding(start = ThemeSpec.Space.md, top = ThemeSpec.Space.sm),
+                Modifier.padding(start = RowInset, top = ThemeSpec.Space.sm),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 QrCode(text = sess.verifyUrl, cellSize = 6.dp)
@@ -371,16 +314,16 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(ThemeSpec.Space.xs))
-                Text("Go to ${sess.verifyUrl}", fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(stringResource(R.string.settings_go_to, sess.verifyUrl), fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
         if (stremioConnected) {
             ValueRow(
-                title = "Unlink Stremio", desc = "Removes the saved Stremio sign-in",
-                value = "Disconnect", focus = null,
+                title = stringResource(R.string.settings_unlink_stremio), desc = stringResource(R.string.settings_removes_the_saved_stremio_sign_in),
+                value = stringResource(R.string.settings_disconnect), focus = null,
             ) {
                 com.carteltv.tv.data.stremio.StremioAccount.signOut()
-                stremioTick++; stremioMsg = "Signed out of Stremio."
+                stremioTick++; stremioMsg = resources.getString(R.string.settings_signed_out_of_stremio)
             }
         }
         if (stremioMsg.isNotBlank()) Result(stremioMsg)
@@ -390,14 +333,15 @@ internal fun accountsPage(scope: LazyListScope, focus: FocusRequester, onTrakt: 
 internal fun deviceCarePage(scope: LazyListScope, focus: FocusRequester) {
     scope.item {
         val ctx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         var assessing by remember { mutableStateOf(false) }
         var notes by remember { mutableStateOf(AppPreferences.assessmentNotes) }
         val scope2 = rememberCoroutineScope()
         val assessed = notes.isNotBlank()
         ValueRow(
-            title = if (assessed) "Device check · Complete" else "Device check",
-            desc = notes.ifBlank { "Memory · Video · Audio · Storage" },
-            value = if (assessing) "Running…" else if (assessed) "Run again" else "Run", focus = focus,
+            title = if (assessed) stringResource(R.string.settings_device_check_complete) else stringResource(R.string.settings_device_check),
+            desc = notes.ifBlank { stringResource(R.string.settings_memory_video_audio_storage) },
+            value = if (assessing) stringResource(R.string.settings_running) else if (assessed) stringResource(R.string.settings_run_again) else stringResource(R.string.settings_run), focus = focus,
         ) {
             if (assessing) return@ValueRow
             assessing = true
@@ -417,9 +361,9 @@ internal fun deviceCarePage(scope: LazyListScope, focus: FocusRequester) {
         val homeState = remember { com.carteltv.tv.engine.stability.HomeAuthority.homeSummary(ctx) }
         var resultLine by remember { mutableStateOf<String?>(null) }
         ValueRow(
-            title = if (hasPerm) "System permission · Granted" else "System permission",
-            desc = homeState + if (hasPerm) "" else " · Grant WRITE_SECURE_SETTINGS via ADB",
-            value = if (hasPerm) "Apply" else "Info", focus = null,
+            title = if (hasPerm) stringResource(R.string.settings_system_permission_granted) else stringResource(R.string.settings_system_permission),
+            desc = homeState + if (hasPerm) "" else stringResource(R.string.settings_grant_write_secure_settings_via_adb),
+            value = if (hasPerm) stringResource(R.string.settings_apply) else stringResource(R.string.settings_info), focus = null,
         ) {
             if (!hasPerm) {
                 resultLine = "adb shell pm grant com.carteltv.tv android.permission.WRITE_SECURE_SETTINGS"
@@ -435,9 +379,9 @@ internal fun deviceCarePage(scope: LazyListScope, focus: FocusRequester) {
         val installed = remember { runCatching { ctx.packageManager.getPackageInfo("com.shielddoctor.tv", 0) }.isSuccess }
         ValueRow(
             title = "Shield Doctor",
-            desc = if (installed) "Storage · Background processes"
-                   else "Not installed",
-            value = if (installed) "Open" else "Unavailable", focus = null,
+            desc = if (installed) stringResource(R.string.settings_storage_background_processes)
+                   else stringResource(R.string.settings_not_installed),
+            value = if (installed) stringResource(R.string.settings_open) else stringResource(R.string.settings_unavailable), focus = null,
         ) {
             if (installed) runCatching {
                 ctx.startActivity(
@@ -447,48 +391,48 @@ internal fun deviceCarePage(scope: LazyListScope, focus: FocusRequester) {
             }
         }
 
-        Section("Timers")
+        Section(stringResource(R.string.settings_timers))
         var timerLine by remember { mutableStateOf<String?>(null) }
         var sleepDefault by remember { mutableIntStateOf(AppPreferences.sleepMinutes) }
-        Caption("Standby timer: shows the idle display when the time is up")
+        Caption(stringResource(R.string.settings_standby_timer_shows_the_idle_display))
         listOf(15, 30, 45, 60, 90).forEach { m ->
             ValueRow(
-                title = "Standby · $m min",
-                desc = "Shows the standby clock when the time is up",
-                value = if (sleepDefault == m) "Default" else "Start", focus = null,
+                title = stringResource(R.string.settings_standby_min, m),
+                desc = stringResource(R.string.settings_shows_the_standby_clock_when_the),
+                value = if (sleepDefault == m) stringResource(R.string.settings_default) else stringResource(R.string.settings_start), focus = null,
             ) {
                 AppPreferences.sleepMinutes = m
                 sleepDefault = m
                 SleepTimerState.armSleep(m)
-                timerLine = "Standby timer set for " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+                timerLine = resources.getString(R.string.settings_standby_timer_set_for) + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
                     .format(java.util.Date(SleepTimerState.sleepAtMs))
             }
         }
-        Caption("Auto-pause: pauses playback when the time is up")
+        Caption(stringResource(R.string.settings_auto_pause_pauses_playback_when_the))
         listOf(30, 60, 120).forEach { m ->
             ValueRow(
-                title = "Auto-pause · $m min",
-                desc = "Applies to the next video you play",
-                value = "Start", focus = null,
+                title = stringResource(R.string.settings_auto_pause_min, m),
+                desc = stringResource(R.string.settings_applies_to_the_next_video_you),
+                value = stringResource(R.string.settings_start), focus = null,
             ) {
                 SleepTimerState.armMediaStop(m)
-                timerLine = "Auto-pause timer set for $m min."
+                timerLine = resources.getString(R.string.settings_auto_pause_timer_set_for_min, m)
             }
         }
         ValueRow(
-            title = "Clear auto-pause", desc = "Removes the auto-pause timer",
-            value = "Clear", focus = null,
-        ) { SleepTimerState.clearMedia(); timerLine = "Cleared." }
+            title = stringResource(R.string.settings_clear_auto_pause), desc = stringResource(R.string.settings_removes_the_auto_pause_timer),
+            value = stringResource(R.string.settings_clear), focus = null,
+        ) { SleepTimerState.clearMedia(); timerLine = resources.getString(R.string.settings_cleared) }
         timerLine?.let { Result(it) }
 
-        Section("Notices")
+        Section(stringResource(R.string.settings_notices))
         var noticePopups by remember { mutableStateOf(AppPreferences.noticePopups) }
         ValueRow(
-            title = if (NotificationMirror.connected) "Listener active · ${NotificationMirror.items.size} queued"
-                    else "Listener inactive",
-            desc = if (NotificationMirror.connected) "The latest notices are listed below"
+            title = if (NotificationMirror.connected) stringResource(R.string.settings_listener_active_queued, NotificationMirror.items.size)
+                    else stringResource(R.string.settings_listener_inactive),
+            desc = if (NotificationMirror.connected) stringResource(R.string.settings_the_latest_notices_are_listed_below)
                    else "adb: cmd notification allow_listener com.carteltv.tv/.guard.NotificationListenerGuard",
-            value = if (noticePopups) "On" else "Off", focus = null,
+            value = if (noticePopups) stringResource(R.string.settings_on) else stringResource(R.string.settings_off_2), focus = null,
         ) {
             noticePopups = !noticePopups
             AppPreferences.noticePopups = noticePopups
@@ -497,16 +441,16 @@ internal fun deviceCarePage(scope: LazyListScope, focus: FocusRequester) {
             ValueRow(
                 title = n.title.ifBlank { n.pkg },
                 desc = n.text.take(90).ifBlank { " " },
-                value = "Clear", focus = null,
+                value = stringResource(R.string.settings_clear), focus = null,
             ) { runCatching { NotificationMirror.items.removeAll { it.key == n.key } } }
         }
 
-        Section("Diagnostic bundle")
+        Section(stringResource(R.string.settings_diagnostic_bundle))
         var diagText by remember { mutableStateOf("") }
         ValueRow(
-            title = "Privacy-safe report",
-            desc = "Removes tokens, IP and MAC addresses, emails and RTSP links, then copies the result to the clipboard.",
-            value = "Generate", focus = null,
+            title = stringResource(R.string.settings_privacy_safe_report),
+            desc = stringResource(R.string.settings_removes_tokens_ip_and_mac_addresses),
+            value = stringResource(R.string.settings_generate), focus = null,
         ) {
             scope2.launch {
                 val txt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -526,9 +470,9 @@ internal fun screensaverPage(scope: LazyListScope, focus: FocusRequester) {
     scope.item {
         val ctx = androidx.compose.ui.platform.LocalContext.current
         ValueRow(
-            title = "CartelTV standby clock",
-            desc = "Open the system screen saver settings",
-            value = "Open", focus = focus,
+            title = stringResource(R.string.settings_carteltv_standby_clock),
+            desc = stringResource(R.string.settings_open_the_system_screen_saver_settings),
+            value = stringResource(R.string.settings_open), focus = focus,
         ) {
             runCatching {
                 ctx.startActivity(Intent(Settings.ACTION_DREAM_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -548,31 +492,33 @@ internal class ConfigState {
 internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: ConfigState) {
     scope.item {
         ValueRow(
-            title = "Export configuration",
-            desc = "Creates a portable code. Passwords and keys are not included.",
-            value = "Export", focus = focus,
+            title = stringResource(R.string.settings_export_configuration),
+            desc = stringResource(R.string.settings_creates_a_portable_code_passwords_and),
+            value = stringResource(R.string.settings_export), focus = focus,
         ) {
             cfg.code = com.carteltv.tv.data.setup.SetupCodec.encode(
                 com.carteltv.tv.data.setup.SetupCodec.capture())
             cfg.status = ""
         }
         ValueRow(
-            title = "Import configuration",
-            desc = "Applies immediately. You can revert to the previous configuration.",
-            value = "Import", focus = null,
+            title = stringResource(R.string.settings_import_configuration),
+            desc = stringResource(R.string.settings_applies_immediately_you_can_revert_to),
+            value = stringResource(R.string.settings_import), focus = null,
         ) { cfg.import = true }
+        val undoCtx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
         if (cfg.canUndo) {
             ValueRow(
-                title = "Revert import",
-                desc = "Restore the previous configuration",
-                value = "Revert", focus = null,
+                title = stringResource(R.string.settings_revert_import),
+                desc = stringResource(R.string.settings_restore_the_previous_configuration),
+                value = stringResource(R.string.settings_revert), focus = null,
             ) {
                 runCatching {
                     val snap = cfg.snapshot ?: return@ValueRow
                     com.carteltv.tv.data.setup.SetupCodec.apply(
                         com.carteltv.tv.data.setup.SetupCodec.decode(snap))
                     cfg.canUndo = false
-                    cfg.status = "The previous configuration has been restored."
+                    cfg.status = resources.getString(R.string.settings_the_previous_configuration_has_been_restored)
                 }
             }
         }
@@ -583,7 +529,7 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             backupScope.launch {
-                cfg.status = "Saving library…"
+                cfg.status = resources.getString(R.string.settings_saving_library)
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val text = com.carteltv.tv.data.setup.LibraryBackup.encode(
@@ -591,8 +537,8 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
                         (libCtx.contentResolver.openOutputStream(uri, "wt")
                             ?: throw IllegalStateException("Could not open output stream"))
                             .use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                        "Library saved."
-                    }.getOrElse { "Export failed: ${it.message}" }
+                        resources.getString(R.string.settings_library_saved)
+                    }.getOrElse { resources.getString(R.string.settings_export_failed, it.message) }
                 }
                 cfg.status = result
             }
@@ -602,7 +548,7 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
         ) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             backupScope.launch {
-                cfg.status = "Restoring library…"
+                cfg.status = resources.getString(R.string.settings_restoring_library)
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val text = (libCtx.contentResolver.openInputStream(uri)
@@ -610,41 +556,41 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
                             .use { it.readBytes().toString(Charsets.UTF_8) }
                         val (favs, recents) = com.carteltv.tv.data.preferences.AppPreferences.restoreLibrary(
                             com.carteltv.tv.data.setup.LibraryBackup.decode(text))
-                        "Library restored. Added $favs favourites and $recents continue-watching items."
-                    }.getOrElse { "Import failed: ${it.message}" }
+                        resources.getString(R.string.settings_library_restored_added_favourites_and_contin, favs, recents)
+                    }.getOrElse { resources.getString(R.string.settings_import_failed, it.message) }
                 }
                 cfg.status = result
             }
         }
         ValueRow(
-            title = "Export library",
-            desc = "Save favourites and continue watching to a file",
-            value = "Export", focus = null,
+            title = stringResource(R.string.settings_export_library),
+            desc = stringResource(R.string.settings_save_favourites_and_continue_watching_to),
+            value = stringResource(R.string.settings_export), focus = null,
         ) {
             runCatching { libExport.launch("carteltv-library.json") }
-                .onFailure { cfg.status = "No file picker available on this device." }
+                .onFailure { cfg.status = resources.getString(R.string.settings_no_file_picker_available_on_this) }
         }
         ValueRow(
-            title = "Import library",
-            desc = "Adds the contents of a saved file. Nothing is removed.",
-            value = "Import", focus = null,
+            title = stringResource(R.string.settings_import_library),
+            desc = stringResource(R.string.settings_adds_the_contents_of_a_saved),
+            value = stringResource(R.string.settings_import), focus = null,
         ) {
             runCatching { libImport.launch(arrayOf("application/json", "text/plain", "*/*")) }
-                .onFailure { cfg.status = "No file picker available on this device." }
+                .onFailure { cfg.status = resources.getString(R.string.settings_no_file_picker_available_on_this) }
         }
         cfg.status.takeIf { it.isNotBlank() }?.let { Result(it) }
 
         val cfgCtx2 = androidx.compose.ui.platform.LocalContext.current
-        Section("Phone companion")
+        Section(stringResource(R.string.settings_phone_companion))
         var companionOn by remember { mutableStateOf(com.carteltv.tv.companion.PhoneCompanionServer.running) }
         var companionUrl by remember { mutableStateOf(com.carteltv.tv.companion.PhoneCompanionServer.activeUrl(cfgCtx2).orEmpty()) }
         DisposableEffect(Unit) {
             onDispose { com.carteltv.tv.companion.PhoneCompanionServer.stop() }
         }
         ToggleRow(
-            title = "Control from phone",
+            title = stringResource(R.string.settings_control_from_phone),
             desc = if (companionOn && companionUrl.isNotBlank()) companionUrl
-                   else "Starts a token-protected web page on your local network (ports 9090–9099)",
+                   else stringResource(R.string.settings_starts_a_token_protected_web_page),
             value = companionOn, focus = null,
         ) {
             if (companionOn) {
@@ -655,21 +601,21 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
                 val p = com.carteltv.tv.companion.PhoneCompanionServer.start(cfgCtx2)
                 companionOn = p != null
                 companionUrl = com.carteltv.tv.companion.PhoneCompanionServer.activeUrl(cfgCtx2)
-                    ?: if (p != null) "Listening on port $p (no IPv4)" else "No free port"
+                    ?: if (p != null) resources.getString(R.string.settings_listening_on_port_no_ipv4, p) else resources.getString(R.string.settings_no_free_port)
             }
         }
         if (companionOn && companionUrl.isNotBlank()) {
-            Result("On your phone, open $companionUrl")
+            Result(stringResource(R.string.settings_on_your_phone_open, companionUrl))
             Spacer(Modifier.height(ThemeSpec.Space.cozy))
             QrCode(text = companionUrl, cellSize = 5.dp)
         }
 
-        Section("Sync between TVs")
+        Section(stringResource(R.string.settings_sync_between_tvs))
         var peerMain by remember { mutableStateOf(AppPreferences.peerSyncRole == "main") }
         var pairCodeShown by remember { mutableStateOf(com.carteltv.tv.data.sync.PeerSync.pairCode) }
         ToggleRow(
-            title = "Use as the main TV",
-            desc = "Syncs selected settings with other TVs on your network, never passwords or keys",
+            title = stringResource(R.string.settings_use_as_the_main_tv),
+            desc = stringResource(R.string.settings_syncs_selected_settings_with_other_tvs),
             value = peerMain, focus = null,
         ) {
             peerMain = !peerMain
@@ -684,14 +630,14 @@ internal fun configPage(scope: LazyListScope, focus: FocusRequester, cfg: Config
         }
         if (peerMain) {
             ValueRow(
-                title = "Show pairing code",
-                desc = if (pairCodeShown.isNotBlank()) "Code: $pairCodeShown · Port ${com.carteltv.tv.data.sync.PeerSync.activePort}"
-                       else "Creates a four-digit code that other TVs can use to pair",
-                value = "Show code", focus = null,
+                title = stringResource(R.string.settings_show_pairing_code),
+                desc = if (pairCodeShown.isNotBlank()) stringResource(R.string.settings_code_port, pairCodeShown, com.carteltv.tv.data.sync.PeerSync.activePort)
+                       else stringResource(R.string.settings_creates_a_four_digit_code_that),
+                value = stringResource(R.string.settings_show_code), focus = null,
             ) {
                 pairCodeShown = com.carteltv.tv.data.sync.PeerSync.openPairing()
             }
-            if (pairCodeShown.isNotBlank()) Result("Pairing code: $pairCodeShown (valid for 5 minutes)")
+            if (pairCodeShown.isNotBlank()) Result(stringResource(R.string.settings_pairing_code_valid_for_5_minutes, pairCodeShown))
         }
     }
 }

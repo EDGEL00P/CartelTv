@@ -22,9 +22,10 @@ sealed interface Route {
     data object Recents : Route
     data object Library : Route
     data object Discover : Route
-    data object Shelves : Route
+    /** [resume] set opens the page with its stream picker already up on that episode (a movie has none). */
     data class Meta(
         val type: String, val id: String, val title: String, val poster: String?,
+        val resume: MetaResume? = null,
     ) : Route
     data class Movie(
         val streamId: Long, val title: String, val ext: String?,
@@ -59,6 +60,12 @@ object Nav {
     /** The dock section that owns the on-screen stack: the last full-section route in it. */
     private fun owningTab(): AppSection? = stack.lastOrNull { SectionNav.tabOf(it) != null }?.let { SectionNav.tabOf(it) }
 
+    /** The section the top bar marks: a section page's own, a title page's owner, or none (no bar). */
+    val barSection: AppSection?
+        get() =
+            SectionNav.tabOf(current)
+                ?: if (current is Route.Meta || current is Route.Movie || current is Route.Series) owningTab() else null
+
     /**
      * Dock switching: preserve the active section's stack under its own tab and restore
      * the target tab's stack (rooting it at the section route when never visited), so
@@ -68,7 +75,8 @@ object Nav {
         val target = tab.route
         if (current == target && savedStacks[tab] == null) return
         ShellChrome.lastContentFocus = null
-        owningTab()?.let { savedStacks[it] = stack.toList() }
+        // Picking the section that already owns the stack (from one of its title pages) goes back to its root.
+        owningTab()?.takeIf { it != tab }?.let { savedStacks[it] = stack.toList() }
         val restored = savedStacks.remove(tab)
         stack.clear()
         if (restored != null) {
@@ -92,7 +100,6 @@ val Route.stateKey: String
         Route.Movies -> "movies"
         Route.Library -> "library"
         Route.Discover -> "discover"
-        Route.Shelves -> "shelves"
         Route.SeriesBrowse -> "seriesBrowse"
         Route.Scores -> "scores"
         Route.Weather -> "weather"

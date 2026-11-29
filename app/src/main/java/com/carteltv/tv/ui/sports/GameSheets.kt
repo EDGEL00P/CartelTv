@@ -4,11 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -24,9 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,38 +31,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Text
-import com.carteltv.tv.alert.KickoffAlertScheduler
-import com.carteltv.tv.alert.LiveScoreMonitor
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
-import com.carteltv.tv.data.espn.EspnScoreboardClient
-import com.carteltv.tv.data.espn.GameChannelFinder
-import com.carteltv.tv.data.espn.GameChannelResolver
-import com.carteltv.tv.data.espn.GuideGameMatcher
 import com.carteltv.tv.data.espn.LeagueCatalog
-import com.carteltv.tv.data.espn.MatchConditions
-import com.carteltv.tv.data.espn.MatchConditionsSource
-import com.carteltv.tv.data.espn.surfaceForLeague
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.sportsguide.SportsGuideFeedClient
-import com.carteltv.tv.data.xtream.EpgIndexDatabase
-import com.carteltv.tv.data.xtream.LiveChannels
-import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.nav.AppLauncher
-import com.carteltv.tv.ui.components.SurfaceBackdrop
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.nav.cardSurface
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusRing
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DialogButton(
@@ -96,7 +76,8 @@ internal fun DialogButton(
             fontSize = ThemeSpec.Type.body,
             fontWeight = FontWeight.Bold,
             color = ThemeSemantics.textEmphatic,
-            maxLines = 1,
+            // An action names what it acts on ("Record every Washington game"); it wraps rather than lose the end.
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -118,9 +99,9 @@ internal fun DialogButton(
  * The finder's reasons are written for debugging ("guide: both teams in the title with a vs/at, at game"). The viewer
  * only needs to know why a channel is offered.
  */
-internal fun matchReasonLabel(reason: String): String =
+@Composable internal fun matchReasonLabel(reason: String): String =
     when {
-        reason.startsWith("guide:") -> "On the guide now"
+        reason.startsWith("guide:") -> stringResource(R.string.sports_on_guide_now)
         else -> reason.replaceFirstChar { it.uppercase() }
     }
 
@@ -184,244 +165,10 @@ internal fun DialogFrame(
     }
 }
 
-/** What to do with one game: watch it, follow it, follow a team, or be reminded at kickoff. */
-@Composable
-fun GameSheet(
-    league: String,
-    g: EspnScoreboardClient.Score,
-    onDismiss: () -> Unit,
-    onChanged: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val client = ProviderSession.current
-    var tick by remember { mutableIntStateOf(0) }
-    var matches by remember { mutableStateOf<List<GameChannelResolver.Match>?>(null) }
-    var guideRights by remember(g.name, g.startMs) { mutableStateOf<List<String>>(emptyList()) }
-    val first = remember { FocusRequester() }
-    val conditions by produceState<MatchConditions?>(null, g.name, g.startMs, g.location) {
-        value = MatchConditionsSource.load(g)
-    }
-    val surface = remember(league) { surfaceForLeague(league) }
-
-    LaunchedEffect(g.name, g.startMs, league) {
-        val feed = SportsGuideFeedClient.cached() ?: return@LaunchedEffect
-        val slug =
-            LeagueCatalog.ALL_LEAGUES
-                .firstOrNull { it.first.equals(league, ignoreCase = true) }
-                ?.second
-                ?.substringAfterLast('/') ?: league.lowercase()
-        val leagueGames = SportsGuideFeedClient.gamesForLeague(feed, slug)
-        val targetMs = g.startMs
-        val match =
-            leagueGames.minByOrNull { game ->
-                val gameMs =
-                    runCatching {
-                        java.time.Instant
-                            .parse(game.startUtc)
-                            .toEpochMilli()
-                    }.getOrDefault(0L)
-                val timeDelta = if (targetMs > 0L && gameMs > 0L) kotlin.math.abs(gameMs - targetMs) else Long.MAX_VALUE
-                val title = game.title.lowercase()
-                val nameA = (g.nameA ?: "").lowercase()
-                val nameB = (g.nameB ?: "").lowercase()
-                val nameHit = (nameA.isNotBlank() && title.contains(nameA)) || (nameB.isNotBlank() && title.contains(nameB))
-                if (nameHit) timeDelta else timeDelta + 86_400_000L
-            }
-        val chosen =
-            match?.takeIf {
-                val gameMs =
-                    runCatching {
-                        java.time.Instant
-                            .parse(it.startUtc)
-                            .toEpochMilli()
-                    }.getOrDefault(0L)
-                targetMs <= 0L || gameMs <= 0L || kotlin.math.abs(gameMs - targetMs) <= 3_600_000L
-            }
-        guideRights =
-            (chosen?.rightsCurated ?: emptyList())
-                .filter { it.isNotBlank() }
-                .distinct()
-    }
-
-    LaunchedEffect(g.name) { matches = GameChannelFinder.rank(ctx, g, league) }
-    // Asked again when the matches arrive, so focus moves from the placeholder button to "Tune in".
-    LaunchedEffect(matches != null) { suspendRunCatching { first.awaitFocus() } }
-
-    fun watch(m: GameChannelResolver.Match) {
-        val c = client ?: return
-        AppPreferences.sportsChannelPicks = GameChannelResolver.withPick(AppPreferences.sportsChannelPicks, g, m.stream.streamId)
-        AppLauncher.player(ctx, c.liveUrl(m.stream.streamId), m.stream.name, "live:${m.stream.streamId}")
-        onDismiss()
-    }
-
-    val followed = remember(tick) { LiveScoreMonitor.isFollowed(ctx, league, g.name) }
-    val reminded = remember(tick) { KickoffAlertScheduler.hasAlert(ctx, league, g.name) }
-    val list = matches
-    val top = list?.firstOrNull()
-
-    DialogFrame(
-        title = "${g.nameB ?: g.abbrB ?: ""} at ${g.nameA ?: g.abbrA ?: ""}",
-        subtitle = listOfNotNull(league, g.network).joinToString(" · "),
-        onDismiss = onDismiss,
-    ) {
-        surface?.let { playingSurface ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                    .background(ThemeSemantics.surfaceRest),
-            ) {
-                SurfaceBackdrop(playingSurface, Modifier.fillMaxSize())
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            listOf(
-                                ThemeSemantics.scrimBlack.copy(alpha = 0.1f),
-                                ThemeSemantics.scrimBlack.copy(alpha = 0.78f),
-                            ),
-                        ),
-                    ),
-                )
-                Text(
-                    league,
-                    fontSize = ThemeSpec.Type.meta,
-                    fontWeight = FontWeight.Bold,
-                    color = ThemeSemantics.onMedia,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(ThemeSpec.Space.md),
-                    maxLines = 1,
-                )
-            }
-        }
-        conditions?.let { w ->
-            Text(
-                MatchConditionsSource.summary(w, { "%.0f°".format(it) }, { "%.0f km/h".format(it) }),
-                fontSize = ThemeSpec.Type.meta,
-                color = ThemeSemantics.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        when {
-            client == null -> {
-                Text(
-                    "Sign in to a TV provider to watch the game.",
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-
-            list == null -> {
-                Text(
-                    "Finding the broadcast…",
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-
-            top == null -> {
-                Text(
-                    "No channel is showing this game.",
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-
-            else -> {
-                DialogButton(
-                    "Tune in",
-                    com.carteltv.tv.data.xtream.GuideModel
-                        .displayName(top.stream.name),
-                    Modifier.focusRequester(first),
-                ) { watch(top) }
-                if (list.size > 1) {
-                    Text(
-                        "Other channels",
-                        fontSize = ThemeSpec.Type.label,
-                        color = ThemeSemantics.textTertiary,
-                        modifier = Modifier.padding(top = ThemeSpec.Space.sm),
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                    // The sheet already scrolls, so a lazy grid cannot live here: pair the alternates into two-up rows.
-                    list.drop(1).take(4).chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                            pair.forEach { m ->
-                                DialogButton(
-                                    com.carteltv.tv.data.xtream.GuideModel
-                                        .displayName(m.stream.name),
-                                    matchReasonLabel(m.reason),
-                                    Modifier.weight(1f),
-                                ) { watch(m) }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-
-        if (guideRights.isNotEmpty()) {
-            Text(
-                "Where to watch",
-                fontSize = ThemeSpec.Type.label,
-                color = ThemeSemantics.textTertiary,
-                modifier = Modifier.padding(top = ThemeSpec.Space.sm),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            guideRights.take(6).forEach { right ->
-                Text(
-                    right,
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = ThemeSpec.Space.xs),
-                )
-            }
-        }
-
-        DialogButton(
-            if (followed) "Stop tracking" else "Track this game",
-            modifier = if (top == null) Modifier.focusRequester(first) else Modifier,
-        ) {
-            LiveScoreMonitor.toggle(ctx, league, g.name)
-            tick++
-            onChanged()
-        }
-
-        if (g.state == "pre") {
-            DialogButton(if (reminded) KickoffAlertScheduler.CANCEL_TEXT else KickoffAlertScheduler.ARM_TEXT) {
-                if (reminded) {
-                    KickoffAlertScheduler.cancelAlert(ctx, league, g.name)
-                } else {
-                    val c = client
-                    KickoffAlertScheduler.armAlert(ctx, league, g, top?.let { c?.liveUrl(it.stream.streamId) }, top?.stream?.name)
-                }
-                tick++
-                onChanged()
-            }
-        }
-
-        listOf(g.nameB, g.nameA).filterNotNull().distinct().forEach { team ->
-            val mine = remember(tick, team) { KickoffAlertScheduler.inCrew(ctx, league, team) }
-            DialogButton(if (mine) "Unfollow $team" else "Follow $team") {
-                KickoffAlertScheduler.toggleCrew(ctx, league, team)
-                tick++
-                onChanged()
-            }
-        }
-    }
-}
-
-/** Switch leagues on or off and mark a favourite. */
+/**
+ * Switch leagues on or off and mark a favourite. Leagues sit under their sport, fighting first, each with one press
+ * to switch the whole sport; the country sets above them replace the list in one go.
+ */
 @Composable
 fun LeaguePicker(
     onDismiss: () -> Unit,
@@ -433,60 +180,91 @@ fun LeaguePicker(
     var fav by remember { mutableStateOf(AppPreferences.sportsFavoriteLeague) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { suspendRunCatching { first.awaitFocus() } }
+    val sports = remember { LeagueCatalog.BY_SPORT }
+    val firstLeague =
+        sports
+            .first()
+            .second
+            .first()
+            .first
+    val fullSpan: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
-    DialogFrame("Leagues", null, onDismiss, message = "Press OK to switch a league on or off. Choose \u2605 to open on it first.") {
+    // The board needs at least one league, so the last one cannot be switched off.
+    fun save(next: Set<String>) {
+        if (next.isEmpty()) return
+        enabled = next
+        AppPreferences.activeLeagues =
+            LeagueCatalog.ALL_LEAGUES
+                .map { it.first }
+                .filter { it in next }
+                .joinToString(",")
+        onChanged()
+    }
+
+    DialogFrame(
+        stringResource(R.string.sports_leagues),
+        stringResource(R.string.sports_enabled_count, enabled.size, LeagueCatalog.ALL_LEAGUES.size),
+        onDismiss,
+        message = stringResource(R.string.sports_league_help),
+    ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.heightIn(max = 460.dp),
             horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
         ) {
-            items(LeagueCatalog.REGIONS, key = { "region:" + it.first }, contentType = { "region" }) { (region, labels) ->
-                DialogButton(label = "$region leagues", detail = "Use these leagues") {
-                    val next = labels.toSet()
-                    enabled = next
-                    AppPreferences.activeLeagues =
-                        LeagueCatalog.ALL_LEAGUES
-                            .map { it.first }
-                            .filter { it in next }
-                            .joinToString(",")
-                    onChanged()
+            sports.forEach { (sport, leagues) ->
+                val keys = leagues.map { it.first }
+                val on = keys.count { it in enabled }
+                item(key = "sport:" + sport.name, span = fullSpan, contentType = "header") {
+                    PickerHeader(sport.title, stringResource(R.string.sports_enabled_count, on, keys.size))
                 }
-            }
-            items(LeagueCatalog.ALL_LEAGUES, key = { it.first }, contentType = { "feed" }) { (label, _) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                    DialogButton(
-                        label = label,
-                        detail = if (label in enabled) "On" else "Off",
-                        modifier =
-                            Modifier.weight(1f).let {
-                                if (label ==
-                                    LeagueCatalog.ALL_LEAGUES.first().first
-                                ) {
-                                    it.focusRequester(first)
-                                } else {
-                                    it
-                                }
-                            },
-                    ) {
-                        val next = if (label in enabled) enabled - label else enabled + label
-                        if (next.isNotEmpty()) {
-                            enabled = next
-                            AppPreferences.activeLeagues =
-                                LeagueCatalog.ALL_LEAGUES
-                                    .map { it.first }
-                                    .filter { it in next }
-                                    .joinToString(",")
+                item(key = "all:" + sport.name, contentType = "feed") {
+                    val all = on == keys.size
+                    DialogButton(label = stringResource(R.string.sports_all_sport, sport.title), detail = if (all) stringResource(R.string.sports_turn_off) else stringResource(R.string.sports_turn_on)) {
+                        save(if (all) enabled - keys.toSet() else enabled + keys)
+                    }
+                }
+                items(leagues, key = { it.first }, contentType = { "feed" }) { (label, _) ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                        DialogButton(
+                            label = LeagueCatalog.displayName(label),
+                            detail = if (label in enabled) stringResource(R.string.sports_on) else stringResource(R.string.sports_off),
+                            modifier = Modifier.weight(1f).let { if (label == firstLeague) it.focusRequester(first) else it },
+                        ) {
+                            save(if (label in enabled) enabled - label else enabled + label)
+                        }
+                        DialogButton(if (fav == label) "★" else "☆", modifier = Modifier.width(72.dp)) {
+                            fav = if (fav == label) "" else label
+                            AppPreferences.sportsFavoriteLeague = fav
                             onChanged()
                         }
                     }
-                    DialogButton(if (fav == label) "\u2605" else "\u2606", modifier = Modifier.width(72.dp)) {
-                        fav = if (fav == label) "" else label
-                        AppPreferences.sportsFavoriteLeague = fav
-                        onChanged()
-                    }
                 }
             }
+            item(key = "regions", span = fullSpan, contentType = "header") { PickerHeader(stringResource(R.string.sports_country_sets), stringResource(R.string.sports_replace_list)) }
+            items(LeagueCatalog.REGIONS, key = { "region:" + it.first }, contentType = { "feed" }) { (region, labels) ->
+                DialogButton(label = region, detail = stringResource(R.string.sports_league_count, labels.size)) { save(labels.toSet()) }
+            }
         }
+    }
+}
+
+/** A sport's heading in the league manager, with how many of its leagues are on. */
+@Composable
+private fun PickerHeader(
+    title: String,
+    count: String,
+) {
+    Row(Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.sm), verticalAlignment = Alignment.Bottom) {
+        Text(
+            title.uppercase(java.util.Locale.ROOT),
+            fontSize = ThemeSpec.Type.label,
+            fontFamily = ThemeSpec.Font.broadcast,
+            fontWeight = FontWeight.Bold,
+            color = ThemeSemantics.accent,
+            modifier = Modifier.weight(1f),
+        )
+        Text(count, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textTertiary)
     }
 }

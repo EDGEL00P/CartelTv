@@ -1,6 +1,5 @@
 package com.carteltv.tv.data.watch
 
-import androidx.compose.ui.graphics.ImageBitmap
 
 data class WatchProgress(
     val isMovie: Boolean = false,
@@ -23,6 +22,5 @@ data class WatchProgress(
     val pkg: String? = null,
     val appName: String? = null,
     val subtitle: String? = null,
-    val isNew: Boolean = false,
     val credit: String? = null,
 )

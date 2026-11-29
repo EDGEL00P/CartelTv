@@ -4,14 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.net.HttpURLConnection
-import java.net.URL
 
 class TraktHttpException(
     val code: Int,
@@ -218,6 +213,52 @@ class TraktClient(
         val tmdb: Int?,
         val series: Boolean,
     )
+
+    @Serializable private data class CalendarEnvelope(
+        @SerialName("first_aired") val firstAired: String? = null,
+        val episode: EpisodeStub? = null,
+        val show: MediaStub? = null,
+    )
+
+    @Serializable private data class EpisodeStub(
+        val season: Int? = null,
+        val number: Int? = null,
+        val title: String? = null,
+    )
+
+    /** One episode on the "my shows" calendar. */
+    data class CalendarEpisode(
+        val show: String,
+        val season: Int,
+        val episode: Int,
+        val title: String,
+        val airedMs: Long?,
+        val imdb: String?,
+        val tmdb: Int?,
+    )
+
+    internal fun parseCalendar(raw: String): List<CalendarEpisode> =
+        runCatching {
+            json.decodeFromString<List<CalendarEnvelope>>(raw).mapNotNull { env ->
+                val show = env.show?.takeIf { it.title.isNotBlank() } ?: return@mapNotNull null
+                val episode = env.episode ?: return@mapNotNull null
+                CalendarEpisode(
+                    show = show.title,
+                    season = episode.season ?: return@mapNotNull null,
+                    episode = episode.number ?: return@mapNotNull null,
+                    title = episode.title.orEmpty(),
+                    airedMs = env.firstAired?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
+                    imdb = show.ids?.imdb,
+                    tmdb = show.ids?.tmdb,
+                )
+            }
+        }.getOrDefault(emptyList())
+
+    /** The account's shows airing in the [days] from [from]. Throws when Trakt cannot be reached. */
+    suspend fun myEpisodes(
+        from: java.time.LocalDate,
+        days: Int,
+    ): List<CalendarEpisode> = parseCalendar(get("/calendars/my/shows/$from/$days"))
 
     internal fun parseWatchlist(raw: String): List<WatchlistItem> =
         runCatching {

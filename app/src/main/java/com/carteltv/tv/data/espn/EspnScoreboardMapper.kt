@@ -4,6 +4,8 @@ import com.carteltv.tv.data.network.HttpSupport
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -22,13 +24,18 @@ internal object EspnScoreboardMapper {
     ): List<EspnScoreboardClient.Score> {
         val root = HttpSupport.lenientJson.parseToJsonElement(json).jsonObject
         val events = root["events"]?.jsonArray ?: JsonArray(emptyList())
-        val leagueLogo =
-            ((root["leagues"] as? JsonArray)?.firstOrNull() as? JsonObject)
-                ?.let { (it["logos"] as? JsonArray)?.firstOrNull() as? JsonObject }
-                ?.get("href")
-                ?.jsonPrimitive
-                ?.contentOrNull
+        val leagueLogo = logoForDark(((root["leagues"] as? JsonArray)?.firstOrNull() as? JsonObject)?.get("logos") as? JsonArray)
         return events.take(maxEvents).mapNotNull { ev -> runCatching { toScore(ev, leagueLogo) }.getOrNull() }
+    }
+
+    /**
+     * The league mark drawn for a dark ground: ESPN lists a `"dark"` rel beside the default for marks such as the
+     * Premier League lion, whose default ink disappears on the board. Falls back to the first logo.
+     */
+    fun logoForDark(logos: JsonArray?): String? {
+        val all = logos.orEmpty().mapNotNull { it as? JsonObject }
+        val dark = all.firstOrNull { logo -> (logo["rel"] as? JsonArray).orEmpty().any { (it as? JsonPrimitive)?.contentOrNull == "dark" } }
+        return (dark ?: all.firstOrNull())?.get("href")?.jsonPrimitive?.contentOrNull
     }
 
     /** ESPN dates are ISO-8601 UTC ("2026-11-22T03:00Z"); epoch ms, 0 when unparseable. */
@@ -70,23 +77,19 @@ internal object EspnScoreboardMapper {
         val type = status?.get("type") as? JsonObject
         val detail = type.text("shortDetail") ?: type.text("detail") ?: status.text("displayClock") ?: ""
         val state = type.text("state") ?: ""
-        val competition = event["competitions"]?.jsonArray?.firstOrNull() as? JsonObject ?: return null
-        val competitors = competition["competitors"]?.jsonArray ?: return null
+        // A fight card (UFC, PFL) lists every bout as a competition in running order, so the last is the main event
+        // the card is named for; every other event has the one competition.
+        val competitions = event["competitions"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
+        val card = competitions.size > 1 && competitions.all { c -> (c["competitors"] as? JsonArray).orEmpty().all { (it as? JsonObject)?.get("athlete") != null } }
+        val competition = (if (card) competitions.lastOrNull() else competitions.firstOrNull()) ?: return null
+        val competitors = competition["competitors"]?.jsonArray?.mapNotNull { it as? JsonObject } ?: return null
         if (competitors.size < 2) return null
-        val home =
-            side(
-                (
-                    competitors.firstOrNull { (it as? JsonObject)?.text("homeAway") == "home" }
-                        ?: competitors[0]
-                ) as JsonObject,
-            )
-        val away =
-            side(
-                (
-                    competitors.firstOrNull { (it as? JsonObject)?.text("homeAway") == "away" }
-                        ?: competitors[1]
-                ) as JsonObject,
-            )
+        val fight = competitors.all { it["athlete"] != null && it["team"] == null }
+        val final = state == "post"
+        // Fighters have no home or away: the bill reads "Adesanya vs Magomedov" in their order, left to right.
+        val left = if (fight) competitors.minBy { it["order"]?.jsonPrimitive?.intOrNull ?: Int.MAX_VALUE } else null
+        val home = side(left?.let { l -> competitors.first { it !== l } } ?: competitors.firstOrNull { it.text("homeAway") == "home" } ?: competitors[0], final)
+        val away = side(left ?: competitors.firstOrNull { it.text("homeAway") == "away" } ?: competitors[1], final)
 
         val broadcasts = competition["broadcasts"] as? JsonArray
         val geoBroadcasts = competition["geoBroadcasts"] as? JsonArray
@@ -143,6 +146,8 @@ internal object EspnScoreboardMapper {
             idA = home.id,
             idB = away.id,
             image = gameImage,
+            eventId = event.text("id"),
+            venueId = venue.text("id"),
         )
     }
 
@@ -164,7 +169,8 @@ internal object EspnScoreboardMapper {
         return null
     }
 
-    private fun side(competitor: JsonObject): Side {
+    /** [final]: a fighter with no score shows the result instead, "W" or "L", once the event is over. */
+    private fun side(competitor: JsonObject, final: Boolean): Side {
         val team = competitor["team"] as? JsonObject
         val athlete = competitor["athlete"] as? JsonObject
         val abbr = team.text("abbreviation") ?: athlete.text("shortName") ?: athlete.text("displayName")
@@ -178,7 +184,8 @@ internal object EspnScoreboardMapper {
         return Side(
             abbr,
             logo,
-            competitor.text("score"),
+            competitor.text("score").nonBlank()
+                ?: competitor["winner"]?.jsonPrimitive?.booleanOrNull?.takeIf { final && athlete != null }?.let { if (it) "W" else "L" },
             name,
             record,
             color = team.text("color").nonBlank(),

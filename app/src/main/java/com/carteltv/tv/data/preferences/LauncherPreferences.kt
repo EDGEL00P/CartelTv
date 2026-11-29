@@ -72,35 +72,6 @@ class LauncherPreferences(private val sp: SharedPreferences) {
     /** Generate a short unique ID for new categories. */
     fun nextCategoryId(): String = "cat_${System.currentTimeMillis().toString(36)}"
 
-    /** Custom row types — mirrors Monet's row system. */
-    enum class RowType {
-        /** Auto-populated from app categories (games, video, music, etc.) */
-        Category,
-        /** User manually picks individual apps */
-        Manual,
-        /** Fed by a media source app (Watch Next, TV channels) */
-        Media,
-    }
-
-    @Serializable
-    data class CustomRow(
-        val id: String,
-        val name: String,
-        val type: RowType = RowType.Manual,
-        /** For Manual: explicit app list. For Category: apps matching the category tag. */
-        val appPkgs: List<String> = emptyList(),
-        /** For Category rows: which app category to auto-populate from. */
-        val categoryTag: String = "",
-        /** For Media rows: the source app package name. */
-        val mediaSource: String = "",
-        /** Max apps to show in this row (0 = unlimited). */
-        val maxApps: Int = 0,
-        /** Whether this row is visible on Home. */
-        val visible: Boolean = true,
-        /** Whether to show the row name header. */
-        val showName: Boolean = true,
-    )
-
     @Serializable
     data class AppFolder(
         val id: String,
@@ -200,6 +171,34 @@ class LauncherPreferences(private val sp: SharedPreferences) {
     var reduceTransparency: Boolean
         get() = sp.getBoolean("glass_reduce_transparency", false)
         set(v) = sp.edit().putBoolean("glass_reduce_transparency", v).apply()
+
+    /** How far the whole type hierarchy is scaled: 90, 100, 110 or 120 percent. */
+    var textScalePercent: Int
+        get() = sp.getInt("text_scale_percent", 100).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+        set(v) = sp.edit().putInt("text_scale_percent", v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)).apply()
+
+    /** Which face carries the interface: "house" (CTV Sans), "mono" (CTV Mono) or "accessible" (Atkinson). */
+    var textFace: String
+        get() = sp.getString("text_face", TEXT_FACE_HOUSE)?.takeIf { it in TEXT_FACES } ?: TEXT_FACE_HOUSE
+        set(v) = sp.edit().putString("text_face", v.trim()).apply()
+
+    /** The text sizes the picker offers, in percent. */
+    val textScaleChoices: List<Int> get() = TEXT_SCALE_CHOICES
+
+    private companion object {
+        const val TEXT_SCALE_MIN = 80
+        const val TEXT_SCALE_MAX = 140
+        const val TEXT_FACE_HOUSE = "house"
+        const val TEXT_FACE_MONO = "mono"
+        const val TEXT_FACE_ACCESSIBLE = "accessible"
+        val TEXT_FACES = listOf(TEXT_FACE_HOUSE, TEXT_FACE_MONO, TEXT_FACE_ACCESSIBLE)
+        val TEXT_SCALE_CHOICES = listOf(90, 100, 110, 120)
+    }
+
+    /** Swimwear and lingerie photos on the holiday countdown instead of the scenic ones. Off: the TV is shared. */
+    var glamourHolidayPhotos: Boolean
+        get() = sp.getBoolean("glamour_holiday_photos", false)
+        set(v) = sp.edit().putBoolean("glamour_holiday_photos", v).apply()
 
     /** Active ADW/Nova/Go icon pack package name; empty = stock app icons. */
     var iconPack: String

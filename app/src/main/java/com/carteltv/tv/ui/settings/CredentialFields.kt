@@ -18,7 +18,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.carteltv.tv.ui.components.TvTextField
 import com.carteltv.tv.ui.theme.ThemeSemantics
 

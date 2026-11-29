@@ -1,13 +1,7 @@
 package com.carteltv.tv.ui.screensaver
 
 import android.service.dreams.DreamService
-import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.min
 
 /**
  * "Night Clock" dream — big thin clock, brand dot, date. Custom-drawn so it

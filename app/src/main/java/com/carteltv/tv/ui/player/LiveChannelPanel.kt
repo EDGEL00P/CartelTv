@@ -1,9 +1,12 @@
 package com.carteltv.tv.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,12 +32,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -43,6 +52,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +65,6 @@ import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.LiveChannels
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.data.xtream.XtreamClient
-import com.carteltv.tv.ui.components.ClockFormat
 import com.carteltv.tv.ui.components.FocusMemoryStore
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.awaitFocus
@@ -62,10 +72,9 @@ import com.carteltv.tv.ui.components.combinedClickableNoIndication
 import com.carteltv.tv.ui.live.ChannelLogo
 import com.carteltv.tv.ui.live.GroupChips
 import com.carteltv.tv.ui.live.GuideData
-import com.carteltv.tv.ui.live.TimelineGuide
+import com.carteltv.tv.ui.live.LiveHorizon
 import com.carteltv.tv.ui.live.channelsFor
 import com.carteltv.tv.ui.settings.PinLatch
-import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.delay
@@ -83,6 +92,10 @@ private const val PANEL_IDLE_MS = 15_000L
 
 /** Walking the group rail rebuilds the channel list only once the cursor rests on a group. */
 private const val RAIL_SETTLE_MS = 150L
+
+private val RAIL_OPEN_WIDTH = 176.dp
+private val RAIL_FOLDED_WIDTH = 32.dp
+private val LIST_WIDTH = 360.dp
 
 /** The playing row may not be laid out on the first frame; the panel asks for it a few times before giving up. */
 private const val FOCUS_ATTEMPTS = 10
@@ -112,8 +125,8 @@ private fun rememberNow(): Long {
 }
 
 /**
- * The channel list over the playing picture: groups on the left, the group's channels with what is on
- * now beside them. It opens on the channel playing; OK tunes, hold OK keeps it as a favourite, Right
+ * The channel list over the playing picture, drawn straight onto a scrim: groups on the left, the group's
+ * channels with what is on now beside them, and the one under the cursor set large across the picture. It opens on the channel playing; OK tunes, hold OK keeps it as a favourite, Right
  * opens the full guide and Back closes. Channel up/down then walks the list a channel was tuned from.
  */
 @Composable
@@ -125,6 +138,7 @@ internal fun LiveChannelPanel(
 ) {
     val client = ProviderSession.current ?: return onDismiss()
     val ctx = LocalContext.current
+    val resources = LocalResources.current
     val (all, groups) = rememberLiveLists(client)
     val unlocked = PinLatch.isOpen("groups")
     val locked = remember { AppPreferences.channelGroupConfig().locked }
@@ -139,15 +153,16 @@ internal fun LiveChannelPanel(
     val rail =
         remember(groups, unlocked) {
             buildList {
-                add("all" to "All channels")
-                add("fav" to "Favourites")
-                add("recent" to "Recent")
+                add("all" to resources.getString(R.string.player_all_channels))
+                add("fav" to resources.getString(R.string.player_favourites))
+                add("recent" to resources.getString(R.string.player_recent))
                 groups
                     .filter { unlocked || it.category_id !in locked }
                     .forEach { add(it.category_id to it.category_name) }
             }
         }
     val now = rememberNow()
+    var spotId by remember { mutableStateOf(playingId) }
 
     var touched by remember { mutableIntStateOf(0) }
     LaunchedEffect(touched) {
@@ -160,6 +175,13 @@ internal fun LiveChannelPanel(
     val entry = remember { FocusRequester() }
     val entryIndex = channels.indexOfFirst { it.streamId == playingId }.coerceAtLeast(0)
     var opened by remember { mutableStateOf(false) }
+    // The rail folds to a column of marks while the list holds focus, and opens as the cursor enters it.
+    var railOpen by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        if (railOpen) RAIL_OPEN_WIDTH else RAIL_FOLDED_WIDTH,
+        ThemeSpec.Motion.tweenMid(),
+        label = "railWidth",
+    )
     // The rail cannot take focus until the list holds it, so the panel always opens on the channel playing.
     LaunchedEffect(channels.isNotEmpty()) {
         if (opened || channels.isEmpty()) return@LaunchedEffect
@@ -175,48 +197,87 @@ internal fun LiveChannelPanel(
     }
     LaunchedEffect(pick) { if (opened) listState.scrollToItem(0) }
 
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerLg)
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.72f), 0.65f to Color.Transparent))
-            .onPreviewKeyEvent { closeOnBack(it, onDismiss) || run { if (it.type == KeyEventType.KeyDown) touched++; false } },
+            .background(
+                Brush.horizontalGradient(
+                    0f to PlayerChrome.floor.copy(alpha = 0.92f),
+                    0.42f to PlayerChrome.floor.copy(alpha = 0.7f),
+                    0.68f to Color.Transparent,
+                ),
+            ).background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to PlayerChrome.floor.copy(alpha = 0.82f)))
+            .ambientGlow()
+            .onPreviewKeyEvent {
+                closeOnBack(it, onDismiss) ||
+                    run {
+                        if (it.type == KeyEventType.KeyDown) touched++
+                        false
+                    }
+            },
     ) {
         Row(
             Modifier
                 .fillMaxHeight()
-                .padding(start = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical, bottom = ThemeSpec.Safe.vertical)
-                .playerGlass(shape, heavy = true)
-                .padding(ThemeSpec.Space.sm),
+                .padding(start = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical, bottom = ThemeSpec.Safe.vertical),
+            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.lg),
         ) {
             LazyColumn(
-                Modifier.width(196.dp).fillMaxHeight().focusRestorer(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                Modifier
+                    .width(railWidth)
+                    .fillMaxHeight()
+                    .onFocusChanged { railOpen = it.hasFocus }
+                    .focusRestorer(),
+                verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
             ) {
+                item(key = "eyebrow") {
+                    PlayerEyebrow(
+                        if (railOpen) stringResource(R.string.player_groups) else "",
+                        Modifier.padding(start = ThemeSpec.Space.cozy, top = ThemeSpec.Space.md, bottom = ThemeSpec.Space.sm),
+                        PlayerChrome.inkDim,
+                    )
+                }
                 itemsIndexed(rail, key = { _, g -> g.first }) { _, (id, label) ->
                     PanelRow(
-                        selected = id == pick,
+                        selected = railOpen && id == pick,
                         modifier = Modifier.focusProperties { canFocus = opened },
                         onFocused = { if (opened) railCursor = id },
                         onClick = { railCursor = id },
-                    ) { ink, _ ->
+                    ) { ink, focused ->
+                        // Folded, the label keeps its line so the row's height, and the scroll position, hold.
                         Text(
                             label,
+                            modifier = Modifier.alpha(if (railOpen) 1f else 0f),
                             fontSize = ThemeSpec.Type.label,
                             fontWeight = if (id == pick) FontWeight.SemiBold else FontWeight.Medium,
-                            color = ink,
+                            color = if (focused || id == pick) ink else PlayerChrome.inkMuted,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!railOpen) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (id == pick) ThemeSemantics.accent else PlayerChrome.hairline),
+                            )
+                        }
                     }
                 }
             }
-            Box(Modifier.padding(horizontal = ThemeSpec.Space.sm).width(1.dp).fillMaxHeight().background(PlayerChrome.hairline))
-            Column(Modifier.width(400.dp).fillMaxHeight()) {
-                PanelHeader(rail.firstOrNull { it.first == pick }?.second ?: "Channels", channels.size)
+            Column(Modifier.width(LIST_WIDTH).fillMaxHeight()) {
+                PanelHeader(rail.firstOrNull { it.first == pick }?.second ?: stringResource(R.string.player_channels), channels.size)
                 if (channels.isEmpty()) {
                     Text(
-                        if (all.isEmpty()) "Loading channels…" else "Nothing in this group",
+                        if (all.isEmpty()) {
+                            stringResource(
+                                R.string.player_loading_channels,
+                            )
+                        } else {
+                            stringResource(R.string.player_nothing_in_this_group)
+                        },
                         fontSize = ThemeSpec.Type.label,
                         color = PlayerChrome.inkDim,
                         modifier = Modifier.padding(ThemeSpec.Space.md),
@@ -225,13 +286,12 @@ internal fun LiveChannelPanel(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth().focusRestorer(entry),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
                     ) {
                         itemsIndexed(channels, key = { _, s -> s.streamId }) { index, stream ->
                             GuideData.loadDetached(ctx, client, stream.streamId)
                             val slots = GuideData.slots[stream.streamId].orEmpty()
                             val slot = slots.firstOrNull { GuideModel.phase(it, now) == GuideModel.Phase.LIVE }
-                            val next = slot?.let { live -> slots.firstOrNull { it.startMs >= live.stopMs } }
                             PanelRow(
                                 selected = stream.streamId == playingId,
                                 modifier =
@@ -244,11 +304,22 @@ internal fun LiveChannelPanel(
                                                 false
                                             }
                                         },
+                                onFocused = { spotId = stream.streamId },
                                 onLongClick = {
                                     AppPreferences.toggleFav("live:${stream.streamId}")
                                     val name = GuideModel.displayName(stream.name)
                                     TransientStatus.show(
-                                        if (AppPreferences.isFav("live:${stream.streamId}")) "$name added to Favourites" else "$name removed from Favourites",
+                                        if (AppPreferences.isFav(
+                                                "live:${stream.streamId}",
+                                            )
+                                        ) {
+                                            resources.getString(
+                                                R.string.player_added_to_favourites,
+                                                name,
+                                            )
+                                        } else {
+                                            resources.getString(R.string.player_removed_from_favourites, name)
+                                        },
                                     )
                                 },
                                 onClick = {
@@ -261,7 +332,6 @@ internal fun LiveChannelPanel(
                                     stream = stream,
                                     number = channelNumberOf(all, stream).takeIf { it > 0 } ?: (index + 1),
                                     slot = slot,
-                                    next = next,
                                     now = now,
                                     playing = stream.streamId == playingId,
                                     focused = focused,
@@ -274,6 +344,16 @@ internal fun LiveChannelPanel(
                 PanelHints()
             }
         }
+        ChannelSpotlight(
+            // A group change can leave the last focused channel off the list; the card then shows the entry row.
+            channel = { channels.firstOrNull { it.streamId == spotId } ?: channels.getOrNull(entryIndex) },
+            number = { s -> channelNumberOf(all, s).takeIf { it > 0 } ?: (channels.indexOf(s) + 1) },
+            now = now,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Safe.vertical),
+        )
     }
 }
 
@@ -295,39 +375,52 @@ private fun PanelHeader(
     label: String,
     count: Int,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        Modifier.fillMaxWidth().padding(
+            start = ThemeSpec.Space.cozy,
+            end = ThemeSpec.Space.cozy,
+            top = ThemeSpec.Space.md,
+            bottom = ThemeSpec.Space.md,
+        ),
     ) {
+        PlayerEyebrow(
+            if (count >
+                0
+            ) {
+                stringResource(R.string.player_channels_2, count)
+            } else {
+                stringResource(R.string.player_channels)
+            },
+            color = PlayerChrome.inkDim,
+        )
         Text(
             label,
-            modifier = Modifier.weight(1f),
-            fontSize = ThemeSpec.Type.title,
-            fontFamily = ThemeSpec.Font.broadcast,
+            fontSize = ThemeSpec.Type.titleL,
+            fontFamily = ThemeSpec.Font.display,
             fontWeight = FontWeight.Bold,
+            letterSpacing = ThemeSpec.Type.trackHeadline,
             color = PlayerChrome.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (count > 0) {
-            Text(count.toString(), fontSize = ThemeSpec.Type.label, fontFamily = ThemeSpec.Font.mono, color = PlayerChrome.inkDim)
-        }
     }
 }
 
 @Composable
 private fun PanelHints() {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
-        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-    ) {
-        listOf("OK Watch", "Hold OK Favourite", "▶ Guide").forEach {
-            Text(it, fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, maxLines = 1)
-        }
-    }
+    Text(
+        stringResource(R.string.player_ok_watch_hold_ok_favourite_guide),
+        fontSize = ThemeSpec.Type.micro,
+        color = PlayerChrome.inkDim,
+        maxLines = 1,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.md),
+    )
 }
 
-/** One focusable row of the panel. The focused row is the player's solid light pill; the playing or chosen one is a quiet well. */
+/**
+ * One focusable row of the panel. Focus lights it into the player's solid capsule with a halo; the
+ * playing channel or chosen group carries an accent bar at its leading edge instead of a fill.
+ */
 @Composable
 private fun PanelRow(
     selected: Boolean,
@@ -335,26 +428,41 @@ private fun PanelRow(
     onFocused: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-    content: @Composable (ink: Color, focused: Boolean) -> Unit,
+    content: @Composable BoxScope.(ink: Color, focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
+    val bar = ThemeSemantics.accent
+    val fill by animateColorAsState(
+        if (focused) PlayerChrome.focusFill else PlayerChrome.focusFill.copy(alpha = 0f),
+        ThemeSpec.Motion.tweenMid(),
+        label = "panelRow",
+    )
+    val ink by animateColorAsState(
+        if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink,
+        ThemeSpec.Motion.tweenMid(),
+        label = "panelInk",
+    )
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-            .background(
-                when {
-                    focused -> PlayerChrome.focusFill
-                    selected -> PlayerChrome.wellStrong
-                    else -> Color.Transparent
-                },
-            ).onFocusChanged {
+            .playerHalo(focused, shape)
+            .clip(shape)
+            .background(fill)
+            .drawWithContent {
+                drawContent()
+                if (selected && !focused) {
+                    val w = 3.dp.toPx()
+                    val inset = size.height * 0.24f
+                    drawRoundRect(bar, Offset(0f, inset), Size(w, size.height - inset * 2f), CornerRadius(w / 2f))
+                }
+            }.onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }.combinedClickableNoIndication(onLongClick = onLongClick, onClick = onClick)
-            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
+            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.md),
     ) {
-        content(if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink, focused)
+        content(ink, focused)
     }
 }
 
@@ -363,24 +471,24 @@ private fun ChannelRowContent(
     stream: XtreamClient.LiveStream,
     number: Int,
     slot: GuideModel.Slot?,
-    next: GuideModel.Slot?,
     now: Long,
     playing: Boolean,
     focused: Boolean,
     ink: Color,
 ) {
-    val muted = ink.copy(alpha = 0.68f)
+    val muted = ink.copy(alpha = 0.66f)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             number.toString(),
-            modifier = Modifier.width(40.dp),
-            fontSize = ThemeSpec.Type.label,
-            fontFamily = ThemeSpec.Font.mono,
-            color = muted,
+            modifier = Modifier.width(44.dp),
+            fontSize = ThemeSpec.Type.meta,
+            fontWeight = FontWeight.SemiBold,
+            color = if (playing && !focused) ThemeSemantics.accentBright else muted,
+            style = PlayerTabular,
             maxLines = 1,
         )
-        ChannelLogo(stream, 34.dp)
-        Spacer(Modifier.width(ThemeSpec.Space.cozy))
+        ChannelLogo(stream, 36.dp)
+        Spacer(Modifier.width(ThemeSpec.Space.lg))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -394,51 +502,33 @@ private fun ChannelRowContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (playing) {
-                    Spacer(Modifier.width(ThemeSpec.Space.sm))
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(ThemeSemantics.live))
+                    Spacer(Modifier.width(ThemeSpec.Space.md))
+                    LiveDot(color = if (focused) ink else ThemeSemantics.live)
                 }
             }
             // A channel without guide data is just its name: no placeholder line to read past.
             if (slot != null) {
                 Text(
                     slot.title,
-                    fontSize = ThemeSpec.Type.micro,
+                    fontSize = ThemeSpec.Type.label,
                     color = muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Box(
                     Modifier
-                        .padding(top = 3.dp)
+                        .padding(top = ThemeSpec.Space.sm)
                         .fillMaxWidth()
-                        .height(2.dp)
+                        .height(3.dp)
                         .clip(CircleShape)
-                        .background(ink.copy(alpha = 0.18f)),
+                        .background(ink.copy(alpha = 0.14f)),
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth(programmeProgress(now, slot.startMs, slot.stopMs))
                             .fillMaxHeight()
-                            .background(if (focused) ink else ThemeSemantics.live),
-                    )
-                }
-                // Detail only for the row in focus: when it ends and what follows.
-                if (focused) {
-                    Text(
-                        buildString {
-                            append(timeLeftLabel(slot.stopMs - now))
-                            if (next != null) {
-                                append("  ·  ")
-                                append(ClockFormat.time(next.startMs, AppPreferences.clock24))
-                                append("  ")
-                                append(next.title)
-                            }
-                        },
-                        modifier = Modifier.padding(top = 3.dp),
-                        fontSize = ThemeSpec.Type.micro,
-                        color = muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                            .clip(CircleShape)
+                            .background(if (focused) ink else ThemeSemantics.accent),
                     )
                 }
             }
@@ -447,7 +537,7 @@ private fun ChannelRowContent(
 }
 
 /**
- * The full guide over the playing picture: the same grid as the Live TV page, opened on the channel
+ * The full guide over the playing picture: the same horizon as the Live TV page, opened on the channel
  * playing and the list the panel last showed. OK on a programme tunes its channel; Back returns to the picture.
  */
 @Composable
@@ -464,8 +554,11 @@ internal fun LiveGuideOverlay(
     val channels = remember(all, groups, pick, unlocked) { channelsFor(pick, all, groups, unlocked) }
     var selectedId by remember { mutableStateOf(playingId) }
     val zone = "player-guide:$pick"
-    // The grid restores focus from memory; seeding it opens the guide on the channel playing.
-    remember(zone) { playingId?.let { FocusMemoryStore.remember(zone, it.toString()) } }
+    // The guide restores focus from memory; seeding it opens it on the channel playing.
+    remember(zone) {
+        playingId?.let { FocusMemoryStore.remember(zone, it.toString()) }
+        true
+    }
     val now = rememberNow()
     BackHandler { onDismiss() }
 
@@ -477,37 +570,45 @@ internal fun LiveGuideOverlay(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.80f), Color.Black.copy(alpha = 0.94f))))
+            // The picture is the stage, shaded as the deck shades its artwork: the guide's glass carries the contrast.
+            .drawBehind {
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to PlayerChrome.floor.copy(alpha = 0.70f),
+                        0.6f to PlayerChrome.floor.copy(alpha = 0.25f),
+                    ),
+                )
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to PlayerChrome.floor.copy(alpha = 0.45f),
+                        0.2f to Color.Transparent,
+                        0.45f to Color.Transparent,
+                        1f to PlayerChrome.floor.copy(alpha = 0.75f),
+                    ),
+                )
+            }.ambientGlow()
             .onPreviewKeyEvent { closeOnBack(it, onDismiss) }
             .padding(top = ThemeSpec.Safe.vertical, bottom = ThemeSpec.Space.sm),
     ) {
-        Row(
-            Modifier.padding(start = ThemeSpec.Space.margin, end = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PhosphorIcon(R.drawable.ph_broadcast, ThemeSemantics.live, 16.dp)
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
-            Text(
-                "Guide",
-                fontSize = ThemeSpec.Type.titleL,
-                fontFamily = ThemeSpec.Font.broadcast,
-                fontWeight = FontWeight.Bold,
-                color = PlayerChrome.ink,
-            )
-        }
         GroupChips(groups, pick) { next ->
             pick = next
             LiveBrowse.pick = next
         }
         if (channels.isEmpty()) {
             Text(
-                if (all.isEmpty()) "Loading channels…" else "Nothing in this group",
+                if (all.isEmpty()) {
+                    stringResource(
+                        R.string.player_loading_channels,
+                    )
+                } else {
+                    stringResource(R.string.player_nothing_in_this_group)
+                },
                 fontSize = ThemeSpec.Type.label,
                 color = PlayerChrome.inkDim,
                 modifier = Modifier.padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Space.md),
             )
         } else {
-            TimelineGuide(
+            LiveHorizon(
                 channels = channels,
                 selectedId = selectedId,
                 zone = zone,
@@ -523,6 +624,7 @@ internal fun LiveGuideOverlay(
                 onWatch = ::tune,
                 onTune = { s, _ -> tune(s) },
                 onDetails = { s, _ -> tune(s) },
+                hint = stringResource(R.string.player_ok_watch_back_to_picture),
             )
         }
     }

@@ -12,20 +12,31 @@ The file header carries these notices and must keep them.
 Third-party assets:
   Phosphor Icons, phosphor-icons/core v2.0.8 (app/src/main/res/drawable/ph_*.xml, converted unchanged from the SVGs).
     Copyright (c) 2020-2023 Phosphor Icons. MIT License.
-  Backdrop photograph 'Sea sky and clouds, Ibiza, Spain' by Joselodos (app/src/main/res/drawable-nodpi/bg_stage.jpg, cropped and resized).
-    Wikimedia Commons, CC0 1.0 Public Domain Dedication; no attribution required.
   Meteocons weather icons, @meteocons/svg-static 3.0.0-next.10 by Bas Milius.
     Original fill-style SVGs: third_party/meteocons-svg-3.0.0-next.10/.
     Android vector conversions: app/src/main/res/drawable/mc_*_svg.xml. MIT License.
-  Weather photographs (app/src/main/res/drawable-nodpi/wx_*.jpg), cropped to 16:9 and resized.
-    Wikimedia Commons, all CC0 1.0 Public Domain Dedication; no attribution required, credited here anyway:
-    wx_partly.jpg: BlueSkyWhiteClouds21.jpg by Raysonho @ Open Grid Scheduler / Grid Engine
-    wx_cloudy.jpg: Cloudy Sky Background.jpg by Free Nature Stock
-    wx_fog.jpg: Forest sunrise.jpg by Peter Heeling
-    wx_rain.jpg: Raindrops on windshield in Kent, Washington.jpg by Roc0ast3r
-    wx_storm.jpg: Thunderstorm in Berlin 2021-07-14 02.jpg by Leonhard Lenz
-    wx_night.jpg: Moonlit golf 16k – HDR-Panorama (Greg Zaal via Poly Haven).tif by Greg Zaal
-    wx_snow.jpg: Fog covers Hurricane Ridge (Unsplash).jpg by Jeremy Gallman jeremyfilm
+    Night faces (mc_*_night*_svg.xml) are those conversions with the sun replaced by a crescent moon drawn for this app.
+  Weather photograph (app/src/main/res/drawable-nodpi/wx_snow.jpg), cropped to 16:9 and resized.
+    Wikimedia Commons, CC0 1.0 Public Domain Dedication; no attribution required, credited here anyway:
+    Fog covers Hurricane Ridge (Unsplash).jpg by Jeremy Gallman jeremyfilm
+  Theme photographs (app/src/main/res/drawable-nodpi/theme_*.jpg), cropped to 16:9 and resized.
+    Scenery: Wikimedia Commons, CC0 1.0 Public Domain Dedication (originally Unsplash); credited here anyway:
+    spring_day: Pink-blossom-novosibirsk by Kseniya Petukhova; spring_night: Treetop with blossom and sky by Twinkling Lights
+    summer_day: Coastal bay cliffs by Thomas Kelley; summer_night: Land Extended Pier Night by Ben White
+    autumn_day: Lake island in the autumn by Jeff Hopper; autumn_night: Starry nebula over a forest by Jamison McAndie
+    winter_day: Forest snow in sun by Jaxon Stevens; winter_night: Polar lights over dark trees by Vincent Guth
+    christmas: Christmas lights and lamps by Jez Timms; fireworks: Bridgeport fireworks by Edewaa Foster
+    halloween: Pumpkin farm by Lesly B. Juarez; valentines: Hogakustenbron in the pink and the clouds by Anders Jilden
+    easter: Beautiful tulip field by Thomas Cigolla; st_patricks: Snow on green mountains by Zach Taiji
+    thanksgiving: Harvesting the Wheat Crop by meric tuna
+    Glamour (theme_*_glam), Pexels License (https://www.pexels.com/license/), in the order spring, summer, autumn, winter, christmas, halloween,
+    valentines, easter, st_patricks, thanksgiving, fireworks:
+    https://www.pexels.com/photo/29755294/ https://www.pexels.com/photo/38687674/ https://www.pexels.com/photo/23020466/
+    https://www.pexels.com/photo/20071946/ https://www.pexels.com/photo/29670639/ https://www.pexels.com/photo/40225625/
+    https://www.pexels.com/photo/12524309/ https://www.pexels.com/photo/40770531/ https://www.pexels.com/photo/14510305/
+    https://www.pexels.com/photo/38632164/ https://www.pexels.com/photo/31041707/
+    Lunar New Year (theme_lunar_new_year and its _glam cut, hl_glam_lunar_new_year), Pexels License:
+    https://www.pexels.com/photo/14512855/ https://www.pexels.com/photo/18983992/
   Holiday photographs (app/src/main/res/drawable-nodpi/hl_*.jpg), real stock photography, cropped/composited to 16:9 and resized.
     Each backdrop starts as a Pexels photograph (Pexels License, https://www.pexels.com/license/; attribution is not
     required, credited here anyway), then a posed model in holiday-themed festive dress is composited into the scene

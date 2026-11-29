@@ -22,8 +22,6 @@ object Classifications {
 
     private val json get() = com.carteltv.tv.data.network.HttpSupport.lenientJson
 
-    private fun tmdbRequest(key: String, path: String) = DiscoveryFeeds.tmdbRequest(key, path)
-
     /** MPAA (US) movie codes → plain meaning. */
     private val MOVIE_MEANINGS = mapOf(
         "G" to "General audiences",
@@ -76,7 +74,7 @@ object Classifications {
                     media == "tv" -> "&first_air_date_year=$year"
                     else -> "&primary_release_year=$year"
                 }
-                val (searchUrl, searchHeaders) = tmdbRequest(
+                val (searchUrl, searchHeaders) = DiscoveryFeeds.tmdbRequest(
                     key,
                     "search/$media?query=${java.net.URLEncoder.encode(title, "UTF-8")}$yearParam&include_adult=false",
                 )
@@ -85,7 +83,7 @@ object Classifications {
                     ?.jsonObject?.get("id")?.jsonPrimitive?.content ?: return@withContext null
 
                 val path = if (media == "tv") "tv/$id/content_ratings" else "movie/$id/release_dates"
-                val (url, headers) = tmdbRequest(key, path)
+                val (url, headers) = DiscoveryFeeds.tmdbRequest(key, path)
                 val results = json.parseToJsonElement(com.carteltv.tv.data.network.HttpSupport.getBlocking(url, headers))
                     .jsonObject["results"]?.jsonArray ?: return@withContext null
 

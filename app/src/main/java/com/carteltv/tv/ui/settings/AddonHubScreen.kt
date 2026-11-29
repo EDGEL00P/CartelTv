@@ -2,8 +2,6 @@ package com.carteltv.tv.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -15,19 +13,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.badges.StreamBadges
 import com.carteltv.tv.data.preferences.AppPreferences
@@ -40,6 +38,7 @@ import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.catalog.ActionButton
 import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.FilterChip
+import com.carteltv.tv.ui.components.SubNavTab
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.TvTextField
 import com.carteltv.tv.ui.components.awaitFocus
@@ -59,6 +58,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun ManageAddonsPane(focus: FocusRequester) {
+    val paneCtx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     var url by remember { mutableStateOf(TextFieldValue("")) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -84,20 +85,20 @@ internal fun ManageAddonsPane(focus: FocusRequester) {
                 modifier = Modifier.weight(1f),
                 requester = focus,
             )
-            ActionButton(if (busy) "Checking…" else "Add", filled = url.text.isNotBlank() && !busy) {
+            ActionButton(if (busy) stringResource(R.string.settings_checking) else stringResource(R.string.settings_add), filled = url.text.isNotBlank() && !busy) {
                 // The label already says a check is running; a second OK must not start a rival one.
                 if (busy) return@ActionButton
                 busy = true
                 err = null
                 scope.launch {
-                    val norm = StremioAddons.normalize(url.text)
+                    val norm = StremioClient.normalizeBaseUrl(url.text)
                     suspendRunCatching { StremioClient(norm).manifest() }
                         .onSuccess {
                             AppPreferences.addAddon(norm)
                             url = TextFieldValue("")
                             installed.clear()
                             installed.addAll(StremioAddons.defaultUrls())
-                        }.onFailure { err = "Could not reach the add-on. Check the address and try again." }
+                        }.onFailure { err = resources.getString(R.string.settings_could_not_reach_the_add_on) }
                     busy = false
                 }
             }
@@ -141,7 +142,7 @@ internal fun ManageAddonsPane(focus: FocusRequester) {
                                 .cardSurface(focused)
                                 .onFocusChanged { focused = it.isFocused }
                                 .clickableNoIndication {
-                                    TvDialogs.confirm("Remove addon?", "Remove ${known?.manifest?.name ?: u}?", destructive = true) {
+                                    TvDialogs.confirm(resources.getString(R.string.settings_remove_addon), resources.getString(R.string.settings_remove, known?.manifest?.name ?: u), destructive = true) {
                                         AppPreferences.removeAddon(u)
                                         installed.clear()
                                         installed.addAll(StremioAddons.defaultUrls())
@@ -171,7 +172,7 @@ internal fun ManageAddonsPane(focus: FocusRequester) {
                                     if (logo != null) {
                                         AsyncImage(
                                             model = logo,
-                                            contentDescription = "${manifestName ?: "Addon"} logo",
+                                            contentDescription = stringResource(R.string.settings_logo, manifestName ?: stringResource(R.string.settings_addon)),
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     } else {
@@ -199,7 +200,7 @@ internal fun ManageAddonsPane(focus: FocusRequester) {
                                 )
                             }
                             Text(
-                                if (unreachable) "Not reachable. Will retry later." else known?.manifest?.description ?: u,
+                                if (unreachable) stringResource(R.string.settings_not_reachable_will_retry_later) else known?.manifest?.description ?: u,
                                 fontSize = ThemeSpec.Type.label,
                                 color = ThemeSemantics.textSecondary,
                                 maxLines = 1,
@@ -226,15 +227,15 @@ private fun AddonStatusPill(
     val label =
         when {
             unreachable -> {
-                "Not reachable"
+                stringResource(R.string.settings_not_reachable)
             }
 
             focused -> {
-                "Press OK to remove"
+                stringResource(R.string.settings_press_ok_to_remove)
             }
 
             else -> {
-                "Remove"
+                stringResource(R.string.settings_remove_2)
             }
         }
     val tint = ThemeSemantics.danger
@@ -298,9 +299,21 @@ fun StreamPickerHost(
                     filters,
                 )
         }
+    // List keys are saved in the instance state, so they must be strings; two add-ons can send the same source twice.
+    val orderedKeys =
+        remember(ordered) {
+            val seen = mutableMapOf<String, Int>()
+            ordered.map { stream ->
+                val id = listOf(stream.addon, stream.name, stream.title, stream.url ?: stream.infoHash, stream.filename).joinToString("|")
+                val copy = (seen[id] ?: 0) + 1
+                seen[id] = copy
+                "$id#$copy"
+            }
+        }
     val firstFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val scope = rememberCoroutineScope()
     var badgesTick by remember { mutableIntStateOf(0) }
 
@@ -398,7 +411,7 @@ fun StreamPickerHost(
                 AppLauncher.player(ctx, url, playTitle, playRef, alternates)
                 onDismiss()
             } else {
-                resolveErr = "This source could not be resolved. Check your debrid account in Settings."
+                resolveErr = resources.getString(R.string.settings_this_source_could_not_be_resolved)
             }
         }
     }
@@ -560,10 +573,11 @@ fun StreamPickerHost(
             Modifier
                 .swallowTaps()
                 .trapFocus()
-                .fillMaxWidth()
                 .widthIn(
                     max = 960.dp - 48.dp * 2,
-                ).clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                ).fillMaxWidth()
+                .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                .background(ThemeSemantics.stage)
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -581,7 +595,7 @@ fun StreamPickerHost(
                 ) {
                     AsyncImage(
                         model = met.poster,
-                        contentDescription = "${met.name} poster",
+                        contentDescription = stringResource(R.string.settings_poster, met.name),
                         modifier = Modifier.size(74.dp, 106.dp).clip(RoundedCornerShape(ThemeSpec.Card.corner)),
                     )
                 }
@@ -635,7 +649,7 @@ fun StreamPickerHost(
                 Spacer(Modifier.weight(1f))
                 var closeFocused by remember { mutableStateOf(false) }
                 Text(
-                    "CLOSE",
+                    stringResource(R.string.settings_close),
                     fontSize = ThemeSpec.Type.label,
                     fontWeight = FontWeight.Black,
                     color = if (closeFocused) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
@@ -664,7 +678,7 @@ fun StreamPickerHost(
             ) {
                 item(key = "sort") {
                     FilterChip(
-                        "SORT ${sort.name.replace('_', ' ')}",
+                        stringResource(R.string.settings_sort, sort.name.replace('_', ' ')),
                         sort != com.carteltv.tv.data.preferences.StreamPreferences.Sort.BEST,
                     ) {
                         val next =
@@ -688,7 +702,7 @@ fun StreamPickerHost(
                     }
                 }
                 item(key = "cached") {
-                    FilterChip("CACHED", cachedOnly) {
+                    FilterChip(stringResource(R.string.settings_cached), cachedOnly) {
                         cachedOnly = !cachedOnly
                         AppPreferences.streamCachedOnly =
                             cachedOnly
@@ -696,10 +710,10 @@ fun StreamPickerHost(
                 }
                 item(key = "sources") {
                     val sources = remember(streams) { streams.mapNotNull { it.addon }.distinct().sorted() }
-                    FilterChip("SOURCES", hiddenSources.isNotEmpty()) {
+                    FilterChip(stringResource(R.string.settings_sources), hiddenSources.isNotEmpty()) {
                         TvDialogs.menu(
-                            "Sources",
-                            listOf("All sources") + sources.map { if (it in hiddenSources) "✓ $it" else it },
+                            resources.getString(R.string.settings_sources_2),
+                            listOf(resources.getString(R.string.settings_all_sources)) + sources.map { if (it in hiddenSources) "✓ $it" else it },
                             onPick = { i ->
                                 if (i == 0) {
                                     hiddenSources = emptySet()
@@ -715,11 +729,11 @@ fun StreamPickerHost(
                 }
                 item(key = "auto") {
                     FilterChip(
-                        "AUTO " +
+                        stringResource(R.string.settings_auto) +
                             when (autoPlay) {
-                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.MANUAL -> "OFF"
-                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.FIRST -> "FIRST"
-                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.REGEX -> "MATCH"
+                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.MANUAL -> stringResource(R.string.settings_off)
+                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.FIRST -> stringResource(R.string.settings_first)
+                                com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.REGEX -> stringResource(R.string.settings_match)
                             },
                         autoPlay != com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.MANUAL,
                     ) {
@@ -784,7 +798,7 @@ fun StreamPickerHost(
                     val seasonNums = remember(episodes) { episodes.mapNotNull { it.season }.distinct().sorted() }
                     LazyRow(Modifier.restoreRowFocus(), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                         items(seasonNums, key = { it }) { sn ->
-                            FilterChip("S$sn", selSeason == sn) { selSeason = sn }
+                            SubNavTab("S$sn", selSeason == sn) { selSeason = sn }
                         }
                     }
                     Spacer(Modifier.height(ThemeSpec.Space.cozy))
@@ -818,7 +832,7 @@ fun StreamPickerHost(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    epName(ep.episode) ?: ep.title ?: "Episode ${ep.episode}",
+                                    epName(ep.episode) ?: ep.title ?: stringResource(R.string.settings_episode, ep.episode.toString()),
                                     fontSize = ThemeSpec.Type.meta,
                                     color = ThemeSemantics.textEmphatic,
                                     maxLines = 1,
@@ -858,7 +872,7 @@ fun StreamPickerHost(
                             if (failedAddons >
                                 0
                             ) {
-                                "$failedAddons add-on${if (failedAddons == 1) " did" else "s did"} not respond."
+                                resources.getQuantityString(R.plurals.settings_addons_silent, failedAddons, failedAddons)
                             } else {
                                 null
                             },
@@ -866,7 +880,7 @@ fun StreamPickerHost(
                 }
 
                 ordered.isEmpty() -> {
-                    EmptyState("No source matches these filters.", hint = "Widen the resolution, HDR or cached pick, or show every source.")
+                    EmptyState(stringResource(R.string.settings_no_source_matches_these_filters), hint = stringResource(R.string.settings_widen_the_resolution_hdr_or_cached))
                 }
 
                 else -> {
@@ -876,11 +890,11 @@ fun StreamPickerHost(
                                 StreamRow(
                                     stream =
                                         StremioClient.StreamTuple(
-                                            title = l.title ?: "Last used source",
+                                            title = l.title ?: stringResource(R.string.settings_last_used_source),
                                             url = l.url,
                                             infoHash = l.infoHash,
-                                            addon = "Last used",
-                                            badges = listOf("↺ LAST LINK"),
+                                            addon = stringResource(R.string.settings_last_used),
+                                            badges = listOf(stringResource(R.string.settings_last_link)),
                                         ),
                                     focusedModifier = if (ordered.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
                                     onPlay = { play(it) },
@@ -888,7 +902,7 @@ fun StreamPickerHost(
                                 )
                             }
                         }
-                        items(ordered.size, key = { ordered[it] }) { i ->
+                        items(ordered.size, key = { orderedKeys[it] }) { i ->
                             val s = ordered[i]
                             StreamRow(
                                 stream = s,
@@ -938,7 +952,7 @@ private fun StreamRow(
             )
             Spacer(Modifier.width(ThemeSpec.Space.cozy))
             Text(
-                if (stream.url != null) "WEB" else "DEBRID",
+                if (stream.url != null) stringResource(R.string.settings_web) else stringResource(R.string.settings_debrid),
                 fontSize = ThemeSpec.Type.label,
                 fontWeight = FontWeight.Black,
                 color = ThemeSemantics.accent,
@@ -951,7 +965,7 @@ private fun StreamRow(
             Spacer(Modifier.width(ThemeSpec.Space.cozy))
             Column(Modifier.weight(1f)) {
                 Text(
-                    stream.title ?: stream.name ?: "Unnamed source",
+                    stream.title ?: stream.name ?: stringResource(R.string.settings_unnamed_source),
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textEmphatic,
                     maxLines = 1,

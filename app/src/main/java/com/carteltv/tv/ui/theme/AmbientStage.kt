@@ -28,14 +28,13 @@ private const val AMBIENT_ALPHA = 0.32f
 private const val AMBIENT_TEMPER = 0.30f
 
 /**
- * The colour-thief canvas: the stage floor
- * plus a soft wash of the artwork colour that currently holds the banner, rising where the
+ * The colour-thief canvas: a soft wash of the artwork colour that currently holds the banner, rising where the
  * banner's art ends and dissolving into the black floor down the screen. Drawn, not
  * photographed — one colour field, no imagery — so the shelves over it keep all their own
  * contrast, and the banner and the rows read as one canvas instead of two tiers.
  *
  * [from] is where the wash anchors: the visible foot of the banner's art, so the colour the
- * art already shows keeps flowing below it with no seam. Null [tint] leaves the plain floor.
+ * art already shows keeps flowing below it with no seam. Null [tint] leaves the floor as it is.
  */
 @Composable
 fun AmbientStage(tint: Color?, from: Dp, modifier: Modifier = Modifier) {
@@ -48,11 +47,13 @@ fun AmbientStage(tint: Color?, from: Dp, modifier: Modifier = Modifier) {
     // The tempered wash: the artwork's hue and brightness, a third of its saturation given up.
     val grey = Color(colour.luminance(), colour.luminance(), colour.luminance())
     val wash = lerp(colour, grey, AMBIENT_TEMPER)
+    // Inside a ScreenScaffold the preset backdrop is already the floor; painting another one would hide it.
+    val framed = LocalInScreenScaffold.current
     Box(
         modifier
             .fillMaxSize()
             .drawBehind {
-                drawRect(ThemeSemantics.stage)
+                if (!framed) drawRect(ThemeSemantics.stage)
                 val anchor = from.toPx().coerceIn(0f, size.height)
                 if (colour.alpha > 0.01f && anchor < size.height) {
                     drawRect(

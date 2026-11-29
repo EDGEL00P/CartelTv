@@ -5,7 +5,7 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 internal enum class HolidayKind {
-    NEW_YEAR, VALENTINE, ST_PATRICK, EASTER, NATIONAL_DAY, HALLOWEEN, THANKSGIVING, CHRISTMAS,
+    NEW_YEAR, LUNAR_NEW_YEAR, VALENTINE, ST_PATRICK, EASTER, NATIONAL_DAY, HALLOWEEN, THANKSGIVING, CHRISTMAS,
     NEW_YEARS_EVE, BONFIRE_NIGHT, BOXING_DAY, REMEMBRANCE,
 }
 
@@ -14,12 +14,21 @@ internal enum class HolidayRegion { US, CA, GB, IE, AU, NZ, ZA, IN, OTHER }
 
 internal data class Holiday(val kind: HolidayKind, val name: String, val date: LocalDate, val tagline: String)
 
-/** The holidays the hero counts down to, by country, with the calendar rules that place them each year. */
+/** The holidays Home counts down to, by country, with the calendar rules that place them each year. */
 internal object Holidays {
     /** How far ahead a holiday starts showing, so the countdown feels seasonal instead of permanent. */
     const val LEAD_DAYS = 45L
 
     private const val LEST_WE_FORGET = "Lest we forget."
+
+    /** Lunar New Year follows the moon, so it is listed, from the Hong Kong Observatory's conversion tables. */
+    private val lunarNewYears = listOf(
+        LocalDate.of(2027, 2, 6), LocalDate.of(2028, 1, 26), LocalDate.of(2029, 2, 13), LocalDate.of(2030, 2, 3),
+        LocalDate.of(2031, 1, 23), LocalDate.of(2032, 2, 11), LocalDate.of(2033, 1, 31), LocalDate.of(2034, 2, 19),
+        LocalDate.of(2035, 2, 8), LocalDate.of(2036, 1, 28), LocalDate.of(2037, 2, 15), LocalDate.of(2038, 2, 4),
+        LocalDate.of(2039, 1, 24), LocalDate.of(2040, 2, 12), LocalDate.of(2041, 2, 1), LocalDate.of(2042, 1, 22),
+        LocalDate.of(2043, 2, 10), LocalDate.of(2044, 1, 30), LocalDate.of(2045, 2, 17), LocalDate.of(2046, 2, 6),
+    ).associateBy { it.year }
 
     /** The calendar for a country as the IP lookup names it ("Australia", "United States", ...). */
     fun regionOf(country: String?): HolidayRegion = when (country?.trim()?.lowercase()) {
@@ -41,7 +50,7 @@ internal object Holidays {
 
         add(HolidayKind.NEW_YEAR, "New Year's Day", on(1, 1), "Resolutions start now. Probably.")
         if (region != HolidayRegion.IN) add(HolidayKind.VALENTINE, "Valentine's Day", on(2, 14), "Buy the flowers before 6 PM.")
-        if (region in setOf(HolidayRegion.US, HolidayRegion.CA, HolidayRegion.IE)) {
+        if (region !in setOf(HolidayRegion.ZA, HolidayRegion.IN, HolidayRegion.OTHER)) {
             add(HolidayKind.ST_PATRICK, "St Patrick's Day", on(3, 17), "Wear green or get pinched.")
         }
         if (region != HolidayRegion.IN) add(HolidayKind.EASTER, "Easter", easter(year), "The bunny is on a tight schedule.")
@@ -64,7 +73,8 @@ internal object Holidays {
             }
             else -> Unit
         }
-        if (region in setOf(HolidayRegion.US, HolidayRegion.CA, HolidayRegion.GB, HolidayRegion.IE, HolidayRegion.OTHER)) {
+        if (region != HolidayRegion.IN) {
+            lunarNewYears[year]?.let { add(HolidayKind.LUNAR_NEW_YEAR, "Lunar New Year", it, "Red envelopes at the ready.") }
             add(HolidayKind.HALLOWEEN, "Halloween", on(10, 31), "The pumpkin is judging your costume.")
         }
         if (region == HolidayRegion.GB) add(HolidayKind.BONFIRE_NIGHT, "Bonfire Night", on(11, 5), "Remember, remember.")
@@ -81,12 +91,11 @@ internal object Holidays {
         add(HolidayKind.NEW_YEARS_EVE, "New Year's Eve", on(12, 31), "Practising the countdown shout.")
     }.sortedBy { it.date }
 
-    /** The next holiday on or after [today] that is within [leadDays], or null in the quiet stretches. */
-    fun next(today: LocalDate, region: HolidayRegion, leadDays: Long = LEAD_DAYS): Holiday? =
+    /** Up to [count] holidays on or after [today] and within [leadDays], soonest first; empty in the quiet stretches. */
+    fun upcoming(today: LocalDate, region: HolidayRegion, count: Int = 3, leadDays: Long = LEAD_DAYS): List<Holiday> =
         (inYear(today.year, region) + inYear(today.year + 1, region))
-            .filter { !it.date.isBefore(today) }
-            .minByOrNull { it.date }
-            ?.takeIf { ChronoUnit.DAYS.between(today, it.date) <= leadDays }
+            .filter { !it.date.isBefore(today) && ChronoUnit.DAYS.between(today, it.date) <= leadDays }
+            .take(count)
 
     /** The [n]th [day] of a month: the 4th Thursday of November is US Thanksgiving. */
     fun nthWeekday(year: Int, month: Int, day: DayOfWeek, n: Int): LocalDate =

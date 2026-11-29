@@ -16,29 +16,61 @@ object PhoneKeys {
     @Volatile var sink: ((KeyEvent) -> Unit)? = null
 
     /** Deletes [del] characters, then types [text]. Returns how many characters were typed. */
-    fun type(text: String, del: Int = 0): Int {
+    fun type(
+        text: String,
+        del: Int = 0,
+    ): Int {
         val out = sink ?: error("TV app is not in the foreground")
         repeat(del.coerceIn(0, MAX_DELETES)) { press(out, KeyEvent.KEYCODE_DEL) }
-        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
-            .getEvents(text.take(MAX_CHARS).toCharArray()) ?: return 0
+        val events =
+            KeyCharacterMap
+                .load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+                .getEvents(text.take(MAX_CHARS).toCharArray()) ?: return 0
         events.forEach(out)
         return events.size / 2
     }
 
-    /** [action] is "press" (down + up), or "down"/"up" alone so a held phone button can repeat. */
-    fun key(name: String, action: String = "press") {
-        val out = sink ?: error("TV app is not in the foreground")
-        val code = when (name) {
-            "backspace" -> KeyEvent.KEYCODE_DEL
-            "enter" -> KeyEvent.KEYCODE_ENTER
+    /**
+     * Every name the phone page can send. Physical remotes differ wildly, so the phone pad also
+     * exposes the keys a minimal remote lacks — guide, channel and transport keys.
+     */
+    internal fun keyCodeOf(name: String): Int? {
+        val key = name.trim().lowercase()
+        return when (key) {
+            "backspace", "delete", "del" -> KeyEvent.KEYCODE_DEL
+            "enter", "done" -> KeyEvent.KEYCODE_ENTER
             "up" -> KeyEvent.KEYCODE_DPAD_UP
             "down" -> KeyEvent.KEYCODE_DPAD_DOWN
             "left" -> KeyEvent.KEYCODE_DPAD_LEFT
             "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
-            "ok" -> KeyEvent.KEYCODE_DPAD_CENTER
+            "ok", "center", "select" -> KeyEvent.KEYCODE_DPAD_CENTER
             "back" -> KeyEvent.KEYCODE_BACK
-            else -> error("Unknown key")
+            "home" -> KeyEvent.KEYCODE_HOME
+            "menu" -> KeyEvent.KEYCODE_MENU
+            "mute" -> KeyEvent.KEYCODE_MUTE
+            "volume up", "vol up" -> KeyEvent.KEYCODE_VOLUME_UP
+            "volume down", "vol down" -> KeyEvent.KEYCODE_VOLUME_DOWN
+            "channel up", "ch up" -> KeyEvent.KEYCODE_CHANNEL_UP
+            "channel down", "ch down" -> KeyEvent.KEYCODE_CHANNEL_DOWN
+            "last channel" -> KeyEvent.KEYCODE_LAST_CHANNEL
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "play pause", "play/pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous", "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "guide" -> KeyEvent.KEYCODE_GUIDE
+            in "0".."9" -> KeyEvent.KEYCODE_0 + (key.single() - '0')
+            else -> null
         }
+    }
+
+    /** [action] is "press" (down + up), or "down"/"up" alone so a held phone button can repeat. */
+    fun key(
+        name: String,
+        action: String = "press",
+    ) {
+        val out = sink ?: error("TV app is not in the foreground")
+        val code = keyCodeOf(name) ?: error("Unknown key: $name")
         val t = SystemClock.uptimeMillis()
         when (action) {
             "down" -> out(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
@@ -48,7 +80,10 @@ object PhoneKeys {
         }
     }
 
-    private fun press(out: (KeyEvent) -> Unit, code: Int) {
+    private fun press(
+        out: (KeyEvent) -> Unit,
+        code: Int,
+    ) {
         val t = SystemClock.uptimeMillis()
         out(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
         out(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))

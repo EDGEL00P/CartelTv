@@ -1,5 +1,6 @@
 package com.carteltv.tv.ui.youtube
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,11 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.Text
+import com.carteltv.tv.R
 import com.carteltv.tv.data.youtube.YouTubeApiClient
 import com.carteltv.tv.data.youtube.YouTubeLibrary
 import com.carteltv.tv.data.youtube.YouTubeMusicClient
@@ -53,19 +56,24 @@ import com.carteltv.tv.ui.components.restoreRowFocus
 import com.carteltv.tv.ui.components.shimmer
 import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.theme.CartelBackdrop
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.glassPane
 import kotlinx.coroutines.launch
 
-private fun listenAgainShelf(): YouTubeMusicClient.Shelf? {
+private fun listenAgainShelf(context: Context): YouTubeMusicClient.Shelf? {
     val entries =
         YouTubeLibrary.history().take(12).map {
             YouTubeMusicClient.Entry(it.title, it.channel, it.thumb, it.videoId, playlistId = null)
         }
-    return entries.takeIf { it.isNotEmpty() }?.let { YouTubeMusicClient.Shelf("Your history", "Listen again", it) }
+    return entries.takeIf { it.isNotEmpty() }?.let {
+        YouTubeMusicClient.Shelf(
+            context.getString(R.string.youtube_music_history),
+            context.getString(R.string.youtube_music_listen_again),
+            it,
+        )
+    }
 }
 
 /** The Music version of the YouTube section: shelves of playlists and tracks, played through the same player as the video screen. */
@@ -87,6 +95,7 @@ fun YouTubeMusicScreen() {
     // Fullscreen immersion while a video is playing, as on the video screen: keep the screen on
     // and hide the system bars so the player owns the whole display.
     val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     DisposableEffect(playing != null) {
         val activity = context as? android.app.Activity
         val window = activity?.window
@@ -112,10 +121,10 @@ fun YouTubeMusicScreen() {
         notice = null
         scope.launch {
             val remote = kotlinx.coroutines.withTimeoutOrNull(15_000L) { YouTubeMusicClient.home() }.orEmpty()
-            val listenAgain = listenAgainShelf()
+            val listenAgain = listenAgainShelf(context)
             shelves = if (listenAgain != null) listOf(listenAgain) + remote else remote
             busy = false
-            if (shelves.isEmpty()) notice = "Couldn't load YouTube Music. Check the connection and try again."
+            if (shelves.isEmpty()) notice = resources.getString(R.string.youtube_music_load_failed)
         }
     }
     LaunchedEffect(Unit) { load() }
@@ -140,7 +149,7 @@ fun YouTubeMusicScreen() {
             val s = YouTubeApiClient.resolve(track.videoId)
             resolving = false
             if (s == null || (s.videoUrl == null && s.muxedUrl == null && s.hlsUrl == null && s.audioUrl == null)) {
-                notice = "That track isn't available right now."
+                notice = resources.getString(R.string.youtube_music_track_unavailable)
                 close()
             } else {
                 streams = s.copy(title = track.title)
@@ -156,7 +165,13 @@ fun YouTubeMusicScreen() {
         val restoredQueue = restoreQueueIds.mapNotNull { videoId -> history.firstOrNull { it.videoId == videoId } }
         val video =
             history.firstOrNull { it.videoId == id }
-                ?: YouTubeApiClient.YouTubeVideo(id, "YouTube Music", channel = null, duration = null, thumb = null)
+                ?: YouTubeApiClient.YouTubeVideo(
+                    id,
+                    resources.getString(R.string.youtube_music_title),
+                    channel = null,
+                    duration = null,
+                    thumb = null,
+                )
         play(video, restoredQueue.ifEmpty { listOf(video) })
     }
 
@@ -183,7 +198,7 @@ fun YouTubeMusicScreen() {
 
                 else -> {
                     resolving = false
-                    notice = "Couldn't open that playlist."
+                    notice = resources.getString(R.string.youtube_music_playlist_failed)
                 }
             }
         }
@@ -203,10 +218,12 @@ fun YouTubeMusicScreen() {
                 streams = live,
                 next = queue.indexOfFirst { it.videoId == current.videoId }.let { at -> if (at >= 0) queue.getOrNull(at + 1) else null },
                 channel = current.channel,
+                queue = queue,
                 onOpenQueue = {},
                 onClosed = ::close,
                 onEnded = ::playNextOrClose,
                 onPlayNext = ::playNextOrClose,
+                onPlayQueued = { play(it, queue) },
             )
         } else {
             ScreenPage {
@@ -345,7 +362,7 @@ private fun MusicEmptyState(
                 PhosphorIcon(com.carteltv.tv.R.drawable.ph_music_notes, ThemeSemantics.textInverse, 30.dp)
             }
             Text(
-                "YouTube Music",
+                stringResource(R.string.youtube_music_title),
                 fontSize = ThemeSpec.Type.titleL,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.display,
@@ -359,7 +376,11 @@ private fun MusicEmptyState(
                 color = ThemeSemantics.textSecondary,
                 textAlign = TextAlign.Center,
             )
-            ActionButton("Retry", filled = true, modifier = Modifier.entryFocus()) { onRetry() }
+            ActionButton(
+                stringResource(R.string.catalog_retry),
+                filled = true,
+                modifier = Modifier.entryFocus(),
+            ) { onRetry() }
         }
     }
 }

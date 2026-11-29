@@ -5,10 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Bundle
-import android.os.Looper
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,15 +41,11 @@ object DeviceLocation {
 
         return withTimeoutOrNull(12_000) {
             suspendCancellableCoroutine { cont ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) { if (cont.isActive) cont.resume(location.fix()) }
-                    override fun onProviderEnabled(provider: String) {}
-                    override fun onProviderDisabled(provider: String) {}
-                    @Deprecated("Required on API < 29") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                val signal = CancellationSignal()
+                lm.getCurrentLocation(usable.first(), signal, ctx.mainExecutor) { location ->
+                    if (cont.isActive) cont.resume(location?.fix())
                 }
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(usable.first(), listener, Looper.getMainLooper())
-                cont.invokeOnCancellation { runCatching { lm.removeUpdates(listener) } }
+                cont.invokeOnCancellation { signal.cancel() }
             }
         }
     }

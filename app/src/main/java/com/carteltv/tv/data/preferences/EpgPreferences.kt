@@ -33,6 +33,23 @@ class EpgPreferences(
         get() = sp.getInt("epg_sync_channels", -1)
         set(v) = sp.edit().putInt("epg_sync_channels", v).apply()
 
+    /** Fingerprint of the matching rules and overrides the last full sync used; a change means "read again". */
+    var epgSyncMatchKey: Int
+        get() = sp.getInt("epg_sync_match_key", 0)
+        set(v) = sp.edit().putInt("epg_sync_match_key", v).apply()
+
+    private fun overridesKey() = "epg_overrides_${providerPreferences.activeProvider()?.id.orEmpty()}"
+
+    /** Guide channels the viewer chose by hand (stream id to guide id), per provider. */
+    var epgOverrides: Map<Long, String>
+        get() = sp.getStringSet(overridesKey(), null).orEmpty().mapNotNull { row ->
+            val stream = row.substringBefore('=').toLongOrNull() ?: return@mapNotNull null
+            stream to row.substringAfter('=')
+        }.toMap()
+        set(v) {
+            sp.edit().putStringSet(overridesKey(), v.map { "${it.key}=${it.value}" }.toSet()).apply()
+        }
+
     /**
      * Reads a SecretVault-protected string; a legacy plaintext value is re-saved encrypted on first read.
      */

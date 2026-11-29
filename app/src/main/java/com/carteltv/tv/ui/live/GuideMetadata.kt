@@ -17,8 +17,12 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object GuideMetadata {
 
-    /** What the details panel can add on top of the EPG line. [backdrop] is a landscape frame where the source has one; [poster] a portrait. */
+    /**
+     * What a title search adds on top of the EPG line. [backdrop] is a landscape frame where the source has one;
+     * [poster] a portrait. [title] is the name the source gave its hit, which may not be the programme searched for.
+     */
     data class Rich(
+        val title: String = "",
         val poster: String? = null,
         val backdrop: String? = null,
         val year: String? = null,
@@ -69,6 +73,13 @@ object GuideMetadata {
         return v
     }
 
+    /**
+     * [lookup] for a listing, kept only when the hit carries the listing's own name: a guide is full of titles
+     * ("News", "Live Football") whose nearest search result is some other programme.
+     */
+    suspend fun forListing(rawTitle: String): Rich? =
+        lookup(cwLookupTitle(rawTitle))?.takeIf { cwArtKey(it.title) == cwArtKey(rawTitle) }
+
     private fun get(url: String, headers: Map<String, String> = mapOf("Accept" to "application/json")): JsonObject? =
         runCatching {
             json.parseToJsonElement(com.carteltv.tv.data.network.HttpSupport.getBlocking(url, headers)) as? JsonObject
@@ -84,6 +95,7 @@ object GuideMetadata {
                 val hit = com.carteltv.tv.core.suspendRunCatching { addon.client.catalog(type, catalog.id, search = q) }
                     .getOrNull()?.firstOrNull { it.name.isNotBlank() } ?: continue
                 return Rich(
+                    title = hit.name,
                     poster = hit.poster,
                     backdrop = hit.background,
                     year = hit.releaseInfo?.take(4)?.takeIf { it.isNotBlank() },
@@ -111,6 +123,7 @@ object GuideMetadata {
             ?: return null
         val isTv = hit.str("media_type") == "tv"
         return Rich(
+            title = (hit.str("title") ?: hit.str("name")).orEmpty(),
             poster = com.carteltv.tv.data.discovery.DiscoveryFeeds.posterUrl(hit.str("poster_path")),
             backdrop = com.carteltv.tv.data.discovery.DiscoveryFeeds.backdropUrl(hit.str("backdrop_path")),
             year = (hit.str("release_date") ?: hit.str("first_air_date"))?.take(4)?.takeIf { it.isNotBlank() },

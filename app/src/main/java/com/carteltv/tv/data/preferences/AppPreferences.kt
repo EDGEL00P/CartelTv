@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.engine.stability.SecretVault
-import kotlinx.serialization.Serializable
 
 /**
  * All local state: session creds, favourites, recents, UX prefs. No cloud.
@@ -48,7 +47,6 @@ object AppPreferences {
     private val generalPreferences by lazy { GeneralPreferences(sp) }
     private val libraryPreferences by lazy { LibraryPreferences(sp, json) { activeProfileId } }
     private val streamPreferences by lazy { StreamPreferences(sp) }
-    private val shelfPreferences by lazy { ShelfPreferences(sp, json) }
 
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
@@ -208,8 +206,6 @@ object AppPreferences {
     /** Adds when absent, removes when saved; returns the new saved state. */
     fun toggleLibrary(entry: LibraryEntry): Boolean = libraryPreferences.toggle(entry)
 
-    fun clearLibrary() = libraryPreferences.clear()
-
     var streamAutoPlay: StreamPreferences.AutoPlay
         get() = streamPreferences.autoPlay
         set(v) {
@@ -258,12 +254,6 @@ object AppPreferences {
             streamPreferences.reuseLastLink = v
         }
 
-    var streamLastLinkMinutes: Int
-        get() = streamPreferences.lastLinkMinutes
-        set(v) {
-            streamPreferences.lastLinkMinutes = v
-        }
-
     fun rememberLastLink(
         ref: String,
         url: String,
@@ -272,33 +262,6 @@ object AppPreferences {
     ) = streamPreferences.remember(ref, url, infoHash, title)
 
     fun lastLink(ref: String): StreamPreferences.LastLink? = streamPreferences.lastLink(ref)
-
-    // ═════════ SHELVES ═════════
-
-    typealias Shelf = ShelfPreferences.Shelf
-
-    fun shelves(): List<Shelf> = shelfPreferences.shelves()
-
-    fun addShelf(shelf: Shelf): Shelf = shelfPreferences.add(shelf)
-
-    fun removeShelf(id: String) = shelfPreferences.remove(id)
-
-    fun updateShelf(shelf: Shelf) = shelfPreferences.update(shelf)
-
-    /** Sticky stream-id → channel-number assignments, kept in [com.carteltv.tv.data.xtream.ChannelNumbering.encode]'s form. */
-    fun channelNumbers(): Map<Long, Int> =
-        com.carteltv.tv.data.xtream.ChannelNumbering
-            .decode(sp.getString("channel_numbers", null))
-
-    fun saveChannelNumbers(numbers: Map<Long, Int>) {
-        sp
-            .edit()
-            .putString(
-                "channel_numbers",
-                com.carteltv.tv.data.xtream.ChannelNumbering
-                    .encode(numbers),
-            ).apply()
-    }
 
     /** Merges a [com.carteltv.tv.data.setup.LibraryBackup] into favourites and recents; returns the counts added. */
     fun restoreLibrary(backup: com.carteltv.tv.data.setup.LibraryBackup.Snapshot): Pair<Int, Int> {
@@ -344,7 +307,7 @@ object AppPreferences {
 
     fun hideWatchNext(key: String) = watchHistoryPreferences.hideWatchNext(key)
 
-    fun addRecent(entry: String) = watchHistoryPreferences.addRecent(entry)
+    fun addRecent(ref: String, title: String, url: String) = watchHistoryPreferences.addRecent(ref, title, url)
 
     /** countdown widget target (epoch ms); 0 = unset */
     var countdownTargetMs: Long
@@ -381,6 +344,23 @@ object AppPreferences {
             .notePlayback(app, entry)
     }
 
+    /** Puts the episode after the finished [fromRef] into recents and the system Watch Next row. */
+    fun queueUpNext(
+        ref: String,
+        title: String,
+        url: String,
+        fromRef: String,
+    ) {
+        val entries = watchHistoryPreferences.recentEntries()
+        if (entries.any { it.ref == ref && it.positionMs > 0 }) return
+        val poster = entries.firstOrNull { it.ref == fromRef }?.poster.orEmpty()
+        watchHistoryPreferences.notePlayback(ref, title, url, poster, 0, 0)
+        val app = appContext ?: return
+        val entry = watchHistoryPreferences.recentEntries().firstOrNull { it.ref == ref } ?: return
+        com.carteltv.tv.data.watch.WatchNextPublisher
+            .upNext(app, entry)
+    }
+
     /** 0.25..4.0, 1f when unset (per-title speed). */
     fun titleSpeed(ref: String): Float = playbackPreferences.titleSpeed(ref)
 
@@ -404,6 +384,29 @@ object AppPreferences {
         ref: String,
         pct: Int,
     ) = playbackPreferences.setTitleSubtitleScale(ref, pct)
+
+    /** Per-title subtitle timing correction in milliseconds, positive is later; 0 when unset. */
+    fun titleSubtitleOffsetMs(ref: String): Int = playbackPreferences.titleSubtitleOffsetMs(ref)
+
+    fun setTitleSubtitleOffsetMs(
+        ref: String,
+        ms: Int,
+    ) = playbackPreferences.setTitleSubtitleOffsetMs(ref, ms)
+
+    /** Cache file name of the online subtitle this title was last shown with; null when it has none. */
+    fun titleOnlineSubtitle(ref: String): String? = playbackPreferences.titleOnlineSubtitle(ref)
+
+    fun setTitleOnlineSubtitle(
+        ref: String,
+        fileName: String,
+    ) = playbackPreferences.setTitleOnlineSubtitle(ref, fileName)
+
+    /** Sound against picture in milliseconds, positive plays the sound later. One value for the whole setup. */
+    var audioSyncMs: Int
+        get() = playbackPreferences.audioSyncMs
+        set(v) {
+            playbackPreferences.audioSyncMs = v
+        }
 
     var cwHideTitles: Boolean
         get() = playbackPreferences.cwHideTitles
@@ -440,6 +443,12 @@ object AppPreferences {
             playbackPreferences.dialogueBoost = v
         }
 
+    var nightMode: Boolean
+        get() = playbackPreferences.nightMode
+        set(v) {
+            playbackPreferences.nightMode = v
+        }
+
     /** resume-card columns; continueWatchingCardColumns */
     var cwColumns: Int
         get() = playbackPreferences.cwColumns
@@ -472,6 +481,7 @@ object AppPreferences {
             playbackPreferences.resumePill = v
         }
 
+    val hasWeatherLocation: Boolean get() = weatherPreferences.hasWeatherLocation
     var weatherLat: Double
         get() = weatherPreferences.weatherLat
         set(v) {
@@ -769,21 +779,16 @@ object AppPreferences {
         }
 
     /** Canonical row ids in their default presentation order. */
-    val homeRowDefaults get() = homePreferences.homeRowDefaults
-
     fun homeRows(): List<String> = homePreferences.homeRows()
 
     fun setHomeRows(order: List<String>) {
         homePreferences.setHomeRows(order)
     }
 
-    fun hideHomeRow(id: String) = homePreferences.hideHomeRow(id)
+    fun hiddenHomeRows(): Set<String> = homePreferences.hiddenHomeRows()
 
-    fun showHomeRowAt(
-        id: String,
-        index: Int = Int.MAX_VALUE,
-    ) {
-        homePreferences.showHomeRowAt(id, index)
+    fun setHiddenHomeRows(ids: Set<String>) {
+        homePreferences.setHiddenHomeRows(ids)
     }
 
     fun hiddenApps(): MutableSet<String> = homePreferences.hiddenApps()
@@ -791,6 +796,10 @@ object AppPreferences {
     fun setHiddenApps(pkgs: Set<String>) {
         homePreferences.setHiddenApps(pkgs)
     }
+
+    fun favouriteApps(): List<String> = homePreferences.favouriteApps()
+
+    fun setFavouriteApps(order: List<String>) = homePreferences.setFavouriteApps(order)
 
     fun bumpLaunchCount(pkg: String) = homePreferences.bumpLaunchCount(pkg)
 
@@ -1062,6 +1071,31 @@ object AppPreferences {
             launcherPreferences.reduceTransparency = v
         }
 
+    /** How far the whole type hierarchy is scaled, in percent (90–120). */
+    var textScalePercent: Int
+        get() = launcherPreferences.textScalePercent
+        set(v) {
+            launcherPreferences.textScalePercent = v
+            com.carteltv.tv.ui.theme.ThemeTypography.setTextScalePercent(v)
+        }
+
+    /** Which face carries the interface: "house", "mono" or "accessible". */
+    var textFace: String
+        get() = launcherPreferences.textFace
+        set(v) {
+            launcherPreferences.textFace = v
+            com.carteltv.tv.ui.theme.ThemeTypography.setTextFace(v)
+        }
+
+    /** The text sizes the picker offers, in percent. */
+    fun launcherTextScaleChoices(): List<Int> = launcherPreferences.textScaleChoices
+
+    var glamourHolidayPhotos: Boolean
+        get() = launcherPreferences.glamourHolidayPhotos
+        set(v) {
+            launcherPreferences.glamourHolidayPhotos = v
+        }
+
     var iconPack: String
         get() = launcherPreferences.iconPack
         set(v) {
@@ -1208,6 +1242,18 @@ object AppPreferences {
     ) {
         epgPreferences.setEpgValidator(url, v)
     }
+
+    var epgSyncMatchKey: Int
+        get() = epgPreferences.epgSyncMatchKey
+        set(v) {
+            epgPreferences.epgSyncMatchKey = v
+        }
+
+    var epgOverrides: Map<Long, String>
+        get() = epgPreferences.epgOverrides
+        set(v) {
+            epgPreferences.epgOverrides = v
+        }
 
     var epgSyncChannels: Int
         get() = epgPreferences.epgSyncChannels

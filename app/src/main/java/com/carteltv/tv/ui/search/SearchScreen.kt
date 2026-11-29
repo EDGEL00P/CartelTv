@@ -1,4 +1,9 @@
 package com.carteltv.tv.ui.search
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import com.carteltv.tv.R
 import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.core.suspendRunCatching
 
@@ -35,12 +40,11 @@ import com.carteltv.tv.nav.Route
 import com.carteltv.tv.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import com.carteltv.tv.ui.settings.PinGate
-import com.carteltv.tv.ui.components.Chip
+import com.carteltv.tv.ui.components.DeckShape
+import com.carteltv.tv.ui.components.SubNavTab
 import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.GridPoster
 import com.carteltv.tv.ui.components.PageError
@@ -60,15 +64,14 @@ import com.carteltv.tv.ui.components.railWrapToStart
 import com.carteltv.tv.ui.components.rememberRailWrapState
 import com.carteltv.tv.ui.components.restoreRowFocus
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.nav.PageChipRow
 import com.carteltv.tv.ui.nav.PagePadding
 
-private enum class SearchFilter(val label: String) {
-    ALL("All"),
-    LIVE("Live TV"),
-    MOVIES("Movies"),
-    SERIES("Series"),
-    APPS("Apps"),
+private enum class SearchFilter(@param:StringRes val label: Int) {
+    ALL(R.string.search_all),
+    LIVE(R.string.nav_live),
+    MOVIES(R.string.nav_on_demand),
+    SERIES(R.string.home_row_series),
+    APPS(R.string.nav_apps),
 }
 
 /** Results of filtering the already-loaded local catalog off the main thread. */
@@ -82,6 +85,7 @@ private data class LocalSearchResults(
 @Composable
 fun SearchScreen(apps: List<LauncherApp>) {
     val appCtx = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val provider by ProviderSession.currentFlow.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf(TextFieldValue("")) }
     var filter by remember { mutableStateOf(SearchFilter.ALL) }
@@ -96,7 +100,6 @@ fun SearchScreen(apps: List<LauncherApp>) {
     var onlineResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var onlineBusy by remember { mutableStateOf(false) }
     var lastOnlineQuery by remember { mutableStateOf(0L) }
-    var lockedApp by remember { mutableStateOf<LauncherApp?>(null) }
     var catalogRetryTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(com.carteltv.tv.voice.SearchPrefill.pending) {
@@ -196,7 +199,7 @@ fun SearchScreen(apps: List<LauncherApp>) {
                     onValueChange = { query = it },
                     modifier = Modifier.padding(start = ThemeSpec.Space.margin, end = ThemeSpec.Safe.horizontal)
                         .entryFocus(enabled = FocusMemoryStore.peek("search") == null),
-                    hint = "Search movies, shows and apps",
+                    hint = stringResource(R.string.search_hint),
                     // Passing through the field (bar to results) must not raise the keyboard; OK does.
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, showKeyboardOnFocus = false),
                     // Results already follow the typing, so the keyboard's Done only hands the remote to them.
@@ -208,17 +211,26 @@ fun SearchScreen(apps: List<LauncherApp>) {
 
                 Spacer(Modifier.height(ThemeSpec.Space.lg))
                 val selectedChip = remember { FocusRequester() }
-                PageChipRow(entry = selectedChip) {
+                // The kinds sit in one glass capsule, the same as the Sports day strip.
+                Row(
+                    Modifier
+                        .padding(start = ThemeSpec.Space.margin)
+                        .glassPanel(CircleShape)
+                        .restoreRowFocus(selectedChip)
+                        .focusGroup()
+                        .padding(horizontal = ThemeSpec.Space.sm),
+                    horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     SearchFilter.entries.forEach { sf ->
-                        item(key = sf.name) {
-                            Chip(
-                                sf.label,
-                                selected = filter == sf,
-                                modifier = if (filter == sf) Modifier.focusRequester(selectedChip) else Modifier,
-                            ) { filter = sf }
-                        }
+                        SubNavTab(
+                            stringResource(sf.label),
+                            selected = filter == sf,
+                            modifier = if (filter == sf) Modifier.focusRequester(selectedChip) else Modifier,
+                        ) { filter = sf }
                     }
                 }
+                Spacer(Modifier.height(ThemeSpec.Space.md))
 
                 // PageLoading brings its own gutter, so it sits beside the results column rather than inside its padding.
                 if (!catalogLoaded) {
@@ -239,29 +251,28 @@ fun SearchScreen(apps: List<LauncherApp>) {
                         if (catalogFailed && tvEmpty && filter != SearchFilter.APPS) {
                             item(key = "empty:catalog") {
                                 PageError(
-                                    "Couldn't load the TV catalog",
-                                    retryLabel = "Retry",
+                                    stringResource(R.string.search_catalog_failed),
                                     onRetry = { catalogRetryTick++ },
                                 )
                             }
                         } else if (q.isNotBlank() && tvEmpty && fa.isEmpty() && onlineResults.isEmpty() && !onlineBusy) {
                             item(key = "empty:results") {
-                                EmptyState("No results for \"${query.text}\"", hint = "Try fewer words or check the spelling.")
+                                EmptyState(stringResource(R.string.search_no_results, query.text), hint = stringResource(R.string.search_no_results_hint))
                             }
                         }
                         if (filter == SearchFilter.ALL || filter == SearchFilter.LIVE) {
-                            GroupSection("live", "Live TV", fc) { s ->
+                            GroupSection("live", resources.getString(R.string.nav_live), fc) { s ->
                                 GridPoster(
                                     imageUrl = s.icon,
                                     title = GuideModel.displayName(s.name),
-                                    badge = "LIVE",
+                                    badge = stringResource(R.string.home_live_badge),
                                     onClick = {
                                         val c = ProviderSession.current ?: return@GridPoster
                                         Nav.push(Route.Player(c.liveUrl(s.streamId), s.name, "live:${s.streamId}"))
                                     },
                                 )
                             }
-                            GroupSection("epg", "Programmes", epgHits) { hit ->
+                            GroupSection("epg", resources.getString(R.string.search_programmes), epgHits) { hit ->
                                 // Already ended → open the provider's archive window (catch-up) rather than the live edge,
                                 // but only when the channel actually has one; otherwise the timeshift URL just stalls.
                                 val nowMs = System.currentTimeMillis()
@@ -273,7 +284,7 @@ fun SearchScreen(apps: List<LauncherApp>) {
                                     imageUrl = ch?.icon,
                                     title = hit.title,
                                     subtitle = GuideModel.displayName(hit.channelName),
-                                    badge = if (canReplay) "REPLAY" else "GUIDE",
+                                    badge = stringResource(if (canReplay) R.string.search_badge_replay else R.string.search_badge_guide),
                                     onClick = {
                                         val c = ProviderSession.current ?: return@GridPoster
                                         val url = if (canReplay) c.timeshiftUrl(hit.streamId, hit.startMs, hit.stopMs)
@@ -286,7 +297,7 @@ fun SearchScreen(apps: List<LauncherApp>) {
                         // Mixed rows, the Netflix convention: Movies and Series art is a real poster, so
                         // those two rows loom as 2:3 tiles; rows whose tiles have no poster art of their
                         // own — live, guide, apps, online — keep the boxed landscape card.
-                        if (filter == SearchFilter.ALL || filter == SearchFilter.MOVIES) GroupSection("movies", "Movies", fm, poster = true) { m ->
+                        if (filter == SearchFilter.ALL || filter == SearchFilter.MOVIES) GroupSection("movies", resources.getString(R.string.nav_on_demand), fm, poster = true) { m ->
                             // A poster tile has a reveal caption of its own, so the rating moves there
                             // from the badge; the badge goes back to naming the row's kind.
                             PosterTile(
@@ -294,33 +305,27 @@ fun SearchScreen(apps: List<LauncherApp>) {
                                 title = m.name,
                                 meta = m.rating?.takeIf { it.isNotBlank() },
                                 width = RAIL_POSTER_WIDTH,
-                                badge = "MOVIE",
+                                badge = stringResource(R.string.search_badge_movie),
                                 onClick = { Nav.push(Route.Movie(m.streamId, m.name, m.ext, m.icon, m.rating)) },
                             )
                         }
-                        if (filter == SearchFilter.ALL || filter == SearchFilter.SERIES) GroupSection("series", "Series", fs, poster = true) { sv ->
+                        if (filter == SearchFilter.ALL || filter == SearchFilter.SERIES) GroupSection("series", resources.getString(R.string.home_row_series), fs, poster = true) { sv ->
                             PosterTile(
                                 imageUrl = sv.cover,
                                 title = sv.name,
                                 meta = seriesMeta(sv.releaseDate, sv.rating),
                                 width = RAIL_POSTER_WIDTH,
-                                badge = "SERIES",
+                                badge = stringResource(R.string.search_badge_series),
                                 onClick = { Nav.push(Route.Series(sv.seriesId, sv.name, sv.cover, sv.plot)) },
                             )
                         }
-                        if (filter == SearchFilter.ALL || filter == SearchFilter.APPS) GroupSection("apps", "Apps", fa) { a ->
+                        if (filter == SearchFilter.ALL || filter == SearchFilter.APPS) GroupSection("apps", resources.getString(R.string.nav_apps), fa) { a ->
                             // Launcher icons are decoded bitmaps, not URLs, so the monogram plate stands in for art.
                             GridPoster(
                                 imageUrl = null,
                                 title = a.label,
-                                badge = if (a.packageName in AppPreferences.appPins()) "LOCKED" else "APP",
-                                onClick = {
-                                    if (a.packageName in AppPreferences.appPins()) {
-                                        lockedApp = a
-                                    } else {
-                                        com.carteltv.tv.nav.AppLauncher.launchPackage(appCtx, a.packageName)
-                                    }
-                                },
+                                badge = stringResource(if (a.packageName in AppPreferences.appPins()) R.string.search_badge_locked else R.string.search_badge_app),
+                                onClick = { AppLauncher.openApp(appCtx, a.packageName) },
                             )
                         }
                         // Online rows, split by their art's own shape once the query is long enough:
@@ -331,11 +336,12 @@ fun SearchScreen(apps: List<LauncherApp>) {
                         if (q.length >= 2 && onlineResults.isNotEmpty()) {
                             val webResults = onlineResults.filter { it.source != "youtube" }
                             val ytResults = onlineResults.filter { it.source == "youtube" }
-                            GroupSection("online", "Discover", webResults, poster = true) { r ->
+                            GroupSection("online", resources.getString(R.string.nav_discover), webResults, poster = true) { r ->
                                 PosterTile(
                                     imageUrl = r.thumbnailUrl,
                                     title = r.title,
                                     meta = r.subtitle,
+                                    width = RAIL_POSTER_WIDTH,
                                     onClick = { onOnlineResultClick(r) },
                                 )
                             }
@@ -344,7 +350,7 @@ fun SearchScreen(apps: List<LauncherApp>) {
                                     imageUrl = r.thumbnailUrl,
                                     title = r.title,
                                     subtitle = r.subtitle,
-                                    badge = r.kind,
+                                    badge = onlineBadge(r.kind),
                                     onClick = { onOnlineResultClick(r) },
                                 )
                             }
@@ -354,37 +360,18 @@ fun SearchScreen(apps: List<LauncherApp>) {
             }
         }
 
-
-        lockedApp?.let { app ->
-            PinGate(
-                title = app.label,
-                onOk = { pin ->
-                    if (AppPreferences.verifyAppPin(app.packageName, pin)) {
-                        lockedApp = null
-                        com.carteltv.tv.nav.AppLauncher.launchPackage(appCtx, app.packageName)
-                        true
-                    } else {
-                        false
-                    }
-                },
-                onCancel = { lockedApp = null },
-            )
-        }
     }
 }
 
 /** Search rail slot width for the boxed landscape cards: a peek of the next, matching the On Demand rails. */
 private val RAIL_CARD_WIDTH = 200.dp
 
-/**
- * Slot width the poster rails share with [PosterTile] itself, so the row's gutters and its peek of
- * the next tile hug the art instead of stranding slack inside every slot.
- */
-private val RAIL_POSTER_WIDTH = 160.dp
+/** The decks' poster width, shared by the slot and its [PosterTile], so a title is one size on every screen. */
+private val RAIL_POSTER_WIDTH = DeckShape.POSTER.width.dp
 
 /**
  * Vertical headroom a poster rail reserves: focus scales the 2:3 tile by [ThemeSpec.Focus.liftPoster]
- * from its middle, which lifts a 240 dp portrait by ~34 dp per side before the focus ring's stroke —
+ * from its middle, and the focused tile's caption hangs under it —
  * 36 dp keeps the whole loom inside the row instead of clipping the gesture the tile exists for.
  */
 private val POSTER_RAIL_LOOM_ROOM = 36.dp
@@ -403,8 +390,12 @@ private fun <T> LazyListScope.GroupSection(
 ) {
     if (items.isEmpty()) return
     item(key = key) {
-        Column(Modifier.fillMaxWidth()) {
-            SectionTitle(title, Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.md), note = items.size.toString())
+        Column(Modifier.fillMaxWidth().glassPanel()) {
+            SectionTitle(
+                title,
+                Modifier.fillMaxWidth().padding(start = ThemeSpec.Space.xl, end = ThemeSpec.Space.xl, top = ThemeSpec.Space.md),
+                note = items.size.toString(),
+            )
             ResultRail(key, items, poster, card)
         }
     }
@@ -429,10 +420,13 @@ private fun <T> ResultRail(zone: String, items: List<T>, poster: Boolean = false
         state = rowState,
         modifier = Modifier
             .fillMaxWidth()
-            .restoreRowFocus()
+            // The first visit starts on the first result, not on whichever card sits under the remote.
+            .restoreRowFocus(wrapFirst)
             .railEdgeFade(rowState)
             .railWrapToStart(wrapState, rowState, items.size, wrapFirst),
-        contentPadding = PaddingValues(vertical = if (poster) POSTER_RAIL_LOOM_ROOM else ThemeSpec.Space.sm),
+        // The side inset is the rail's own, so a focused end card keeps its ring and halo.
+        contentPadding =
+            PaddingValues(horizontal = ThemeSpec.Space.xl, vertical = if (poster) POSTER_RAIL_LOOM_ROOM else ThemeSpec.Space.lg),
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
     ) {
         itemsIndexed(items) { index, entry ->
@@ -486,3 +480,12 @@ private fun onOnlineResultClick(result: SearchResult) {
         }
     }
 }
+
+/** The online sources report a kind code; the badge shows it in the viewer's language. */
+@Composable
+private fun onlineBadge(kind: String): String =
+    when (kind) {
+        "MOVIE" -> stringResource(R.string.search_badge_movie)
+        "SERIES" -> stringResource(R.string.search_badge_series)
+        else -> kind
+    }

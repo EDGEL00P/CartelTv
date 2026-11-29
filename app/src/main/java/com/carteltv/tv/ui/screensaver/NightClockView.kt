@@ -5,7 +5,6 @@ import com.carteltv.tv.data.preferences.AppPreferences
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -40,11 +39,11 @@ class NightClockView(ctx: Context) : View(ctx) {
     private val brassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val thinWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ThemeSemantics.textPrimary.toArgb()
-        typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+        typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.sans_code)
     }
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ThemeSemantics.textSecondary.toArgb()
-        typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+        typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.sans_code)
         letterSpacing = 0.14f
     }
     private val timeFmt12 = SimpleDateFormat("h:mm", Locale.getDefault())

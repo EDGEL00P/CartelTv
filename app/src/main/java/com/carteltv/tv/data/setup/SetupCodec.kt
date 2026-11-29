@@ -1,10 +1,8 @@
 package com.carteltv.tv.data.setup
 
-import android.util.Base64
 import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPInputStream
@@ -23,7 +21,9 @@ object SetupCodec {
     @Serializable
     data class Snapshot(
         val homeRows: List<String> = emptyList(),
+        val hiddenHomeRows: List<String> = emptyList(),
         val hiddenApps: List<String> = emptyList(),
+        val favouriteApps: List<String> = emptyList(),
             val countdownTargetMs: Long = 0,
         val cwHideTitles: Boolean = false,
         val cwColumns: Int = 4,
@@ -45,7 +45,9 @@ object SetupCodec {
     /** Current configuration as a snapshot. */
     fun capture(): Snapshot = Snapshot(
         homeRows = AppPreferences.homeRows(),
+        hiddenHomeRows = AppPreferences.hiddenHomeRows().toList(),
         hiddenApps = AppPreferences.hiddenApps().toList(),
+        favouriteApps = AppPreferences.favouriteApps(),
         countdownTargetMs = AppPreferences.countdownTargetMs,
         cwHideTitles = AppPreferences.cwHideTitles,
         cwColumns = AppPreferences.cwColumns,
@@ -95,7 +97,9 @@ object SetupCodec {
     fun apply(s: Snapshot): String {
         val before = capture()
         if (s.homeRows.isNotEmpty()) AppPreferences.setHomeRows(s.homeRows)
-        if (s.hiddenApps.isNotEmpty()) AppPreferences.setHiddenApps(s.hiddenApps.toSet())
+        if (s.hiddenHomeRows.isNotEmpty()) AppPreferences.setHiddenHomeRows(s.hiddenHomeRows.toSet())
+        AppPreferences.setHiddenApps(s.hiddenApps.toSet())
+        AppPreferences.setFavouriteApps(s.favouriteApps)
         if (s.countdownTargetMs > 0) AppPreferences.countdownTargetMs = s.countdownTargetMs
         AppPreferences.cwHideTitles = s.cwHideTitles
         AppPreferences.cwColumns = s.cwColumns

@@ -30,6 +30,8 @@
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="com.android.providers.tv.permission.READ_CHANNELS" />
     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
+    <!-- Our own Watch Next rows (WatchNextPublisher); the provider refuses the insert without it. -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App grid and notification mirroring enumerate every installed package;
          the launcher <queries> declaration alone only sees launchable activities. -->

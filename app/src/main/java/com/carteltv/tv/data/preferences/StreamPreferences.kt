@@ -52,9 +52,8 @@ class StreamPreferences(private val sp: SharedPreferences) {
         get() = sp.getBoolean("stream_reuse_last", true)
         set(v) = sp.edit().putBoolean("stream_reuse_last", v).apply()
 
-    var lastLinkMinutes: Int
+    private val lastLinkMinutes: Int
         get() = sp.getInt("stream_last_minutes", 360).coerceIn(60, 10_080)
-        set(v) = sp.edit().putInt("stream_last_minutes", v.coerceIn(60, 10_080)).apply()
 
     data class LastLink(val url: String, val infoHash: String?, val title: String?, val atMs: Long)
 
@@ -71,8 +70,6 @@ class StreamPreferences(private val sp: SharedPreferences) {
         if (System.currentTimeMillis() - at > lastLinkMinutes * 60_000L) return null
         return LastLink(parts[0], parts[1].ifBlank { null }, parts[2].ifBlank { null }, at)
     }
-
-    fun forgetLastLink(ref: String) = sp.edit().remove(lastKey(ref)).apply()
 
     private fun lastKey(ref: String) = "stream_last_$ref"
 }

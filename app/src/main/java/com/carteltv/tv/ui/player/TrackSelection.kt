@@ -1,7 +1,12 @@
 package com.carteltv.tv.ui.player
 
+import android.content.Context
 import androidx.media3.common.C
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.engine.captions.SystemCaptions
+import java.util.Locale
 
 /** What to switch to when a title first starts. A null row means "leave what the player picked". */
 internal data class TrackChoice(
@@ -12,6 +17,9 @@ internal data class TrackChoice(
 
 private const val AUTO = "auto"
 private const val OFF = "off"
+
+/** The language a subtitle preference names; null for "auto" and "off". */
+internal fun subtitlePrefLanguage(pref: String): String? = pref.trim().lowercase().takeUnless { it.isEmpty() || it == AUTO || it == OFF }
 
 private fun TrackRow.isForced() = "FORCED" in badges
 private fun TrackRow.isExtra() = "COMMENTARY" in badges || "AD" in badges
@@ -62,6 +70,34 @@ internal fun chooseTracks(
     }
 }
 
+/**
+ * Applies the viewer's saved languages to freshly loaded [tracks]. Without [includeAudio] the playing
+ * audio is left alone and only subtitles follow it.
+ */
+internal fun applyPreferredTracks(
+    context: Context,
+    player: ExoPlayer,
+    tracks: Tracks,
+    includeAudio: Boolean = true,
+) {
+    val device = Locale.getDefault().language
+    val audio = getTrackList(context, tracks, TrackType.AUDIO, context::getString)
+    val choice =
+        chooseTracks(
+            if (includeAudio) audio else audio.filter { it.isSelected },
+            getTrackList(context, tracks, TrackType.SUBTITLE, context::getString),
+            AppPreferences.preferredAudioLanguage,
+            // An explicit in-app language always wins; otherwise CaptioningManager decides.
+            SystemCaptions.subtitlePref(
+                AppPreferences.preferredSubtitleLanguage,
+                SystemCaptions.defaults(context),
+                device,
+            ),
+            device,
+        )
+    applyTrackChoice(player, if (includeAudio) choice else choice.copy(audio = null))
+}
+
 internal fun applyTrackChoice(player: ExoPlayer, choice: TrackChoice) {
     choice.audio?.takeIf { !it.isSelected }?.let { selectTrack(player, TrackType.AUDIO, it) }
     when {
@@ -71,3 +107,4 @@ internal fun applyTrackChoice(player: ExoPlayer, choice: TrackChoice) {
             .build()
     }
 }
+

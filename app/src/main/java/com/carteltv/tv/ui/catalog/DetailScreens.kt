@@ -1,23 +1,10 @@
 package com.carteltv.tv.ui.catalog
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,55 +12,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.discovery.Classifications
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.data.xtream.XtreamClient
-import com.carteltv.tv.nav.AppSection
 import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.nav.Route
 import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.CardArtwork
-import com.carteltv.tv.ui.components.Chip
-import com.carteltv.tv.ui.components.GridPoster
-import com.carteltv.tv.ui.components.RailFocusLine
-import com.carteltv.tv.ui.components.SectionTitle
+import com.carteltv.tv.ui.components.DeckCard
+import com.carteltv.tv.ui.components.DeckLead
+import com.carteltv.tv.ui.components.DeckRail
+import com.carteltv.tv.ui.components.DeckShape
+import com.carteltv.tv.ui.components.DeckStage
 import com.carteltv.tv.ui.components.StagedScreen
+import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.entryFocus
-import com.carteltv.tv.ui.components.railEdgeFade
-import com.carteltv.tv.ui.components.railWrapItem
-import com.carteltv.tv.ui.components.railWrapToStart
-import com.carteltv.tv.ui.components.rememberRailWrapState
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.hero.readArt
-import com.carteltv.tv.ui.nav.PageChipRow
-import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.theme.controlSurface
-import com.carteltv.tv.ui.theme.LocalAmbientTint
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.controlSurface
 
 @Composable
-fun RatingBadge(cert: com.carteltv.tv.data.discovery.Classifications.Rating) {
+fun RatingBadge(cert: Classifications.Rating) {
     Row(
         Modifier
             .clip(RoundedCornerShape(ThemeSpec.Card.pill))
@@ -93,44 +71,7 @@ fun RatingBadge(cert: com.carteltv.tv.data.discovery.Classifications.Rating) {
     }
 }
 
-/**
- * The standard chip row pads itself to the page gutter. Inside the detail column that gutter is already paid by the
- * page, so the row borrows the same width back on the left and runs that much further past the column's right edge.
- */
-private fun Modifier.cancelChipGutter(): Modifier =
-    layout { measurable, constraints ->
-        val gutter = ThemeSpec.Space.margin.roundToPx()
-        val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + gutter))
-        layout(constraints.maxWidth, placeable.height) { placeable.place(-gutter, 0) }
-    }
-
-/** Pushes the page's key art into the ambient stage so the page reads as one canvas while nothing is focused. */
-@Composable
-fun DetailAmbientArt(art: String?) {
-    val ambient = LocalAmbientTint.current
-    val ctx = LocalContext.current
-    LaunchedEffect(art) {
-        ambient?.pageTint = art?.takeIf { it.isNotBlank() }?.let { readArt(ctx, it)?.tint }
-    }
-}
-
-/** The shared detail page scroller: one LazyColumn so movie and series pages pad and space themselves alike. */
-@Composable
-private fun DetailList(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    RailFocusLine {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PagePadding,
-            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-            content = content,
-        )
-    }
-}
-
-/**
- * The movie detail page, in the shared detail read: the hero plate, the copy block beneath it, then the actions —
- * the same LazyColumn shape the series and add-on pages use, so all three detail pages line up.
- */
+/** The provider movie page, on the shared deck stage. */
 @Composable
 fun MovieDetailScreen(
     streamId: Long,
@@ -140,21 +81,16 @@ fun MovieDetailScreen(
     rating: String?,
 ) {
     val client = ProviderSession.current
-    var info by remember { mutableStateOf<XtreamClient.VodInfo?>(null) }
+    var info by remember(streamId) { mutableStateOf<XtreamClient.VodInfo?>(null) }
     // Null while the description loads, then whether its request failed: a failure must not read as still loading.
-    var infoFailed by remember { mutableStateOf<Boolean?>(null) }
-    var infoRetryTick by remember { mutableIntStateOf(0) }
-    val favKey = "movie:$streamId"
-    var fav by remember(favKey) { mutableStateOf(AppPreferences.isFav(favKey)) }
-    var cert by remember(title) {
-        mutableStateOf<com.carteltv.tv.data.discovery.Classifications.Rating?>(null)
+    var infoFailed by remember(streamId) { mutableStateOf<Boolean?>(null) }
+    var infoRetryTick by remember(streamId) { mutableIntStateOf(0) }
+    val ref = "movie:$streamId"
+    var saved by remember(ref) { mutableStateOf(AppPreferences.inLibrary(ref)) }
+    var cert by remember(title) { mutableStateOf<Classifications.Rating?>(null) }
+    LaunchedEffect(title, info?.releasedate) {
+        cert = Classifications.forTitle("movie", title, info?.releasedate?.take(4))
     }
-    LaunchedEffect(title) {
-        cert =
-            com.carteltv.tv.data.discovery.Classifications
-                .forTitle("movie", title, info?.releasedate?.take(4))
-    }
-
     LaunchedEffect(streamId, infoRetryTick) {
         infoFailed = null
         val result = suspendRunCatching { client?.vodInfo(streamId) }
@@ -162,99 +98,64 @@ fun MovieDetailScreen(
         infoFailed = result.isFailure
     }
 
-    // The plate's key art holds the stage while nothing is focused, so the page reads as one canvas with its art.
-    DetailAmbientArt(icon)
-
-    ScreenPage {
-        StagedScreen(section = AppSection.MOVIES) {
-            DetailList {
-                item(key = "art") { DetailHeroPlate(art = icon, title = title) }
-                item(key = "copy") {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            rating?.let {
-                                Text(
-                                    it,
-                                    fontSize = ThemeSpec.Type.body,
-                                    color = ThemeSemantics.accentBright,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.width(ThemeSpec.Space.md))
-                            }
-                            Text(
-                                androidx.compose.ui.res
-                                    .stringResource(com.carteltv.tv.R.string.detail_movie_kind),
-                                fontSize = ThemeSpec.Type.label,
-                                fontFamily = ThemeSpec.Font.broadcast,
-                                color = ThemeSemantics.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            cert?.let {
-                                Spacer(Modifier.width(ThemeSpec.Space.md))
-                                RatingBadge(it)
-                            }
-                        }
-                        if (com.carteltv.tv.data.trakt.TraktAuth
-                                .isMovieWatched(title)
-                        ) {
-                            Text(
-                                "WATCHED",
-                                fontSize = ThemeSpec.Type.label,
-                                color = ThemeSemantics.success,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = ThemeSpec.Space.cozy),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        // Play leads, right under the title block, so the primary action is on screen without scrolling.
-                        Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy)) {
-                            ActionButton("Play", filled = true, modifier = Modifier.entryFocus()) {
-                                val c = ProviderSession.current ?: return@ActionButton
-                                AppPreferences.addRecent("$favKey|$title|${c.movieUrl(streamId, ext)}")
-                                Nav.push(Route.Player(c.movieUrl(streamId, ext), title, favKey))
-                            }
-                            ActionButton(if (fav) "Remove from favourites" else "Add to favourites", filled = false) {
-                                AppPreferences.toggleFav(favKey)
-                                fav = AppPreferences.isFav(favKey)
-                            }
-                        }
-                        Spacer(Modifier.height(ThemeSpec.Space.md))
-                        DetailPlot(
-                            info?.plot ?: when (infoFailed) {
-                                null -> "Loading description…"
-                                true -> "Couldn't load the description."
-                                else -> ""
-                            },
-                            maxLines = 6,
-                        )
-                        if (infoFailed == true) {
-                            Spacer(Modifier.height(ThemeSpec.Space.sm))
-                            ActionButton("Retry", filled = true, modifier = Modifier.entryFocus()) { infoRetryTick++ }
-                        }
-                        Spacer(Modifier.height(ThemeSpec.Space.cozy))
-                        DetailCredits(
-                            listOfNotNull(
-                                info?.genre?.let { "Genre · $it" },
-                                info?.cast?.let { "Cast · ${it.take(120)}" },
-                                info?.director?.let { "Director · $it" },
-                                info?.duration?.let { "Duration · $it" },
-                            ),
-                        )
-                    }
-                }
-            }
+    val play =
+        LeadAction(stringResource(R.string.catalog_play)) {
+            val c = ProviderSession.current ?: return@LeadAction
+            // A page opened from the library has no listing row, so the file type comes from the title's own details.
+            val url = c.movieUrl(streamId, ext ?: info?.containerExtension)
+            AppPreferences.addRecent(ref, title, url)
+            Nav.push(Route.Player(url, title, ref))
         }
-    }
+    val save =
+        LeadAction(stringResource(if (saved) R.string.detail_saved else R.string.detail_save)) {
+            saved =
+                AppPreferences.toggleLibrary(
+                    AppPreferences.LibraryEntry(
+                        id = ref,
+                        type = "movie",
+                        name = title,
+                        poster = icon.orEmpty(),
+                        year = info?.releasedate?.take(4).orEmpty(),
+                        rating = rating.orEmpty(),
+                    ),
+                )
+        }
+    val retry =
+        if (infoFailed == true) LeadAction(stringResource(R.string.catalog_retry)) { infoRetryTick++ } else null
+    val watched = if (TraktAuth.isMovieWatched(title)) stringResource(R.string.detail_watched) else null
+    val cast = info?.cast?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.detail_starring, it) }
+    val director = info?.director?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.detail_directed_by, it) }
+
+    TitleStage(
+        zone = ref,
+        lead =
+            titleLead(
+                backdrop = icon,
+                eyebrow = stringResource(R.string.detail_movie_kind),
+                title = title,
+                facts =
+                    listOf(
+                        info?.releasedate?.take(4),
+                        info?.duration,
+                        rating?.takeIf { it.isNotBlank() && it != "0" }?.let { "★ $it" },
+                        cert?.code,
+                        info?.genre,
+                        watched,
+                    ),
+                synopsis =
+                    info?.plot ?: when (infoFailed) {
+                        null -> stringResource(R.string.detail_loading_description)
+                        true -> stringResource(R.string.detail_description_failed)
+                        else -> ""
+                    },
+                // Director first: a long cast list is what gets cut off.
+                credits = listOfNotNull(director, cast).joinToString("  ·  "),
+                actions = listOfNotNull(play, save, retry),
+            ),
+    )
 }
 
-/**
- * The series detail page, in the same shared detail read as the movie and add-on pages: hero plate, copy, the
- * season chips and the episode rail — one LazyColumn so every detail page scrolls and spaces itself alike.
- */
+/** The provider series page: the same head, with the chosen season's episodes as its rail. */
 @Composable
 fun SeriesDetailScreen(
     seriesId: Long,
@@ -262,145 +163,122 @@ fun SeriesDetailScreen(
     cover: String?,
     plot: String?,
 ) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val client = ProviderSession.current
-    var seasons by remember { mutableStateOf<Map<Int, List<XtreamClient.Episode>>>(emptyMap()) }
+    var seasons by remember(seriesId) { mutableStateOf<Map<Int, List<XtreamClient.Episode>>>(emptyMap()) }
     // Null while the episode list loads, then whether its request failed: a failure must not read as a series with no seasons.
-    var seasonsFailed by remember { mutableStateOf<Boolean?>(null) }
-    var seasonsRetryTick by remember { mutableIntStateOf(0) }
-    var selSeason by remember { mutableStateOf(1) }
-    var tvCert by remember(name) {
-        mutableStateOf<com.carteltv.tv.data.discovery.Classifications.Rating?>(null)
-    }
-    LaunchedEffect(name) {
-        tvCert =
-            com.carteltv.tv.data.discovery.Classifications
-                .forTitle("tv", name)
-    }
+    var seasonsFailed by remember(seriesId) { mutableStateOf<Boolean?>(null) }
+    var seasonsRetryTick by remember(seriesId) { mutableIntStateOf(0) }
+    var season by rememberSaveable(seriesId) { mutableIntStateOf(1) }
+    val ref = "series:$seriesId"
+    var saved by remember(ref) { mutableStateOf(AppPreferences.inLibrary(ref)) }
+    var cert by remember(name) { mutableStateOf<Classifications.Rating?>(null) }
+    LaunchedEffect(name) { cert = Classifications.forTitle("tv", name) }
 
     LaunchedEffect(seriesId, seasonsRetryTick) {
         seasonsFailed = null
         val result = suspendRunCatching { client?.seriesEpisodes(seriesId) }
         seasons = result.getOrNull() ?: emptyMap()
         seasonsFailed = result.isFailure
-        selSeason = seasons.keys.minOrNull() ?: 1
+        if (seasons.isNotEmpty() && season !in seasons) season = seasons.keys.min()
     }
 
-    // The cover stands in for the page's key art, and it holds the stage while nothing is focused.
-    DetailAmbientArt(cover)
+    val episodes = seasons[season].orEmpty()
+    val playEpisode: (XtreamClient.Episode) -> Unit = { ep ->
+        ProviderSession.current?.let { c ->
+            val url = c.episodeUrl(ep.id, ep.ext)
+            AppPreferences.addRecent(ref, "$name S${season}E${ep.episodeNum}: ${ep.title}", url)
+            Nav.push(Route.Player(url, "$name S$season E${ep.episodeNum}", "$ref/${ep.id}"))
+        }
+    }
 
-    ScreenPage {
-        StagedScreen(section = AppSection.TV) {
-            DetailList {
-                item(key = "art") { DetailHeroPlate(art = cover, title = name) }
-                item(key = "copy") {
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-                        ) {
-                            // A list that failed to load says so; only a request still in flight reads as loading.
-                            Text(
-                                when (seasonsFailed) {
-                                    null -> {
-                                        androidx.compose.ui.res
-                                            .stringResource(com.carteltv.tv.R.string.addon_loading_episodes)
-                                    }
-
-                                    true -> {
-                                        "Couldn't load the episodes."
-                                    }
-
-                                    else -> {
-                                        "TV series, ${seasons.size} ${if (seasons.size == 1) "season" else "seasons"}"
-                                    }
-                                },
-                                fontSize = ThemeSpec.Type.label,
-                                color = ThemeSemantics.textSecondary,
-                                maxLines = 1,
-                            )
-                            tvCert?.let { RatingBadge(it) }
-                        }
-                        Spacer(Modifier.height(ThemeSpec.Space.cozy))
-                        DetailPlot(plot ?: "", maxLines = 4)
-                    }
-                }
-                if (seasons.isNotEmpty()) {
-                    item(key = "seasons") {
-                        PageChipRow(Modifier.cancelChipGutter()) {
-                            seasons.keys.sorted().forEach { snum ->
-                                item(key = "season_$snum") { Chip("S$snum", selSeason == snum) { selSeason = snum } }
-                            }
-                        }
-                    }
-                    item(key = "episodes") {
-                        val episodes = seasons[selSeason].orEmpty()
-                        val rowState = rememberLazyListState()
-                        val wrapState = rememberRailWrapState()
-                        val wrapFirst = remember { FocusRequester() }
-                        Column(Modifier.fillMaxWidth()) {
-                            SectionTitle("Episodes", Modifier.padding(top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.sm))
-                            LazyRow(
-                                state = rowState,
-                                modifier =
-                                    Modifier
-                                        .restoreRowFocus()
-                                        .railEdgeFade(rowState)
-                                        .railWrapToStart(wrapState, rowState, episodes.size, wrapFirst),
-                                // Headroom for the Netflix-scale focus lift: a looming tile is never clipped by its rail.
-                                contentPadding = PaddingValues(vertical = RailContentHeadroom),
-                                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-                            ) {
-                                items(episodes.size, key = { episodes[it].id }) { idx ->
-                                    val ep = episodes[idx]
-                                    val epKey = "series:$seriesId/${ep.id}"
-                                    Box(
-                                        Modifier
-                                            .width(EpisodeTileWidth)
-                                            .railWrapItem(wrapState, idx)
-                                            .then(
-                                                if (idx == 0) {
-                                                    Modifier.entryFocus(key = selSeason, requester = wrapFirst)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                    ) {
-                                        GridPoster(
-                                            // The episode's own still when the panel sends one; the series cover stands in
-                                            // when it doesn't, and CardArtwork's monogram plate takes over when even that is missing.
-                                            imageUrl = ep.art ?: cover,
-                                            title = ep.title,
-                                            subtitle = "E${ep.episodeNum}",
-                                            badge =
-                                                if (com.carteltv.tv.data.trakt.TraktAuth.isEpisodeWatched(
-                                                        name,
-                                                        selSeason,
-                                                        ep.episodeNum,
-                                                    )
-                                                ) {
-                                                    "WATCHED"
-                                                } else {
-                                                    null
-                                                },
-                                            onClick = {
-                                                val c = ProviderSession.current
-                                                if (c != null) {
-                                                    val url = c.episodeUrl(ep.id, ep.ext)
-                                                    AppPreferences.addRecent(
-                                                        "series:$seriesId|${"$name S${selSeason}E${ep.episodeNum}: ${ep.title}"}|$url",
-                                                    )
-                                                    Nav.push(Route.Player(url, "$name S$selSeason E${ep.episodeNum}", epKey))
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    val play =
+        episodes.takeIf { it.isNotEmpty() }?.let { list ->
+            LeadAction(stringResource(R.string.catalog_play)) {
+                playEpisode(list.firstOrNull { !TraktAuth.isEpisodeWatched(name, season, it.episodeNum) } ?: list.first())
             }
         }
+    val retry =
+        if (seasonsFailed == true) LeadAction(stringResource(R.string.catalog_retry)) { seasonsRetryTick++ } else null
+    val save =
+        LeadAction(stringResource(if (saved) R.string.detail_saved else R.string.detail_save)) {
+            saved =
+                AppPreferences.toggleLibrary(
+                    AppPreferences.LibraryEntry(id = ref, type = "series", name = name, poster = cover.orEmpty()),
+                )
+        }
+    val seasonNumbers = seasons.keys.sorted()
+    val seasonNames = seasonNumbers.map { stringResource(R.string.detail_season, it) }
+    val seasonName = stringResource(R.string.detail_season, season)
+    val pickSeason = stringResource(R.string.detail_pick_season)
+    val chooseSeason =
+        if (seasonNumbers.size > 1) {
+            LeadAction(seasonName) { TvDialogs.menu(pickSeason, seasonNames) { i -> season = seasonNumbers[i] } }
+        } else {
+            null
+        }
+
+    TitleStage(
+        zone = ref,
+        lead =
+            titleLead(
+                backdrop = cover,
+                eyebrow = stringResource(R.string.detail_series_kind),
+                title = name,
+                facts =
+                    listOf(
+                        if (seasons.isNotEmpty()) pluralStringResource(R.plurals.detail_series_seasons, seasons.size, seasons.size) else null,
+                        cert?.code,
+                    ),
+                synopsis = plot.orEmpty(),
+                // A list that failed to load says so; only a request still in flight reads as loading.
+                note =
+                    when {
+                        seasonsFailed == null -> stringResource(R.string.addon_loading_episodes)
+                        seasonsFailed == true -> stringResource(R.string.detail_episodes_failed)
+                        seasons.isEmpty() -> stringResource(R.string.detail_no_episodes)
+                        else -> null
+                    },
+                actions = listOfNotNull(play, retry, save, chooseSeason),
+            ),
+        rails =
+            listOf(
+                DeckRail(
+                    "episodes",
+                    seasonName,
+                    DeckShape.WIDE,
+                    episodes.distinctBy { it.id }.map { ep ->
+                        DeckCard(
+                            key = ep.id,
+                            title = ep.title,
+                            onClick = { playEpisode(ep) },
+                            subtitle = "E${ep.episodeNum}",
+                            // The episode's own still when the panel sends one; the series cover stands in when it doesn't.
+                            art = ep.art ?: cover,
+                            badge =
+                                if (TraktAuth.isEpisodeWatched(name, season, ep.episodeNum)) {
+                                    resources.getString(R.string.detail_watched)
+                                } else {
+                                    null
+                                },
+                            primaryLabel = resources.getString(R.string.catalog_play),
+                        )
+                    },
+                ),
+            ),
+    )
+}
+
+@Composable
+private fun TitleStage(
+    zone: String,
+    lead: DeckLead,
+    rails: List<DeckRail> = emptyList(),
+) {
+    val entry = remember { FocusRequester() }
+    ScreenPage(bleedTop = true, bleedStart = true) {
+        StagedScreen { DeckStage(rails, zone, entry, lead = lead) }
     }
 }
 

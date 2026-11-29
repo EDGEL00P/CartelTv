@@ -1,6 +1,8 @@
 package com.carteltv.tv.data.weather
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
@@ -30,6 +32,8 @@ data class Place(
     val country: String,
     val lat: Double,
     val lon: Double,
+    /** ISO 3166 alpha-2 code when the lookup gave one ("AU"); blank for typed-in and saved places. */
+    val countryCode: String = "",
 ) {
     val label: String get() =
         listOf(name, region.takeIf { it.isNotBlank() && it != name }, country.takeIf { it.isNotBlank() })
@@ -55,16 +59,16 @@ data class Place(
 }
 
 enum class Sky(
-    val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    CLEAR("Clear"),
-    PARTLY("Partly Cloudy"),
-    CLOUDY("Overcast"),
-    FOG("Fog"),
-    DRIZZLE("Drizzle"),
-    RAIN("Rain"),
-    SNOW("Snow"),
-    STORM("Thunderstorm"),
+    CLEAR(R.string.weather_sky_clear),
+    PARTLY(R.string.weather_sky_partly),
+    CLOUDY(R.string.weather_sky_overcast),
+    FOG(R.string.weather_sky_fog),
+    DRIZZLE(R.string.weather_sky_drizzle),
+    RAIN(R.string.weather_sky_rain),
+    SNOW(R.string.weather_sky_snow),
+    STORM(R.string.weather_sky_storm),
     ;
 
     val wet: Boolean get() = this == DRIZZLE || this == RAIN || this == STORM || this == SNOW
@@ -82,36 +86,37 @@ enum class Sky(
                 else -> CLOUDY
             }
 
-        fun describe(code: Int): String =
+        @StringRes
+        fun describeRes(code: Int): Int =
             when (code) {
-                0 -> "Clear Sky"
-                1 -> "Mainly Clear"
-                2 -> "Partly Cloudy"
-                3 -> "Overcast"
-                45 -> "Fog"
-                48 -> "Depositing Rime Fog"
-                51 -> "Light Drizzle"
-                53 -> "Moderate Drizzle"
-                55 -> "Dense Drizzle"
-                56, 57 -> "Freezing Drizzle"
-                61 -> "Slight Rain"
-                63 -> "Moderate Rain"
-                65 -> "Heavy Rain"
-                66, 67 -> "Freezing Rain"
-                71 -> "Slight Snowfall"
-                73 -> "Moderate Snowfall"
-                75 -> "Heavy Snowfall"
-                77 -> "Snow Grains"
-                80 -> "Slight Rain Showers"
-                81 -> "Moderate Rain Showers"
-                82 -> "Violent Rain Showers"
-                85 -> "Slight Snow Showers"
-                86 -> "Heavy Snow Showers"
-                95 -> "Thunderstorm"
-                96 -> "Thunderstorm with Slight Hail"
-                97 -> "Heavy Thunderstorm"
-                99 -> "Thunderstorm with Heavy Hail"
-                else -> "—"
+                0 -> R.string.weather_sky_clear_sky
+                1 -> R.string.weather_sky_mainly_clear
+                2 -> R.string.weather_sky_partly
+                3 -> R.string.weather_sky_overcast
+                45 -> R.string.weather_sky_fog
+                48 -> R.string.weather_sky_depositing_rime_fog
+                51 -> R.string.weather_sky_light_drizzle
+                53 -> R.string.weather_sky_moderate_drizzle
+                55 -> R.string.weather_sky_dense_drizzle
+                56, 57 -> R.string.weather_sky_freezing_drizzle
+                61 -> R.string.weather_sky_slight_rain
+                63 -> R.string.weather_sky_moderate_rain
+                65 -> R.string.weather_sky_heavy_rain
+                66, 67 -> R.string.weather_sky_freezing_rain
+                71 -> R.string.weather_sky_slight_snowfall
+                73 -> R.string.weather_sky_moderate_snowfall
+                75 -> R.string.weather_sky_heavy_snowfall
+                77 -> R.string.weather_sky_snow_grains
+                80 -> R.string.weather_sky_slight_rain_showers
+                81 -> R.string.weather_sky_moderate_rain_showers
+                82 -> R.string.weather_sky_violent_rain_showers
+                85 -> R.string.weather_sky_slight_snow_showers
+                86 -> R.string.weather_sky_heavy_snow_showers
+                95 -> R.string.weather_sky_storm
+                96 -> R.string.weather_sky_thunderstorm_slight_hail
+                97 -> R.string.weather_sky_heavy_thunderstorm
+                99 -> R.string.weather_sky_thunderstorm_heavy_hail
+                else -> R.string.weather_sky_unknown
             }
     }
 }
@@ -196,21 +201,6 @@ data class Forecast(
     /** Precipitation (mm) per 15 minutes, starting now. */
     val nowcast: List<Double> = emptyList(),
 ) {
-    /** "Rain in ~25 min" style line from the 15-minute series, or null when there is no series. */
-    fun nowcastLine(): String? {
-        if (nowcast.isEmpty()) return null
-        val wet = nowcast[0] >= 0.1
-        val flip = nowcast.indexOfFirst { (it >= 0.1) != wet }
-        val word = if (now.sky == Sky.SNOW) "Snow" else "Rain"
-        val hours = nowcast.size / 4
-        return when {
-            wet && flip > 0 -> "$word easing in ~${flip * 15} min"
-            wet -> "$word continues for $hours h+"
-            flip >= 0 -> "$word in ~${flip * 15} min"
-            else -> "No rain for the next ${if (hours == 1) "hour" else "$hours hours"}"
-        }
-    }
-
     /** UTC epoch of local midnight today at the forecast location. */
     fun localMidnightMs(): Long = dateToUtcMs(now.time.take(10)) - utcOffsetSec * 1000L
 
@@ -271,8 +261,6 @@ object WeatherUnits {
 
     fun windValue(kmh: Double): String = (kmh * windUnit.perKmh).roundToInt().toString()
 
-    val windLabel: String get() = windUnit.label
-
     fun pressure(hpa: Double): String = if (imperial) "%.2f inHg".format(hpa * 0.02953) else "${hpa.roundToInt()} hPa"
 
     fun visibility(m: Double): String = if (windUnit == WindUnit.MPH) "%.0f mi".format(m / 1609.34) else "%.0f km".format(m / 1000.0)
@@ -298,13 +286,14 @@ object WeatherUnits {
 
     fun compass(deg: Int): String = points[(((deg % 360) + 360) % 360 / 22.5 + 0.5).toInt() % 16]
 
-    fun uvLabel(uv: Double): String =
+    @StringRes
+    fun uvLabelRes(uv: Double): Int =
         when {
-            uv < 3 -> "Low"
-            uv < 6 -> "Moderate"
-            uv < 8 -> "High"
-            uv < 11 -> "Very High"
-            else -> "Extreme"
+            uv < 3 -> R.string.weather_uv_low
+            uv < 6 -> R.string.weather_uv_moderate
+            uv < 8 -> R.string.weather_uv_high
+            uv < 11 -> R.string.weather_uv_very_high
+            else -> R.string.weather_uv_extreme
         }
 }
 
@@ -531,7 +520,7 @@ object WeatherService {
                                 HttpSupport.get("https://ipwho.is/", connectMs = 6_000, readMs = 8_000),
                             ).jsonObject
                     if (o["success"]?.jsonPrimitive?.booleanOrNull == false) return@suspendRunCatching null
-                    Place(o.str("city"), o.str("region"), o.str("country"), o.num("latitude"), o.num("longitude"))
+                    Place(o.str("city"), o.str("region"), o.str("country"), o.num("latitude"), o.num("longitude"), o.str("country_code"))
                 }.getOrNull()
             val fallback =
                 if (primary == null) {
@@ -541,7 +530,14 @@ object WeatherService {
                                 .parseToJsonElement(
                                     HttpSupport.get("https://get.geojs.io/v1/ip/geo.json", connectMs = 6_000, readMs = 8_000),
                                 ).jsonObject
-                        Place(o.str("city"), o.str("region"), o.str("country"), o.num("latitude"), o.num("longitude"))
+                        Place(
+                            o.str("city"),
+                            o.str("region"),
+                            o.str("country"),
+                            o.num("latitude"),
+                            o.num("longitude"),
+                            o.str("country_code"),
+                        )
                     }.getOrNull()
                 } else {
                     null

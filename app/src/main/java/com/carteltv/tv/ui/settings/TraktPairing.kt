@@ -1,4 +1,5 @@
 package com.carteltv.tv.ui.settings
+import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.trakt.TraktClient
@@ -42,6 +43,7 @@ object TraktAccountPort : TraktPairingPort {
 class TraktPairing(
     initial: PairState,
     private val port: TraktPairingPort,
+    private val text: (Int) -> String,
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
@@ -49,10 +51,10 @@ class TraktPairing(
     val state: StateFlow<PairState> = _state
 
     private fun pollFailure(code: Int) = when (code) {
-        410 -> "The code has expired. Start again."
-        418 -> "Trakt access was denied. Start again to retry."
-        409 -> "That code was already used. Start again."
-        else -> "Trakt did not recognise the code. Start again."
+        410 -> text(R.string.settings_the_code_has_expired_start_again)
+        418 -> text(R.string.settings_trakt_access_was_denied_start_again)
+        409 -> text(R.string.settings_that_code_was_already_used_start)
+        else -> text(R.string.settings_trakt_did_not_recognise_the_code)
     }
 
     fun authorize() = _state.update { it.copy(stage = PairStage.REQUESTING, error = null) }
@@ -77,7 +79,7 @@ class TraktPairing(
         val expiresAt = now() + device.expiresIn * 1000L
         while (_state.value.stage == PairStage.AWAITING_CODE) {
             if (now() >= expiresAt) {
-                _state.update { it.copy(error = "The code has expired. Start again.", stage = PairStage.NEED_CLIENT_ID) }
+                _state.update { it.copy(error = text(R.string.settings_the_code_has_expired_start_again), stage = PairStage.NEED_CLIENT_ID) }
                 return
             }
             pause(maxOf(device.intervalSec, 1) * 1000L)
