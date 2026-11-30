@@ -1,0 +1,56 @@
+name: Generate Sports Guide
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"  # Every 6 hours
+  workflow_dispatch:  # Manual trigger
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "sports-guide"
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate sports-guide.json
+        run: |
+          python scripts/generate-sports-guide.py -o sports-guide.json --days 7
+
+      - name: Upload as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sports-guide
+          path: sports-guide.json
+          retention-days: 7
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Prepare Pages directory
+        run: |
+          mkdir -p _site
+          cp sports-guide.json _site/sports-guide.json
+          echo '{"status":"ok","file":"sports-guide.json"}' > _site/index.html
+
+      - name: Upload to Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
