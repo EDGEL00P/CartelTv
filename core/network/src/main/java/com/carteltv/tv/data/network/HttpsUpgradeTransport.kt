@@ -2,6 +2,7 @@ package com.carteltv.tv.data.network
 
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Opportunistic HTTPS: idempotent GETs to public hostnames on the default port try `https://` first and
@@ -10,21 +11,19 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class HttpsUpgradeTransport(
     private val inner: HttpTransport,
-    private val now: () -> Long = System::currentTimeMillis,
 ) : HttpTransport {
-
     /** Host -> time until which HTTPS is known not to work, so a dead 443 costs one probe per TTL, not per call. */
     private val httpOnlyUntil = ConcurrentHashMap<String, Long>()
 
     private fun candidate(url: String): String? {
         val host = upgradeHost(url) ?: return null
         val until = httpOnlyUntil[host]
-        if (until != null && until > now()) return null
+        if (until != null && until > System.currentTimeMillis()) return null
         return "https" + url.substring(4)
     }
 
     private fun failed(url: String) {
-        upgradeHost(url)?.let { httpOnlyUntil[it] = now() + HTTP_ONLY_TTL_MS }
+        upgradeHost(url)?.let { httpOnlyUntil[it] = System.currentTimeMillis() + HTTP_ONLY_TTL_MS }
     }
 
     private fun succeeded(url: String) {
@@ -33,7 +32,12 @@ class HttpsUpgradeTransport(
 
     private fun probe(connectMs: Int) = minOf(connectMs, PROBE_CONNECT_MS)
 
-    override fun getBlocking(url: String, headers: Map<String, String>, connectMs: Int, readMs: Int): String {
+    override fun getBlocking(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+    ): String {
         val https = candidate(url) ?: return inner.getBlocking(url, headers, connectMs, readMs)
         return try {
             inner.getBlocking(https, headers, probe(connectMs), readMs).also { succeeded(url) }
@@ -43,11 +47,16 @@ class HttpsUpgradeTransport(
         }
     }
 
-    override suspend fun get(url: String, headers: Map<String, String>, connectMs: Int, readMs: Int): String {
+    override suspend fun get(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+    ): String {
         val https = candidate(url) ?: return inner.get(url, headers, connectMs, readMs)
         return try {
             inner.get(https, headers, probe(connectMs), readMs).also { succeeded(url) }
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             failed(url)
@@ -55,15 +64,37 @@ class HttpsUpgradeTransport(
         }
     }
 
-    override suspend fun getBytes(url: String, headers: Map<String, String>, connectMs: Int, readMs: Int): ByteArray {
+    override suspend fun getBytes(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+    ): ByteArray {
         val https = candidate(url) ?: return inner.getBytes(url, headers, connectMs, readMs)
         return try {
             inner.getBytes(https, headers, probe(connectMs), readMs).also { succeeded(url) }
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             failed(url)
             inner.getBytes(url, headers, connectMs, readMs)
+        }
+    }
+
+    override suspend fun getWithFinalUrl(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+    ): Pair<String, String> {
+        val https = candidate(url) ?: return inner.getWithFinalUrl(url, headers, connectMs, readMs)
+        return try {
+            inner.getWithFinalUrl(https, headers, probe(connectMs), readMs).also { succeeded(url) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed(url)
+            inner.getWithFinalUrl(url, headers, connectMs, readMs)
         }
     }
 
@@ -107,11 +138,16 @@ class HttpsUpgradeTransport(
         return inner.requestFull(url, method, headers, null, contentType, connectMs, readMs)
     }
 
-    override suspend fun getStream(url: String, headers: Map<String, String>, connectMs: Int, readMs: Int): HttpResponseStream {
+    override suspend fun getStream(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+    ): HttpResponseStream {
         val https = candidate(url) ?: return inner.getStream(url, headers, connectMs, readMs)
         return try {
             inner.getStream(https, headers, probe(connectMs), readMs).also { succeeded(url) }
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             failed(url)

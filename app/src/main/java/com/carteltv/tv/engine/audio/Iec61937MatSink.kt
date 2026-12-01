@@ -26,6 +26,7 @@ package com.carteltv.tv.engine.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.util.Log
 import java.nio.ByteBuffer
 
@@ -76,11 +77,13 @@ class Iec61937MatSink {
             }
             // Begin output only once a stable initial burst is buffered.
             var thresh = -1
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                try { thresh = newTrack.setStartThresholdInFrames(START_THRESHOLD_FRAMES) } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
+            if (Build.VERSION.SDK_INT >= 31) {
+                // A track that refuses the threshold keeps the default one; thresh stays -1 in the log below.
+                try { thresh = newTrack.setStartThresholdInFrames(START_THRESHOLD_FRAMES) } catch (_: Throwable) {}
             }
             // Create PAUSED (Kodi-style pause+flush); play() starts it once frames are queued.
-            try { newTrack.pause(); newTrack.flush() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
+            // Best effort: a new AudioTrack already starts stopped and empty.
+            try { newTrack.pause(); newTrack.flush() } catch (_: Throwable) {}
             track = newTrack
             bytesWritten = 0L
             Log.i(TAG, "open: IEC61937 192k/8ch created PAUSED, reqBuf=$reqBuf" +
@@ -152,17 +155,17 @@ class Iec61937MatSink {
     /** Session the track belongs to, or 0 while no track is open. */
     fun audioSessionId(): Int = try { track?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
 
-    fun pause() { try { track?.pause() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
-    }
+    /** AudioTrack throws IllegalStateException for a track that never initialized; there is nothing to pause then. */
+    fun pause() { try { track?.pause() } catch (_: Throwable) {} }
 
-    /** Start or resume playback (also the resume-after-pause path). */
-    fun play() { try { track?.play() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
-    }
+    /** Start or resume playback (also the resume-after-pause path); a track that never initialized stays silent. */
+    fun play() { try { track?.play() } catch (_: Throwable) {} }
 
     fun close() {
         val t = track ?: return
-        try { t.pause(); t.flush(); t.stop() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
-        try { t.release() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
+        // Teardown is best effort: the track is released and dropped either way.
+        try { t.pause(); t.flush(); t.stop() } catch (_: Throwable) {}
+        try { t.release() } catch (_: Throwable) {}
         track = null
         bytesWritten = 0L
     }

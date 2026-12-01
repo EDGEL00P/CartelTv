@@ -1,7 +1,6 @@
 package com.carteltv.tv.ui.youtube
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,25 +24,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.data.youtube.YouTubeApiClient
 import com.carteltv.tv.data.youtube.YouTubeDislikes
 import com.carteltv.tv.data.youtube.YouTubeSubscriptions
+import com.carteltv.tv.data.youtube.YouTubeVideo
+import com.carteltv.tv.data.youtube.YouTubeWatchPage
 import com.carteltv.tv.ui.components.CardArtwork
-import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.player.PlayerChrome
+import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.focusLift
+import com.carteltv.tv.ui.theme.focusRing
+import com.carteltv.tv.ui.theme.focusScaleState
 
-/* CARTEL · YOUTUBE chrome — floating panels, masthead extras and loading
-   feedback for the mirror of YouTube's TV app; the screen-level banner lives
-   in YouTubeScreen.kt. */
+/* CARTEL · YOUTUBE chrome: what sits over the video besides the shared deck; the screen-level
+   banner lives in YouTubeScreen.kt. */
 
 /** A passing line over the video: votes as a video starts, the chapter after a jump, a skipped segment. */
 @Composable
@@ -50,244 +55,184 @@ internal fun YouTubeNote(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerLg)
-    Box(
-        modifier
-            .background(PlayerChrome.chip, shape)
-            .border(1.dp, YouTubeBrass.copy(alpha = 0.55f), shape)
-            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
-    ) {
-        Text(text, fontSize = ThemeSpec.Type.meta, color = PlayerChrome.ink)
-    }
+    Text(
+        text,
+        fontSize = ThemeSpec.Type.meta,
+        color = PlayerChrome.ink,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            modifier
+                .widthIn(max = NoteMaxWidth)
+                .background(PlayerChrome.sheet, RoundedCornerShape(ThemeSpec.Card.corner))
+                .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
+    )
 }
 
+/** Who posted [video]: the watch page's channel when it came, else the listing's. */
+internal fun youTubeChannelName(
+    video: YouTubeVideo,
+    watch: YouTubeWatchPage?,
+): String? = watch?.channel?.name?.takeIf { it.isNotBlank() } ?: video.channel?.takeIf { it.isNotBlank() }
+
+/**
+ * Who posted the video and how it is doing, in the corner while the deck is up; the deck carries the title.
+ * It sits straight on the deck's top scrim, and below it the next few videos.
+ */
 @Composable
-internal fun YouTubeConceptPanels(
+internal fun YouTubeVideoInfo(
     visible: Boolean,
     note: String?,
-    channel: String?,
-    channelAvatar: String?,
-    publishedMs: Long,
-    publishedAt: Long = 0L,
-    viewCount: String?,
-    isLive: Boolean,
+    video: YouTubeVideo,
+    streams: YouTubeApiClient.YouTubeStreams,
+    watch: YouTubeWatchPage?,
     votes: YouTubeDislikes.Votes?,
-    next: YouTubeApiClient.YouTubeVideo?,
-    related: List<YouTubeApiClient.YouTubeVideo>,
-    onSelectRelated: (YouTubeApiClient.YouTubeVideo) -> Unit,
+    related: List<YouTubeVideo>,
+    onPick: (YouTubeVideo) -> Unit,
 ) {
     if (!visible) return
+    val channel = youTubeChannelName(video, watch)
+    val channelAvatar = watch?.channel?.avatar ?: video.channelAvatar
     // YouTube's own metadata face is relative ("3 days ago"), not an exact upload stamp.
     val age =
-        remember(publishedMs, publishedAt) {
-            YouTubeSubscriptions.uploadAge(if (publishedAt > 0L) publishedAt else publishedMs)
+        remember(streams.publishedAt, video.publishedMs) {
+            YouTubeSubscriptions.uploadAge(if (streams.publishedAt > 0L) streams.publishedAt else video.publishedMs)
         }
-    val viewNumber = remember(viewCount) { viewCount?.toLongOrNull() }
-    val viewText =
-        if (viewNumber != null) {
-            stringResource(R.string.youtube_views, viewNumber)
-        } else {
-            viewCount?.takeIf { it.isNotBlank() }
-        }
+    val counted = streams.viewCount?.toLongOrNull()?.let { stringResource(R.string.youtube_views, it) }
+    val views = watch?.viewsText ?: video.viewsText ?: counted ?: streams.viewCount?.takeIf { it.isNotBlank() }
+    val date = watch?.dateText ?: video.publishedText ?: age.takeIf { it.isNotBlank() }
     val metaLine =
         listOfNotNull(
-            if (isLive) stringResource(R.string.youtube_live) else null,
-            viewText,
-            age.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-    val votesLine = votes?.let { stringResource(R.string.youtube_likes_dislikes, it.likes, it.dislikes) }
-    // One stack in the corner, so a note never lands on the card.
+            stringResource(R.string.youtube_live).takeIf { streams.isLive },
+            views,
+            date,
+            votes?.let { stringResource(R.string.youtube_likes_dislikes, it.likes, it.dislikes) },
+        ).joinToString(META_SEPARATOR)
+    // One stack in the corner, so a note never lands on the channel line.
     Column(
         Modifier.padding(start = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical),
-        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
     ) {
-        // The control deck carries the title; this card is who posted the video and how it is doing.
-        if (channel != null || metaLine.isNotBlank() || votesLine != null) {
-            Column(
-                Modifier
-                    .widthIn(max = 560.dp)
-                    .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .background(PlayerChrome.chip)
-                    .border(1.dp, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .padding(ThemeSpec.Space.md),
-                verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+        if (channel != null || metaLine.isNotBlank()) {
+            Row(
+                Modifier.widthIn(max = InfoMaxWidth),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy),
             ) {
                 if (channel != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                        Box(
-                            Modifier.size(24.dp).clip(CircleShape).background(ThemeSemantics.surfaceRaised),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (channelAvatar != null) {
-                                CardArtwork(channelAvatar, channel, Modifier.fillMaxSize())
-                            } else {
-                                Text(
-                                    channel.take(1).uppercase(),
-                                    fontSize = ThemeSpec.Type.micro,
-                                    color = ThemeSemantics.textEmphatic,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                    Box(
+                        Modifier.size(AvatarSize).clip(CircleShape).background(PlayerChrome.wellStrong),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (channelAvatar != null) {
+                            CardArtwork(channelAvatar, channel, Modifier.fillMaxSize())
+                        } else {
+                            PhosphorIcon(R.drawable.ph_user, PlayerChrome.ink, ChannelGlyphSize)
                         }
+                    }
+                }
+                Column {
+                    if (channel != null) {
                         Text(
                             channel,
+                            style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
                             fontSize = ThemeSpec.Type.meta,
                             color = PlayerChrome.ink,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (metaLine.isNotBlank()) {
+                        Text(
+                            metaLine,
+                            style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
+                            fontSize = ThemeSpec.Type.label,
+                            color = PlayerChrome.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                if (metaLine.isNotBlank()) Text(metaLine, fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkMuted, maxLines = 1)
-                votesLine?.let { Text(it, fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkMuted, maxLines = 1) }
             }
         }
         note?.let { YouTubeNote(it) }
     }
 
-    if (related.isNotEmpty() || next != null) {
-        val items = listOfNotNull(next) + related.filter { it.videoId != next?.videoId }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
-            Column(Modifier.padding(start = ThemeSpec.Safe.horizontal, bottom = 112.dp, end = 260.dp)) {
-                Text(
-                    stringResource(R.string.youtube_up_next),
-                    fontSize = ThemeSpec.Type.meta,
-                    color = PlayerChrome.ink,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(ThemeSpec.Space.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    items.take(3).forEach { v ->
-                        val interaction = remember { MutableInteractionSource() }
-                        val focused by interaction.collectIsFocusedAsState()
-                        Column(
-                            Modifier
-                                .width(100.dp)
-                                .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                                .border(
-                                    ThemeSpec.Focus.ringWidth,
-                                    if (focused) PlayerChrome.ink else Color.Transparent,
-                                    RoundedCornerShape(ThemeSpec.Card.cornerSm),
-                                ).clickableNoIndication(interaction) { onSelectRelated(v) },
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(
-                                        60.dp,
-                                    ).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                                    .background(ThemeSemantics.surfaceRest),
-                            ) {
-                                CardArtwork(v.thumb, v.title, Modifier.fillMaxSize())
-                                v.duration?.let { d ->
-                                    Text(
-                                        d,
-                                        fontSize = ThemeSpec.Type.micro,
-                                        color = ThemeSemantics.onMedia,
-                                        modifier =
-                                            Modifier
-                                                .align(
-                                                    Alignment.BottomEnd,
-                                                ).padding(
-                                                    ThemeSpec.Space.xs,
-                                                ).background(
-                                                    ThemeSemantics.scrimChip,
-                                                    RoundedCornerShape(2.dp),
-                                                ).padding(horizontal = 3.dp, vertical = 1.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                v.title,
-                                fontSize = ThemeSpec.Type.micro,
-                                color = PlayerChrome.ink,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                v.channel ?: "",
-                                fontSize = ThemeSpec.Type.micro,
-                                color = PlayerChrome.inkMuted,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+    if (related.isEmpty()) return
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+        Column(Modifier.padding(start = ThemeSpec.Safe.horizontal, bottom = RelatedInsetBottom)) {
+            Text(
+                stringResource(R.string.youtube_up_next),
+                style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
+                fontSize = ThemeSpec.Type.label,
+                color = PlayerChrome.inkMuted,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(ThemeSpec.Space.sm))
+            Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
+                related.take(RELATED_SHOWN).forEach { v -> RelatedTile(v) { onPick(v) } }
             }
         }
     }
 }
 
+/** One of the next videos: its frame, title and channel, lifted and ringed under focus like every tile. */
 @Composable
-internal fun YouTubeCommentsPanel(
-    comments: List<YouTubeApiClient.YouTubeComment>?,
-    onDismiss: () -> Unit,
+private fun RelatedTile(
+    video: YouTubeVideo,
+    onSelect: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().clickableTv(hoverEffect = false, showHand = false) { onDismiss() })
-        Column(
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
+    Column(
+        Modifier
+            .width(RelatedWidth)
+            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact))
+            .clickableTv(interaction) { onSelect() },
+    ) {
+        Box(
             Modifier
-                .align(
-                    Alignment.TopEnd,
-                ).padding(top = ThemeSpec.Safe.vertical, end = ThemeSpec.Safe.horizontal, bottom = 96.dp)
-                .width(200.dp)
-                .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                .background(PlayerChrome.chip)
-                .border(1.dp, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                .padding(ThemeSpec.Space.md),
-            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(shape)
+                .background(PlayerChrome.well)
+                .focusRing(focused, shape),
         ) {
-            Text(
-                stringResource(R.string.player_comments),
-                fontSize = ThemeSpec.Type.body,
-                color = PlayerChrome.ink,
-                fontWeight = FontWeight.Bold,
-            )
-            if (comments.isNullOrEmpty()) {
+            CardArtwork(video.thumb, video.title, Modifier.fillMaxSize())
+            video.duration?.let { d ->
                 Text(
-                    stringResource(if (comments == null) R.string.youtube_loading_comments else R.string.youtube_no_comments),
+                    d,
                     fontSize = ThemeSpec.Type.micro,
-                    color = PlayerChrome.inkMuted,
+                    color = ThemeSemantics.onMedia,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(ThemeSpec.Space.xs)
+                            .background(ThemeSemantics.scrimChip, RoundedCornerShape(ThemeSpec.Card.cornerSm))
+                            .padding(horizontal = ThemeSpec.Space.xs),
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    comments.forEach { c ->
-                        Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    c.author,
-                                    fontSize = ThemeSpec.Type.micro,
-                                    color = PlayerChrome.ink,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                )
-                                c.time?.let { Text(it, fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkMuted, maxLines = 1) }
-                            }
-                            Text(
-                                c.text,
-                                fontSize = ThemeSpec.Type.micro,
-                                color = PlayerChrome.inkMuted,
-                                maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            c.likes?.let {
-                                Text(
-                                    stringResource(R.string.youtube_likes, it),
-                                    fontSize = ThemeSpec.Type.micro,
-                                    color = PlayerChrome.inkMuted,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
+        Text(
+            video.title,
+            style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
+            fontSize = ThemeSpec.Type.micro,
+            color = PlayerChrome.ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+        )
     }
 }
+
+private val NoteMaxWidth = 420.dp
+private val InfoMaxWidth = 560.dp
+private val AvatarSize = 36.dp
+private val ChannelGlyphSize = 20.dp
+private val RelatedWidth = 136.dp
+
+/** Clears the deck's transport row, so the tiles sit just above it. */
+private val RelatedInsetBottom = 112.dp
+private const val RELATED_SHOWN = 3

@@ -136,15 +136,20 @@ class LenientHlsPlaylistParserFactory : HlsPlaylistParserFactory {
     }
 }
 
-/** HLS goes through the lenient playlist parser; every other type through the stock factory. */
+/**
+ * HLS goes through the lenient playlist parser; a progressive stream through [pause] when there is one (live
+ * MPEG-TS); every other type through the stock factory.
+ */
 @UnstableApi
 class LenientMediaSourceFactory(
     dataSource: DataSource.Factory,
     extractors: ExtractorsFactory,
     captions: Boolean = false,
     loadErrorPolicy: LoadErrorHandlingPolicy? = null,
+    pause: LivePause? = null,
 ) : MediaSource.Factory {
     private val stock = DefaultMediaSourceFactory(dataSource, extractors)
+    private val paused = pause?.let { DefaultMediaSourceFactory(it, extractors) }
     private val hls = HlsMediaSource.Factory(dataSource).setPlaylistParserFactory(LenientHlsPlaylistParserFactory()).apply {
         val extractorFactory = DefaultHlsExtractorFactory(TS_PAYLOAD_FLAGS, false)
         setExtractorFactory(if (captions) LiveCaptions.Hls(extractorFactory) else extractorFactory)
@@ -152,16 +157,21 @@ class LenientMediaSourceFactory(
     }
 
     init {
-        loadErrorPolicy?.let { stock.setLoadErrorHandlingPolicy(it) }
+        loadErrorPolicy?.let {
+            stock.setLoadErrorHandlingPolicy(it)
+            paused?.setLoadErrorHandlingPolicy(it)
+        }
     }
 
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = apply {
         stock.setDrmSessionManagerProvider(provider)
+        paused?.setDrmSessionManagerProvider(provider)
         hls.setDrmSessionManagerProvider(provider)
     }
 
     override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy): MediaSource.Factory = apply {
         stock.setLoadErrorHandlingPolicy(policy)
+        paused?.setLoadErrorHandlingPolicy(policy)
         hls.setLoadErrorHandlingPolicy(policy)
     }
 
@@ -170,6 +180,10 @@ class LenientMediaSourceFactory(
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val config = mediaItem.localConfiguration
         val type = if (config == null) C.CONTENT_TYPE_OTHER else Util.inferContentTypeForUriAndMimeType(config.uri, config.mimeType)
-        return if (type == C.CONTENT_TYPE_HLS) hls.createMediaSource(mediaItem) else stock.createMediaSource(mediaItem)
+        return when {
+            type == C.CONTENT_TYPE_HLS -> hls.createMediaSource(mediaItem)
+            type == C.CONTENT_TYPE_OTHER && paused != null -> paused.createMediaSource(mediaItem)
+            else -> stock.createMediaSource(mediaItem)
+        }
     }
 }

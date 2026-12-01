@@ -10,15 +10,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /** Open-Meteo current conditions — keyless, with shared TTL cache so Dock & the Home glance widgets never double-fetch. */
-/** Seam for current conditions so weather consumers can be driven by a fake. */
-interface WeatherSource {
-    suspend fun current(lat: Double, lon: Double): WeatherClient.Conditions?
-}
-
-class WeatherClient : WeatherSource {
+class WeatherClient {
     data class Conditions(
         val tempC: Double, val humidity: Int, val isDay: Boolean,
         val highC: Double? = null, val lowC: Double? = null,
@@ -32,7 +28,7 @@ class WeatherClient : WeatherSource {
         val sky: Sky get() = Sky.of(code)
     }
 
-    override suspend fun current(lat: Double, lon: Double): Conditions? = withContext(Dispatchers.IO) {
+    suspend fun current(lat: Double, lon: Double): Conditions? = withContext(Dispatchers.IO) {
         suspendRunCatching {
             coroutineScope {
                 val weather = async {
@@ -42,7 +38,7 @@ class WeatherClient : WeatherSource {
                     val txt = HttpSupport.get(url, connectMs = 8_000, readMs = 12_000)
                     HttpSupport.json.parseToJsonElement(txt).jsonObject
                 }
-                val air = async { if (AppPreferences.weatherAqi) AirQualityService.current(lat, lon) else null }
+                val air = async { if (AppPreferences.weather.weatherAqi) AirQualityService.current(lat, lon) else null }
                 val root = weather.await()
                 val cur = root["current"]?.jsonObject ?: return@coroutineScope null
                 val daily = root["daily"]?.jsonObject
@@ -68,7 +64,7 @@ class WeatherClient : WeatherSource {
         private val cache = ConcurrentHashMap<String, Entry>()
 
         suspend fun cachedCurrent(lat: Double, lon: Double, force: Boolean = false): Conditions? {
-            val key = "%.2f,%.2f".format(java.util.Locale.ROOT, lat, lon)
+            val key = "%.2f,%.2f".format(Locale.ROOT, lat, lon)
             val now = System.currentTimeMillis()
             if (!force) {
                 cache[key]?.takeIf { now - it.atMs < TTL_MS }?.let { return it.value }

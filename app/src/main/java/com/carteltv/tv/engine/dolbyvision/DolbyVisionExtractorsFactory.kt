@@ -1,6 +1,7 @@
 package com.carteltv.tv.engine.dolbyvision
 
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.DataReader
@@ -19,6 +20,9 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import com.carteltv.tv.engine.dolbyvision.DolbyVisionBridge
 import com.carteltv.tv.engine.captions.RenderTimeSubtitles
 import com.carteltv.tv.engine.chapters.Mp4ChaptersExtractor
+import java.util.TreeMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLongArray
 import com.carteltv.tv.engine.matroska.MatroskaExtractor as DvMatroskaExtractor
 import java.io.EOFException
 import java.io.IOException
@@ -138,7 +142,6 @@ internal fun hasFourByteStartCode(sample: ByteArray, length: Int): Boolean =
  */
 internal object DolbyVisionConversionStats {
     const val LIVE_DM_WRITER_EXTRACTOR = 0
-    const val LIVE_DM_WRITER_RENDERER = 1
     @Volatile var session = DolbyVisionStatsSession(); private set
     fun reset() { session = DolbyVisionStatsSession() }
     fun getCodecStringRewriteCount() = session.getCodecStringRewriteCount()
@@ -168,10 +171,9 @@ internal class DolbyVisionStatsSession {
     // thread, <= 2.5 s ahead) can both run for one stream (e.g. HDR10+ SEI stripping in Native FEL mode), so each
     // keeps its own sampling throttle; a shared one would make every sample of both look due.
     val LIVE_DM_WRITER_EXTRACTOR = 0
-    val LIVE_DM_WRITER_RENDERER = 1
-    private val liveDm = java.util.TreeMap<Long, DolbyVisionBridge.RpuDmInfo>()
-    private val liveDmLastSampledUs = java.util.concurrent.atomic.AtomicLongArray(2)
-    private val liveDmInserts = java.util.concurrent.atomic.AtomicInteger(0)
+    private val liveDm = TreeMap<Long, DolbyVisionBridge.RpuDmInfo>()
+    private val liveDmLastSampledUs = AtomicLongArray(2)
+    private val liveDmInserts = AtomicInteger(0)
     @Volatile private var firstDm: DolbyVisionBridge.RpuDmInfo? = null
 
     init {
@@ -653,7 +655,7 @@ private class NativeOptimizedVideoTrackOutput(
                 val diag = if (annexB) "framing=annexB" else
                     "framing=LD nlf=$nalLengthFieldLength nalTypes=" +
                         HevcDolbyVisionRpuRemover.listNalTypesLengthDelimited(pendingBuf, pendingLen, nalLengthFieldLength)
-                android.util.Log.i(
+                Log.i(
                     "DVMetaProbe",
                     "hookB entered fmt=$nalFormat pendingLen=$pendingLen $diag"
                 )
@@ -673,7 +675,7 @@ private class NativeOptimizedVideoTrackOutput(
                         DolbyVisionBridge.detectRpuElType(pendingBuf, rpu.first, rpu.second)
                     )
                 }
-                android.util.Log.i(
+                Log.i(
                     "DVMetaProbe",
                     "hookB fmt=$nalFormat rpuLen=${rpu.second} meta=${meta?.toDiagnosticLine() ?: "null"}"
                 )

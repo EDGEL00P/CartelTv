@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import androidx.media3.common.Player
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -65,6 +67,18 @@ object RefreshRateSync {
         return null
     }
 
+    private var switchedAt: Long? = null
+
+    /**
+     * A mode switch re-plugs HDMI on some boxes, which Android reports as "audio becoming noisy" and the
+     * player answers by pausing. True when [reason] is that pause arriving just after our own switch.
+     */
+    fun pausedBySwitch(reason: Int): Boolean {
+        val at = switchedAt ?: return false
+        return reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY &&
+            SystemClock.elapsedRealtime() - at < SWITCH_SETTLE_MS
+    }
+
     /** Requests [fps] for the playing video. Safe to call repeatedly; failures leave playback untouched. */
     fun apply(
         context: Context,
@@ -76,6 +90,7 @@ object RefreshRateSync {
         runCatching {
             if (surface != null && surface.isValid) {
                 if (Build.VERSION.SDK_INT >= 31) {
+                    switchedAt = SystemClock.elapsedRealtime()
                     surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
                     Log.i(TAG, "surface vote fps=$fps")
                     return
@@ -97,6 +112,7 @@ object RefreshRateSync {
             if (id == cur.modeId) return
             val lp = activity.window.attributes
             lp.preferredDisplayModeId = id
+            switchedAt = SystemClock.elapsedRealtime()
             activity.window.attributes = lp
             Log.i(TAG, "fps=$fps mode ${cur.modeId}@${cur.refreshRate}Hz -> $id")
             activity.window.decorView.postDelayed({
@@ -113,10 +129,12 @@ object RefreshRateSync {
             val lp = activity.window.attributes
             if (lp.preferredDisplayModeId != 0) {
                 lp.preferredDisplayModeId = 0
+                switchedAt = SystemClock.elapsedRealtime()
                 activity.window.attributes = lp
             }
         }
     }
 
     private const val TAG = "RefreshRateSync"
+    private const val SWITCH_SETTLE_MS = 5_000L
 }

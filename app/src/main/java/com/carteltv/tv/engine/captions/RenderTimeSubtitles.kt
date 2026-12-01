@@ -1,10 +1,11 @@
-@file:androidx.media3.common.util.UnstableApi
-@file:androidx.media3.common.util.ExperimentalApi
+@file:UnstableApi
+@file:ExperimentalApi
 
 package com.carteltv.tv.engine.captions
 
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.text.TextRenderer

@@ -1,7 +1,11 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(ExperimentalComposeUiApi::class)
 
 package com.carteltv.tv.ui.nav
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,8 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.res.stringResource
-import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,29 +25,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.cleaner.DeviceCleaner
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.nav.AppLauncher
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.glassRow
+import com.carteltv.tv.ui.components.listRow
 import com.carteltv.tv.ui.components.swallowTaps
 import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.components.tryFocus
+import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.settings.PinGate
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.floatingPane
 
 /*
  * The long-press menu and PIN prompt that every app shelf raises. Shell-level overlay
@@ -70,11 +76,13 @@ internal fun LockedAppGate() {
         PinGate(
             title = open.label,
             onOk = { entered ->
-                if (AppPreferences.verifyAppPin(open.packageName, entered)) {
+                if (AppPreferences.pin.verifyAppPin(open.packageName, entered)) {
                     AppLauncher.dismissLockedOpen()
                     open.proceed()
                     true
-                } else false
+                } else {
+                    false
+                }
             },
             onCancel = AppLauncher::dismissLockedOpen,
         )
@@ -83,8 +91,14 @@ internal fun LockedAppGate() {
 
 internal sealed interface HomePinSpec {
     val app: LauncherApp
-    data class Clear(override val app: LauncherApp) : HomePinSpec
-    data class Set(override val app: LauncherApp) : HomePinSpec
+
+    data class Clear(
+        override val app: LauncherApp,
+    ) : HomePinSpec
+
+    data class Set(
+        override val app: LauncherApp,
+    ) : HomePinSpec
 }
 
 /**
@@ -102,30 +116,39 @@ internal fun AppOverlayHost(
     menu?.let { spec -> ContextMenu(title = spec.title, verbs = spec.verbs, onDismiss = onMenuDismiss) }
     pin?.let { spec ->
         when (spec) {
-            is HomePinSpec.Clear -> PinGate(
-                title = stringResource(R.string.apps_remove_pin_for, spec.app.label),
-                onOk = { entered ->
-                    if (AppPreferences.verifyAppPin(spec.app.packageName, entered)) {
-                        AppPreferences.clearAppPin(spec.app.packageName)
-                        onPinClose()
-                        onChanged()
-                        true
-                    } else false
-                },
-                onCancel = onPinClose,
-            )
-            is HomePinSpec.Set -> PinGate(
-                title = stringResource(R.string.apps_set_pin_for, spec.app.label),
-                onOk = { entered ->
-                    if (entered.length in 1..8) {
-                        AppPreferences.setAppPin(spec.app.packageName, entered)
-                        onPinClose()
-                        onChanged()
-                        true
-                    } else false
-                },
-                onCancel = onPinClose,
-            )
+            is HomePinSpec.Clear -> {
+                PinGate(
+                    title = stringResource(R.string.apps_remove_pin_for, spec.app.label),
+                    onOk = { entered ->
+                        if (AppPreferences.pin.verifyAppPin(spec.app.packageName, entered)) {
+                            AppPreferences.pin.clearAppPin(spec.app.packageName)
+                            onPinClose()
+                            onChanged()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onCancel = onPinClose,
+                )
+            }
+
+            is HomePinSpec.Set -> {
+                PinGate(
+                    title = stringResource(R.string.apps_set_pin_for, spec.app.label),
+                    onOk = { entered ->
+                        if (entered.length in 1..8) {
+                            AppPreferences.pin.setAppPin(spec.app.packageName, entered)
+                            onPinClose()
+                            onChanged()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onCancel = onPinClose,
+                )
+            }
         }
     }
 }
@@ -140,23 +163,36 @@ internal fun appMenuSpec(
     rail: List<String> = emptyList(),
     onChanged: () -> Unit,
 ): HomeMenuSpec {
-    val isHidden = app.packageName in AppPreferences.hiddenApps()
-    val favourites = AppPreferences.favouriteApps()
+    val isHidden = app.packageName in AppPreferences.home.hiddenApps()
+    val favourites = AppPreferences.home.favouriteApps()
     val isFavourite = app.packageName in favourites
 
     fun saveFavourites(order: List<String>) {
-        AppPreferences.setFavouriteApps(order)
+        AppPreferences.home.setFavouriteApps(order)
         AppListChanges.revision++
         onChanged()
     }
 
     // Swaps with the neighbour on screen, stepping over favourites that are hidden or uninstalled.
-    fun moveVerb(label: Int, step: Int): Pair<String, () -> Unit>? {
+    fun moveVerb(
+        label: Int,
+        step: Int,
+    ): Pair<String, () -> Unit>? {
         val at = rail.indexOf(app.packageName)
         val other = if (at < 0) null else rail.getOrNull(at + step)
         if (other == null) return null
         return ctx.getString(label) to {
-            saveFavourites(favourites.map { if (it == app.packageName) other else if (it == other) app.packageName else it })
+            saveFavourites(
+                favourites.map {
+                    if (it == app.packageName) {
+                        other
+                    } else if (it == other) {
+                        app.packageName
+                    } else {
+                        it
+                    }
+                },
+            )
         }
     }
 
@@ -170,29 +206,34 @@ internal fun appMenuSpec(
         )
     return HomeMenuSpec(
         title = app.label,
-        verbs = listOf(
-            ctx.getString(R.string.settings_open) to onClick,
-        ) + favouriteVerbs + listOf(
-            ctx.getString(R.string.apps_info) to {
-                runCatching {
-                    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                        .setData(android.net.Uri.parse("package:${app.packageName}"))
-                        .let { ctx.startActivity(it) }
-                }
-            },
-            // Only the Cleaner's full power can really force-stop; without it the system is merely asked to close the app.
-            ctx.getString(if (DeviceCleaner.fullPower(ctx)) R.string.apps_force_stop else R.string.apps_close_background) to {
-                DeviceCleaner.stop(ctx, app.packageName)
-            },
-            if (isLocked) ctx.getString(R.string.apps_remove_pin) to { onRequestPin(HomePinSpec.Clear(app)) }
-            else ctx.getString(R.string.apps_lock_pin) to { onRequestPin(HomePinSpec.Set(app)) },
-            ctx.getString(if (isHidden) R.string.apps_unhide else R.string.apps_hide) to {
-                val hidden = AppPreferences.hiddenApps()
-                AppPreferences.setHiddenApps(if (isHidden) hidden - app.packageName else hidden + app.packageName)
-                AppListChanges.revision++
-                onChanged()
-            },
-        ),
+        verbs =
+            listOf(
+                ctx.getString(R.string.settings_open) to onClick,
+            ) + favouriteVerbs +
+                listOf(
+                    ctx.getString(R.string.apps_info) to {
+                        runCatching {
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                .setData(Uri.parse("package:${app.packageName}"))
+                                .let { ctx.startActivity(it) }
+                        }
+                    },
+                    // Only the Cleaner's full power can really force-stop; without it the system is merely asked to close the app.
+                    ctx.getString(if (DeviceCleaner.fullPower(ctx)) R.string.apps_force_stop else R.string.apps_close_background) to {
+                        DeviceCleaner.stop(ctx, app.packageName)
+                    },
+                    if (isLocked) {
+                        ctx.getString(R.string.apps_remove_pin) to { onRequestPin(HomePinSpec.Clear(app)) }
+                    } else {
+                        ctx.getString(R.string.apps_lock_pin) to { onRequestPin(HomePinSpec.Set(app)) }
+                    },
+                    ctx.getString(if (isHidden) R.string.apps_unhide else R.string.apps_hide) to {
+                        val hidden = AppPreferences.home.hiddenApps()
+                        AppPreferences.home.setHiddenApps(if (isHidden) hidden - app.packageName else hidden + app.packageName)
+                        AppListChanges.revision++
+                        onChanged()
+                    },
+                ),
     )
 }
 
@@ -203,17 +244,12 @@ private fun ContextMenu(
     onDismiss: () -> Unit,
 ) {
     val firstVerbRef = remember { FocusRequester() }
-    var verbFocused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        // Focus races the composition on cold opens; keep claiming until a verb actually holds it.
-        var tries = 0
-        while (!verbFocused && tries < 240) {
-            firstVerbRef.tryFocus()
-            kotlinx.coroutines.delay(50)
-            tries++
-        }
+        // Focus races the composition on cold opens: wait for the first verb to attach instead of claiming it every
+        // 50ms, which would drag focus back if the viewer got anywhere else first.
+        firstVerbRef.awaitFocus(60)
     }
-    androidx.activity.compose.BackHandler { onDismiss() }
+    BackHandler { onDismiss() }
 
     Box(
         Modifier
@@ -227,30 +263,40 @@ private fun ContextMenu(
         Column(
             Modifier
                 .width(ThemeSpec.Layout.dialogCompact)
-                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                .background(ThemeSemantics.surfaceModal.compositeOver(ThemeSemantics.stage))
-                .border(1.dp, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.corner))
-                .swallowTaps()
+                .floatingPane(
+                    RoundedCornerShape(ThemeSpec.Card.corner),
+                    fill = ThemeSemantics.surfaceModal.compositeOver(ThemeSemantics.stage),
+                ).swallowTaps()
                 .padding(ThemeSpec.Space.md),
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
         ) {
             Text(
-                title, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                title,
+                fontSize = ThemeSpec.Type.meta,
+                color = ThemeSemantics.textSecondary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             verbs.forEachIndexed { idx, (label, action) ->
                 var focused by remember { mutableStateOf(false) }
                 Text(
-                    label, fontSize = ThemeSpec.Type.body,
+                    label,
+                    fontSize = ThemeSpec.Type.body,
                     color = if (focused) ThemeSemantics.accentBright else ThemeSemantics.textPrimary,
                     fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (idx == 0) Modifier.focusRequester(firstVerbRef) else Modifier)
-                        .glassRow(focused)
-                        .onFocusChanged { focused = it.isFocused; if (it.isFocused) verbFocused = true }
-                        .clickableNoIndication { action(); onDismiss() }
-                        .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (idx == 0) Modifier.focusRequester(firstVerbRef) else Modifier)
+                            .listRow(focused)
+                            .onFocusChanged { focused = it.isFocused }.clickableTv {
+                                action()
+                                onDismiss()
+                            }.padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

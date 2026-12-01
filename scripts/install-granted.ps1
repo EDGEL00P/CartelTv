@@ -63,7 +63,7 @@ function EnsureSetting($key, $component) {
 }
 EnsureSetting "enabled_accessibility_services" "$pkg/$pkg.data.remap.KeyRemapService"
 Adb shell settings put secure accessibility_enabled 1 | Out-Null
-EnsureSetting "enabled_notification_listeners" "$pkg/$pkg.guard.GuardRevival"
+EnsureSetting "enabled_notification_listeners" "$pkg/${pkg}.engine.stability.NotificationListenerGuard"
 
 # Verify, don't assume.
 $dump = AdbQuiet shell dumpsys package $pkg
@@ -74,7 +74,7 @@ foreach ($op in "MANAGE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW", "WRITE_SETTING
     if ($ops -notmatch "${op}: allow") { $failed += "appop $op not allowed" }
 }
 if ((Adb shell settings get secure enabled_accessibility_services | Out-String) -notmatch [regex]::Escape("$pkg.data.remap.KeyRemapService")) { $failed += "accessibility service not enabled" }
-if ((Adb shell settings get secure enabled_notification_listeners | Out-String) -notmatch [regex]::Escape("$pkg.guard.GuardRevival")) { $failed += "notification listener not enabled" }
+if ((Adb shell settings get secure enabled_notification_listeners | Out-String) -notmatch [regex]::Escape("${pkg}.engine.stability.NotificationListenerGuard")) { $failed += "notification listener not enabled" }
 
 if ($failed.Count) {
     Write-Host "FAILED ($($failed.Count)):" -ForegroundColor Red

@@ -76,39 +76,10 @@ object ChannelGroups {
         }
     }
 
-    /** Counts every raw channel by its own language marker, falling back to its group's language. */
-    fun languageCounts(
-        streams: List<XtreamClient.LiveStream>,
-        categories: List<XtreamClient.Category> = emptyList(),
-    ): Map<LanguageFilter.Lang, Int> {
-        val names = categories.associate { it.category_id to it.category_name }
-        return streams
-            .groupingBy { stream ->
-                LanguageFilter.detect(stream.name) ?: names[stream.categoryId]?.let(LanguageFilter::detect)
-            }.eachCount()
-            .filterKeys { it != null }
-            .mapKeys { it.key!! }
-    }
-
     fun toggleHidden(
         cfg: ChannelGroupConfig,
         id: String,
     ): ChannelGroupConfig = cfg.copy(hidden = if (id in cfg.hidden) cfg.hidden - id else cfg.hidden + id)
-
-    fun toggleDisabled(
-        cfg: ChannelGroupConfig,
-        id: Long,
-    ): ChannelGroupConfig =
-        cfg.copy(
-            disabledChannels =
-                if (id in
-                    cfg.disabledChannels
-                ) {
-                    cfg.disabledChannels - id
-                } else {
-                    cfg.disabledChannels + id
-                },
-        )
 
     /** A locked group stays visible but its channels ask for the parent PIN first (XCIPTV-style parental lock). */
     fun toggleLocked(

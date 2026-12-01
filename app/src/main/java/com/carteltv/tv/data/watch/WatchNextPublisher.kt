@@ -2,6 +2,7 @@ package com.carteltv.tv.data.watch
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
 import android.util.Log
 import com.carteltv.tv.AppScope
@@ -9,6 +10,7 @@ import com.carteltv.tv.data.preferences.WatchHistoryPreferences.RecentEntry
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
 import java.net.URLEncoder
+import kotlin.math.abs
 
 /**
  * Publishes our own unfinished movies, episodes and YouTube videos, and the episode after a finished one, into Android TV's system
@@ -17,22 +19,15 @@ import java.net.URLEncoder
  *
  * Rows carry the local content ref as `content_id` and a self deep link
  * (`carteltv://watch?ref=…`) as `intent_uri` — the incoming link is resolved
- * against local recents ([AppPreferences.recentEntries]), never against a
+ * against local recents ([com.carteltv.tv.data.preferences.WatchHistoryPreferences.recentEntries]), never against a
  * caller-supplied stream URL. Completed or dismissed items have their row
- * removed. All pure eligibility/URI/state decisions live above the Android
- * provider calls so they stay JVM-testable.
+ * removed. The eligibility, URI and state decisions are pure and sit above the
+ * provider calls.
  */
 object WatchNextPublisher {
 
     private const val TAG = "WatchNextPublisher"
     private const val PROVIDER = "content://android.media.tv/watch_next_program"
-
-    // Raw TvContract.WatchNextPrograms values; kept as ints so the pure decisions stay JVM-testable.
-    const val WATCH_NEXT_TYPE_CONTINUE = 0
-    const val WATCH_NEXT_TYPE_NEXT = 1
-    const val PROGRAM_TYPE_MOVIE = 0
-    const val PROGRAM_TYPE_TV_EPISODE = 3
-    const val PROGRAM_TYPE_CLIP = 4
 
     /** Same completion threshold as WatchHistoryStore.FINISHED. */
     private const val COMPLETE_FRACTION = 0.95f
@@ -56,7 +51,7 @@ object WatchNextPublisher {
             val durationMs: Long,
             val intentUri: String,
             val posterUri: String?,
-            val watchNextType: Int = WATCH_NEXT_TYPE_CONTINUE,
+            val watchNextType: Int = WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE,
         ) : Plan
 
         data object Remove : Plan
@@ -80,14 +75,14 @@ object WatchNextPublisher {
         if (entry.url.isBlank()) return Plan.Ignore
         if (isComplete(entry.positionMs, entry.durationMs)) return Plan.Remove
         if (entry.positionMs <= 0 || entry.durationMs <= 0) return Plan.Ignore
-        return row(entry, kind, WATCH_NEXT_TYPE_CONTINUE)
+        return row(entry, kind, WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
     }
 
     /** The row for the episode after a finished one; null once it has a position of its own or can't be played. */
     fun upNextPlan(entry: RecentEntry): Plan.Publish? =
         watchKind(entry.ref)
             ?.takeIf { it == Kind.Episode && entry.url.isNotBlank() && entry.positionMs <= 0 }
-            ?.let { row(entry, it, WATCH_NEXT_TYPE_NEXT) }
+            ?.let { row(entry, it, WatchNextPrograms.WATCH_NEXT_TYPE_NEXT) }
 
     private fun row(entry: RecentEntry, kind: Kind, watchNextType: Int): Plan.Publish =
         Plan.Publish(
@@ -95,9 +90,9 @@ object WatchNextPublisher {
             title = entry.title,
             programType =
                 when (kind) {
-                    Kind.Movie -> PROGRAM_TYPE_MOVIE
-                    Kind.Episode -> PROGRAM_TYPE_TV_EPISODE
-                    Kind.Video -> PROGRAM_TYPE_CLIP
+                    Kind.Movie -> WatchNextPrograms.TYPE_MOVIE
+                    Kind.Episode -> WatchNextPrograms.TYPE_TV_EPISODE
+                    Kind.Video -> WatchNextPrograms.TYPE_CLIP
                 },
             positionMs = entry.positionMs,
             durationMs = entry.durationMs,
@@ -135,13 +130,13 @@ object WatchNextPublisher {
     fun resolve(entries: List<RecentEntry>, ref: String): RecentEntry? =
         entries.firstOrNull { it.ref == ref && it.url.isNotBlank() }
 
-    /* ── Android provider side ──────────────────────────────────────────── */
+    // Android provider side.
 
     /** Last published position/duration per ref; throttles provider writes on progress ticks. */
     private val lock = Any()
     private val lastPublished = HashMap<String, Pair<Long, Long>>()
 
-    /** Hook for [com.carteltv.tv.data.preferences.AppPreferences.notePlayback]: publish, remove or ignore. */
+    /** Hook for [com.carteltv.tv.data.preferences.WatchHistoryPreferences.notePlayback]: publish, remove or ignore. */
     fun notePlayback(ctx: Context, entry: RecentEntry) {
         val app = ctx.applicationContext
         when (val plan = planFor(entry)) {
@@ -154,7 +149,7 @@ object WatchNextPublisher {
                 synchronized(lock) {
                     val last = lastPublished[entry.ref]
                     if (last != null && last.second == plan.durationMs &&
-                        kotlin.math.abs(plan.positionMs - last.first) < MIN_DELTA_MS
+                        abs(plan.positionMs - last.first) < MIN_DELTA_MS
                     ) return
                     lastPublished[entry.ref] = plan.positionMs to plan.durationMs
                 }
@@ -163,7 +158,7 @@ object WatchNextPublisher {
         }
     }
 
-    /** Hook for [com.carteltv.tv.data.preferences.AppPreferences.queueUpNext]. */
+    /** Hook for [com.carteltv.tv.data.preferences.WatchHistoryPreferences.queueUpNext]. */
     fun upNext(ctx: Context, entry: RecentEntry) {
         val plan = upNextPlan(entry) ?: return
         val app = ctx.applicationContext
@@ -186,15 +181,19 @@ object WatchNextPublisher {
             // One plan pass decides both the publish set and which stale rows to prune.
             val plans = entries.map(::planFor)
             val publish = plans.mapNotNull { (it as? Plan.Publish) }.associateBy { it.ref }
-            // knownRows() may be unavailable (missing provider/grant): publishing still works insert-only.
-            publish.values.forEach { upsert(app, it) }
+            // One read of the provider for the whole pass: knownRows() may be unavailable (missing provider or
+            // grant), in which case publishing still works insert-only. Re-querying it per row made a cold
+            // start issue one full-table query per recents entry.
+            val known =
+                runCatching { knownRows(app) }
+                    .onFailure { Log.d(TAG, "Watch Next reconcile read skipped: ${it.message}") }
+                    .getOrElse { emptyMap() }
+            publish.values.forEach { upsert(app, it, known) }
             // A queued next episode has no position yet; the row it already has stays.
             val unstarted = entries.filter { it.positionMs <= 0 && it.url.isNotBlank() }.map { it.ref }.toSet()
-            runCatching {
-                knownRows(app).forEach { (ref, id) ->
-                    if (ref !in publish && ref !in unstarted) deleteRow(app, id)
-                }
-            }.onFailure { Log.d(TAG, "Watch Next reconcile prune skipped: ${it.message}") }
+            known.forEach { (ref, id) ->
+                if (ref !in publish && ref !in unstarted) runCatching { deleteRow(app, id) }
+            }
         }
     }
 
@@ -220,7 +219,17 @@ object WatchNextPublisher {
         return out
     }
 
-    private fun upsert(ctx: Context, plan: Plan.Publish) {
+    /** A single row: reads the provider's row map for it. Bulk callers pass [known] instead. */
+    private fun upsert(
+        ctx: Context,
+        plan: Plan.Publish,
+    ) = upsert(ctx, plan, knownRows(ctx))
+
+    private fun upsert(
+        ctx: Context,
+        plan: Plan.Publish,
+        known: Map<String, Long>,
+    ) {
         runCatching {
             val values = ContentValues().apply {
                 put("title", plan.title)
@@ -235,7 +244,7 @@ object WatchNextPublisher {
                 put("last_engagement_time_utc_millis", System.currentTimeMillis())
                 plan.posterUri?.let { put("poster_art_uri", it) }
             }
-            val existing = knownRows(ctx)[plan.ref]
+            val existing = known[plan.ref]
             if (existing != null) {
                 ctx.contentResolver.update(Uri.parse("$PROVIDER/$existing"), values, null, null)
             } else {

@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.av1.Dav1dLibrary
 import androidx.media3.decoder.av1.Libdav1dVideoRenderer
 import androidx.media3.exoplayer.DefaultRenderersFactory

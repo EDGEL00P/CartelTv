@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 // Dialogue Boost — adjustable dialogue enhancement.
 // (Speech lift + volume-spike evening). Own implementation for CartelTV's media3
@@ -10,6 +10,8 @@
 
 package com.carteltv.tv.ui.player
 
+import androidx.annotation.StringRes
+import androidx.media3.common.util.UnstableApi
 import com.carteltv.tv.R
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -30,7 +32,7 @@ object DialogueBoost {
     private val STEREO_BAND_DB = floatArrayOf(0f, 1.5f, 3f, 4.5f)
     private val STEREO_WET = floatArrayOf(0f, 0.5f, 0.6f, 0.7f)
 
-    @androidx.annotation.StringRes
+    @StringRes
     fun levelName(level: Int): Int = when (level) {
         1 -> R.string.player_boost_subtle; 2 -> R.string.player_boost_medium; 3 -> R.string.player_boost_strong; else -> R.string.player_boost_off
     }

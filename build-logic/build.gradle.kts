@@ -13,5 +13,9 @@ gradlePlugin {
             id = "carteltv.android.library"
             implementationClass = "AndroidLibraryConventionPlugin"
         }
+        register("sourceRules") {
+            id = "carteltv.source-rules"
+            implementationClass = "SourceRulesPlugin"
+        }
     }
 }

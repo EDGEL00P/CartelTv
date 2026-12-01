@@ -157,7 +157,4 @@ object BroadcastNetworks {
     /** Channel names that usually carry [leagueLabel] (a label from `LeagueCatalog.ALL_LEAGUES`), or none. */
     fun forLeague(leagueLabel: String?): List<String> =
         leagueLabel?.let { byKey[it.lowercase()] }?.distinct() ?: emptyList()
-
-    /** Every league label that has a table, for tests. */
-    internal fun labels(): Set<String> = table.keys
 }

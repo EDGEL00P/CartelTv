@@ -1,0 +1,488 @@
+source_path,ext,bytes,suggested_carteltv_target,action,license,license_note
+.envrc,,347,asset/reference,reference,GPLv3,port/adapt with preserved notices
+.gitattributes,,305,asset/reference,reference,GPLv3,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/bug_report.yml,.yml,2836,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/config.yml,.yml,195,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/feature_request.yml,.yml,1321,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/PULL_REQUEST_TEMPLATE.md,.md,1568,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/dependabot.yml,.yml,504,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/workflows/android.yml,.yml,15691,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/workflows/automerge-core-bump.yml,.yml,3882,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/workflows/i18n.yml,.yml,5233,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/workflows/pr-checklist.yml,.yml,2431,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.github/workflows/release-notes.yml,.yml,2111,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+.gitignore,,1726,asset/reference,reference,GPLv3,port/adapt with preserved notices
+CHANGELOG.md,.md,76797,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+CONTRIBUTING.md,.md,2174,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+LICENSE,,35149,asset/reference,reference,GPLv3,port/adapt with preserved notices
+README.md,.md,16215,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/.gitignore,,6,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/build.gradle.kts,.kts,22601,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/lint.xml,.xml,1862,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/proguard-rules.pro,.pro,1356,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/androidTest/java/tv/own/owntv/core/database/ChannelDaoBoundedWindowTest.kt,.kt,15770,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/androidTest/java/tv/own/owntv/core/i18n/LocalizedContentContextTest.kt,.kt,3127,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/androidTest/java/tv/own/owntv/core/i18n/PluralResourceBoundaryTest.kt,.kt,2220,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/debug/AndroidManifest.xml,.xml,415,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/debug/java/tv/own/owntv/core/i18n/FontFallbackQaActivity.kt,.kt,3727,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/debug/java/tv/own/owntv/core/i18n/LocaleTestActivity.kt,.kt,968,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/AndroidManifest.xml,.xml,19801,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/generated/baselineProfiles/baseline-prof.txt,.txt,2605288,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/generated/baselineProfiles/startup-prof.txt,.txt,2605288,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/BlurredBackdropLoader.kt,.kt,7205,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/MainActivity.kt,.kt,31714,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/MainActivityColours.kt,.kt,1552,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/OwnTVApp.kt,.kt,15738,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/core/i18n/LocalizedContent.kt,.kt,6445,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/core/i18n/RtlKeys.kt,.kt,727,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/di/AppModule.kt,.kt,9694,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/di/PlayerModule.kt,.kt,3583,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStart.kt,.kt,5555,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStartLaunchMark.kt,.kt,1201,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStartOptions.kt,.kt,1715,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStartPolicy.kt,.kt,3388,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStartProfileGate.kt,.kt,4768,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/AutoStartReceiver.kt,.kt,740,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/autostart/WakeListenerService.kt,.kt,4600,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/CategoryEmptyState.kt,.kt,2034,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/CategoryLockPrompts.kt,.kt,3033,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/CategoryLockViewModel.kt,.kt,2593,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/DueReminder.kt,.kt,1536,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/ListPinFocus.kt,.kt,4099,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/categorylock/SheetBackFocus.kt,.kt,1045,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/BulkRenameDialogs.kt,.kt,26924,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/CustomizeItemsScreen.kt,.kt,24786,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/CustomizeItemsViewModel.kt,.kt,25280,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/CustomizeMoreMenu.kt,.kt,1547,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/CustomizeScreen.kt,.kt,37434,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/CustomizeViewModel.kt,.kt,21656,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/customize/MoveToCategoryDialog.kt,.kt,4832,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/downloads/DownloadWatchPrompt.kt,.kt,2966,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/downloads/DownloadsScreen.kt,.kt,40500,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/downloads/DownloadsViewModel.kt,.kt,15565,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/epg/EpgScreen.kt,.kt,56867,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/epg/EpgViewModel.kt,.kt,67800,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/epg/GuideCore.kt,.kt,21778,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/epg/GuideStage.kt,.kt,45480,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/epg/ProgrammeDayPage.kt,.kt,30210,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomeGuideSlice.kt,.kt,7893,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomePager.kt,.kt,549,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomeRowText.kt,.kt,3730,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomeScreen.kt,.kt,81762,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomeStill.kt,.kt,1178,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/home/HomeViewModel.kt,.kt,25546,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/CatchupJumpDialog.kt,.kt,5665,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/CatchupManualTimeDialog.kt,.kt,5376,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/HiddenSelectionReconciler.kt,.kt,1896,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveCategoryMemory.kt,.kt,3085,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveCategoryPeek.kt,.kt,3570,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveRailItem.kt,.kt,704,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveRailText.kt,.kt,832,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveScreen.kt,.kt,91231,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveStage.kt,.kt,34020,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveViewModel.kt,.kt,140939,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/LiveZapList.kt,.kt,14549,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/PreviewOnOk.kt,.kt,928,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/ScheduleRecordingDialog.kt,.kt,7554,:data:recording/:feature:recording,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/live/ZapTuneDelay.kt,.kt,2519,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/more/MoreCountsViewModel.kt,.kt,15046,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/more/MorePages.kt,.kt,42018,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/more/MoreScreen.kt,.kt,16235,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/movies/MovieViewModel.kt,.kt,59243,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/movies/MoviesScreen.kt,.kt,73453,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/multiview/MultiviewScreen.kt,.kt,17039,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/multiview/MultiviewState.kt,.kt,9569,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/multiview/MultiviewTileMenu.kt,.kt,3869,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/AppHandOff.kt,.kt,1736,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/HandOffLaunch.kt,.kt,1454,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/PictureInPicture.kt,.kt,3707,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/PictureInPictureWindow.kt,.kt,2682,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/PipPolicy.kt,.kt,3407,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/pip/ShellPictureInPicture.kt,.kt,3667,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/PinLockedScreen.kt,.kt,3648,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfileComponents.kt,.kt,12007,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfileGate.kt,.kt,6451,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfileGatePlayback.kt,.kt,720,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfileGateSessionViewModel.kt,.kt,5386,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfilePictureChooser.kt,.kt,2895,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProfilesViewModel.kt,.kt,7646,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/profiles/ProtectedProfilePin.kt,.kt,3729,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/recordings/RecordingsScreen.kt,.kt,9418,:data:recording/:feature:recording,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/recordings/RecordingsViewModel.kt,.kt,7813,:data:recording/:feature:recording,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/recovery/DatabaseMigrationScreen.kt,.kt,2353,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/recovery/DatabaseRecoveryScreen.kt,.kt,3216,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/search/RevealPosition.kt,.kt,1247,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/search/SearchFieldRow.kt,.kt,3636,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/search/SearchScreen.kt,.kt,39115,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/search/SearchViewModel.kt,.kt,8491,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/search/VoiceSearch.kt,.kt,3546,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/series/SeriesScreen.kt,.kt,118272,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/series/SeriesViewModel.kt,.kt,80249,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/AccentPopup.kt,.kt,18752,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/BackupScreen.kt,.kt,38308,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/BackupViewModel.kt,.kt,12034,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/BrowsingListsSettingsScreen.kt,.kt,5117,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ChNavSettingsScreen.kt,.kt,14665,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ChannelNameCleanupDialog.kt,.kt,3445,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ChannelNameCleanupViewModel.kt,.kt,1297,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ContentMenuSettingsScreen.kt,.kt,14585,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/DeleteSubtitlesScreen.kt,.kt,8310,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/DeleteSubtitlesViewModel.kt,.kt,2340,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/DeveloperScreen.kt,.kt,2432,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/DnsSettingsScreen.kt,.kt,9001,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgRefreshLabels.kt,.kt,1429,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSemiAutoSync.kt,.kt,2581,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSourceForm.kt,.kt,12164,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSourceOrderActions.kt,.kt,1184,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSourceRow.kt,.kt,8160,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSourcesScreen.kt,.kt,7612,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSourcesViewModel.kt,.kt,6844,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/EpgSyncPrompt.kt,.kt,5264,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/FontSettingsScreen.kt,.kt,6051,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/GuideWidthSettingsScreen.kt,.kt,7143,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/HomeSettingsScreen.kt,.kt,14831,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/HomeSettingsViewModel.kt,.kt,7633,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LanguageSettingsScreen.kt,.kt,12424,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LanguageSettingsViewModel.kt,.kt,1072,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LocalAutoSyncScreen.kt,.kt,8195,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LocalAutoSyncViewModel.kt,.kt,4533,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LocalSyncScreen.kt,.kt,45487,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/LocalSyncViewModel.kt,.kt,9791,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ManageSourcesScreen.kt,.kt,36054,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/MenuLabels.kt,.kt,2875,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/MenuLabelsOption.kt,.kt,1845,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/MetadataSettingsScreen.kt,.kt,25192,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/MiniPlayerSettingsDialog.kt,.kt,6188,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/MultiviewDialogs.kt,.kt,1977,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/NavigationPopupHost.kt,.kt,1544,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/NavigationSettingsPopup.kt,.kt,8241,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/NetworkSettingsScreen.kt,.kt,6442,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/OpenSubtitlesAccountScreen.kt,.kt,32818,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/OpenSubtitlesViewModel.kt,.kt,5281,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/PanelWidthSettingsScreen.kt,.kt,28075,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/PanelWidthState.kt,.kt,849,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/PlayerButtonsSettingsScreen.kt,.kt,7237,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/PlayerButtonsSettingsViewModel.kt,.kt,1544,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ProfileSettingsRows.kt,.kt,9028,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/RecordingSettingsScreen.kt,.kt,8863,:data:recording/:feature:recording,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/RemoteBackupRestoreScreen.kt,.kt,4634,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/RemoteShortcutLabels.kt,.kt,8144,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/RestoreClashStep.kt,.kt,4731,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/ResyncChoiceDialog.kt,.kt,2388,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/SettingsHelpTable.kt,.kt,11242,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/SettingsLivePreview.kt,.kt,9079,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/SettingsPickerDialogs.kt,.kt,5881,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/SettingsStage.kt,.kt,56288,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt,.kt,103116,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/TheIntroDbCheckPopup.kt,.kt,4531,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/TheIntroDbSettingsScreen.kt,.kt,14820,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/VideoPlayerSettingsScreen.kt,.kt,145626,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/WeatherSettingsScreen.kt,.kt,11646,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/data/PanelWidths.kt,.kt,3348,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/lock/MenuChangeGate.kt,.kt,1579,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/lock/SettingsLockRows.kt,.kt,7571,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/lock/SettingsPinGate.kt,.kt,1618,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/settings/lock/SettingsPinViewModel.kt,.kt,1215,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/AddSourceChooserScreen.kt,.kt,2400,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/AddSourceScreen.kt,.kt,44668,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/DisplaySizeViewModel.kt,.kt,2633,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/RemoteSetupScreen.kt,.kt,6949,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/SetupFailureText.kt,.kt,419,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt,.kt,11222,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt,.kt,39972,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/setup/WizardFrame.kt,.kt,9787,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/LockedSettingsExit.kt,.kt,583,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/OfflineBanner.kt,.kt,1160,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt,.kt,146304,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/PendingShellRequest.kt,.kt,299,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/RailCountsViewModel.kt,.kt,6771,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/SealedPlaybackEffect.kt,.kt,3255,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/ShellViewModel.kt,.kt,17458,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/AutoStartSettingsRows.kt,.kt,4613,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/AvatarPickerDialog.kt,.kt,5411,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/CategoryBrowserOverlay.kt,.kt,6418,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/CategoryContextMenu.kt,.kt,9250,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/ChannelBrowserOverlay.kt,.kt,9010,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/ChannelListOverlay.kt,.kt,15649,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/ExitDialog.kt,.kt,856,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/GlassEffectPage.kt,.kt,18315,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/IncompleteRestoreDialog.kt,.kt,1058,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/LiveEpgCard.kt,.kt,12210,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/MediaDetailsScreen.kt,.kt,10915,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/PillNamedTitles.kt,.kt,2103,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/PlaylistPickerDialog.kt,.kt,5700,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/RailCategoryMenu.kt,.kt,3049,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SettingsGroup.kt,.kt,1281,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SettingsScreen.kt,.kt,182119,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SettingsSearchEntry.kt,.kt,484,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SolidAmbientBackdrop.kt,.kt,3336,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/StageRail.kt,.kt,25467,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/StageStatus.kt,.kt,10619,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/StartupSettingsDialogs.kt,.kt,7405,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SurroundModeLabel.kt,.kt,504,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/SyncStatusPill.kt,.kt,19637,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/VodStage.kt,.kt,32118,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/shell/components/WeatherConditionIcon.kt,.kt,4364,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/LiveSportsRow.kt,.kt,3030,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsCalendarScreen.kt,.kt,33606,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsFilterPanel.kt,.kt,10043,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsHubScreen.kt,.kt,37257,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsLeaguesScreen.kt,.kt,37926,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsMatchScreen.kt,.kt,43351,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsParts.kt,.kt,9255,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsPlayback.kt,.kt,5250,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsPlayerParts.kt,.kt,8539,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsScreen.kt,.kt,10805,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsSettingsScreen.kt,.kt,32521,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsSettingsViewModel.kt,.kt,4556,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsTable.kt,.kt,8281,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsTeamScreen.kt,.kt,20235,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/sports/SportsViewModel.kt,.kt,28644,:data:sports/:feature:sports,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/subtitles/FolderSubtitleScreen.kt,.kt,5582,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/subtitles/FolderSubtitleViewModel.kt,.kt,3431,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/subtitles/SubtitleDeletePopup.kt,.kt,2809,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/subtitles/SubtitleSearchScreen.kt,.kt,12587,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/subtitles/SubtitleSearchViewModel.kt,.kt,8053,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/update/UpdateDialog.kt,.kt,9372,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/update/UpdateFailureText.kt,.kt,1768,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/features/update/UpdateStatusToast.kt,.kt,5197,core/reference,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/AudioNowPlayingBar.kt,.kt,23183,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/AudioOnlyBadge.kt,.kt,3460,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/AutoFrameRatePrompt.kt,.kt,3954,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/DirectTune.kt,.kt,3577,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/FrameRateController.kt,.kt,26546,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/MediaMetaPresentation.kt,.kt,579,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/MediaSpecDisplayText.kt,.kt,1584,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/MiniPlayer.kt,.kt,10602,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/MiniPlayerLayout.kt,.kt,1349,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/MpvVideoSurface.kt,.kt,19377,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerChannelKeys.kt,.kt,739,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerClock.kt,.kt,5011,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerHud.kt,.kt,66232,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerHudChrome.kt,.kt,41569,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerHudControls.kt,.kt,28840,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerHudDialogs.kt,.kt,25485,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/PlayerOkPress.kt,.kt,3916,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/RecordingBadge.kt,.kt,4521,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/RecordingConflict.kt,.kt,3665,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/StreamInfoOverlay.kt,.kt,3715,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/SubtitleOverlay.kt,.kt,6825,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/player/VideoZoom.kt,.kt,4312,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/AppIconPicker.kt,.kt,7476,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/BackgroundImageChooserDialog.kt,.kt,9470,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/BackgroundPicture.kt,.kt,2821,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/BlurredPoster.kt,.kt,2694,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/BrandLockup.kt,.kt,6143,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ChNavPaging.kt,.kt,5464,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ChannelLogoTile.kt,.kt,7652,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ColorPicker.kt,.kt,317,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/CompanionFailureText.kt,.kt,645,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/CountFormat.kt,.kt,247,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/DayStepperDialog.kt,.kt,1922,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/DpadLeftPress.kt,.kt,722,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/FocusTrap.kt,.kt,8925,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/FriendlySyncFailureText.kt,.kt,430,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/GenreColor.kt,.kt,10925,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/GridFocus.kt,.kt,920,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/InAppToast.kt,.kt,2888,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/LongPressMenuGuard.kt,.kt,2751,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/MenuAction.kt,.kt,2734,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/MoveOrderOverlay.kt,.kt,7535,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/NumberInputDialog.kt,.kt,3331,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/OwnTVAvatar.kt,.kt,10064,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/OwnTVIcon.kt,.kt,27255,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/OwnTVPopup.kt,.kt,8025,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/PanelFills.kt,.kt,801,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/PlayerFailureText.kt,.kt,344,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ProfileIcon.kt,.kt,1660,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ProviderChip.kt,.kt,1725,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/RemoteShortcutInput.kt,.kt,480,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/ResumeDialog.kt,.kt,2183,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/SetTmdbNameDialog.kt,.kt,6693,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/StageGlyphs.kt,.kt,616,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/StateViews.kt,.kt,2244,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/StorageBrowser.kt,.kt,12423,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/SyncCountsText.kt,.kt,1911,:data:sync/:feature:settings,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TextInputDialog.kt,.kt,2955,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TimeWheel.kt,.kt,3925,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TimeshiftResumeDialog.kt,.kt,878,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TrackOptionText.kt,.kt,1673,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TrailerPlayerScreen.kt,.kt,18821,:engine:playback,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/components/TvImeMetrics.kt,.kt,6291,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/format/NumberFormat.kt,.kt,1521,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/format/TimeFormat.kt,.kt,3584,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/PlaylistMark.kt,.kt,296,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/StageComponents.kt,.kt,48897,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/StageControls.kt,.kt,11496,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/StageDraw.kt,.kt,11650,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/StagePopup.kt,.kt,15303,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/stage/StageTitleArt.kt,.kt,4781,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/AccentColor.kt,.kt,1309,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Animations.kt,.kt,1775,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Color.kt,.kt,3678,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Dimens.kt,.kt,561,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/FontCustomization.kt,.kt,4529,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Glass.kt,.kt,5595,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/GradientTextures.kt,.kt,9483,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/OwnTVColors.kt,.kt,8109,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/PopupTheme.kt,.kt,3890,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/StackBlur.kt,.kt,4969,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/StageTokens.kt,.kt,11000,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Theme.kt,.kt,5323,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/java/tv/own/owntv/ui/theme/Type.kt,.kt,2791,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/keepRules/rules.keep,.keep,418,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/drawable-nodpi/telegram_qr.jpg,.jpg,60113,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/drawable/ic_opensubtitles_logo.xml,.xml,6621,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/drawable/ic_tmdb_logo.xml,.xml,2599,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/dancing_script_variable.ttf,.ttf,133636,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/jetbrains_mono_semibold.ttf,.ttf,209864,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/lora_italic_variable.ttf,.ttf,221232,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/playfair_display_italic_variable.ttf,.ttf,278688,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/playfair_display_variable.ttf,.ttf,300724,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/plus_jakarta_sans_variable.ttf,.ttf,176288,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/poppins_bold.ttf,.ttf,155996,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/poppins_medium.ttf,.ttf,158576,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/poppins_regular.ttf,.ttf,160316,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/font/poppins_semibold.ttf,.ttf,157312,asset/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/values-night/themes.xml,.xml,542,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/values-v31/themes.xml,.xml,4852,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/values/colors.xml,.xml,213,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/values/themes.xml,.xml,2967,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/xml/backup_rules.xml,.xml,1579,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+app/src/main/res/xml/data_extraction_rules.xml,.xml,1944,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/main/res/xml/file_paths.xml,.xml,753,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/ImageCacheSizingTest.kt,.kt,616,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/core/i18n/RtlKeysTest.kt,.kt,1025,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/autostart/AutoStartPolicyTest.kt,.kt,5545,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/categorylock/ListPinFocusTest.kt,.kt,1265,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/categorylock/SheetBackFocusTest.kt,.kt,2262,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/epg/GuideRowFocusArgsTest.kt,.kt,1971,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/epg/ProgrammeDayPageTest.kt,.kt,2530,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/home/HomeRulesTest.kt,.kt,1329,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/HiddenSelectionReconcilerTest.kt,.kt,6551,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/LiveCategoryMemoryTest.kt,.kt,4137,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/LiveCategoryPeekTest.kt,.kt,3782,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/LiveRailVisibilityTest.kt,.kt,1865,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/LiveZapListTest.kt,.kt,12866,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/PreviewOnOkTest.kt,.kt,1302,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/live/ZapTuneDelayTest.kt,.kt,3986,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/pip/AppHandOffTest.kt,.kt,1963,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/pip/PipPolicyTest.kt,.kt,3343,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/profiles/ProfileGateSessionViewModelTest.kt,.kt,3932,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/profiles/ProfileLaunchGateTest.kt,.kt,3644,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/search/VoiceSearchTest.kt,.kt,2294,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/LinkedSubtitleDisplayTitleTest.kt,.kt,1375,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/MenuLabelsTest.kt,.kt,4491,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/SettingsSearchRowsTest.kt,.kt,3403,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/VideoQuickRowCatalogueTest.kt,.kt,3266,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/data/GuideWidthsTest.kt,.kt,1105,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/data/PanelWidthsTest.kt,.kt,2258,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/settings/data/StartupChannelRefTest.kt,.kt,813,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/shell/LockedSettingsExitTest.kt,.kt,978,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/features/shell/SettingsSearchCoverageTest.kt,.kt,11247,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/DirectTuneResolverTest.kt,.kt,5772,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/FrameRateChooseModeTest.kt,.kt,3870,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/InfiniteAnimationDurationTest.kt,.kt,2606,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/PlayerChannelKeysTest.kt,.kt,1133,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/PlayerOkPressTest.kt,.kt,4902,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/RemoteShortcutBindingsTest.kt,.kt,3165,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/SubtitleDirectionTest.kt,.kt,1170,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/SubtitleRendererAgreementTest.kt,.kt,6732,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/player/SubtitleStyleTest.kt,.kt,6610,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/ui/components/StageGlyphsTest.kt,.kt,496,test/reference,reference,GPLv3,port/adapt with preserved notices
+app/src/test/java/tv/own/owntv/ui/format/TimeFormatTest.kt,.kt,2140,test/reference,reference,GPLv3,port/adapt with preserved notices
+baselineprofile/build.gradle.kts,.kts,1843,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+baselineprofile/src/main/java/tv/own/owntv/baselineprofile/BaselineProfileGenerator.kt,.kt,5283,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+build.gradle.kts,.kts,935,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+docs/i18n-apk-size-baseline.md,.md,2808,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+docs/i18n-phase2-language-picker.md,.md,11679,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+docs/i18n-phase3-qa.md,.md,6287,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+docs/i18n-phase4a-seed-translations.md,.md,29489,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+docs/i18n.md,.md,10555,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+docs/internationalization.md,.md,125181,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/OwnTV_Master_Product_Brief.md,.md,46529,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/USER_GUIDE.md,.md,82822,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_board.png,.png,54147,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_cobalt.png,.png,58711,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_eggshell.png,.png,62596,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_olive.png,.png,57997,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_olive_cream.png,.png,62791,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_petrol.png,.png,56465,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_sunflower.png,.png,58378,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-icons/icon_tomato.png,.png,58419,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_board.png,.png,20863,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_board_light.png,.png,18989,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_cobalt.png,.png,20713,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_cobalt_light.png,.png,19657,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_eggshell.png,.png,21901,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_eggshell_light.png,.png,19931,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_olive.png,.png,21383,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_olive_cream.png,.png,21824,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_olive_cream_light.png,.png,20205,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_olive_light.png,.png,19594,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_petrol.png,.png,21224,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_petrol_light.png,.png,19026,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_sunflower.png,.png,20639,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_sunflower_light.png,.png,19348,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_tomato.png,.png,20462,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/app-logos/logo_tomato_light.png,.png,19369,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/legacy/banner.png,.png,587470,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/legacy/icon.png,.png,1106721,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/legacy/logo.png,.png,41564,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_board.png,.png,16254,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_cobalt.png,.png,17425,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_eggshell.png,.png,18876,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_olive.png,.png,17297,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_olive_cream.png,.png,18904,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_petrol.png,.png,16945,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_sunflower.png,.png,17585,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/brand/tv-banners/banner_tomato.png,.png,17315,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-Dancing-Script.txt,.txt,4443,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-JetBrains-Mono.txt,.txt,4399,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-Lora.txt,.txt,4423,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-Playfair-Display.txt,.txt,4449,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-Plus-Jakarta-Sans.txt,.txt,4402,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/font-licenses/OFL-Poppins.txt,.txt,4385,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/partner-logos/Weblate_logo.svg,.svg,6336,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/partner-logos/opensubtitles_logo.svg,.svg,5885,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/partner-logos/theintrodb_logo.svg,.svg,7070,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/partner-logos/tmdb_logo.svg,.svg,2065,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/qr-codes/telegram_qr_code.jpg,.jpg,60113,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/screenshots/Downloads.png,.png,291655,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/EPG_loaded.png,.png,462388,:data:epg/:feature:guide,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Home.png,.png,1471984,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/LiveTV_with_PreviewON.png,.png,354318,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Movies.png,.png,2237646,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Playlist.png,.png,185017,:data:provider,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Profile_Selection.png,.png,62107,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Series_Episodes.png,.png,1892261,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Settings_Main.png,.png,273553,:feature/* Compose TV,adapt,GPLv3,port/adapt with preserved notices
+extras/screenshots/Settings_Profiles.png,.png,197529,:data:profile/:data:backup,adapt,GPLv3,port/adapt with preserved notices
+extras/worker/README.md,.md,1699,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/worker/opensub/README.md,.md,3783,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/worker/opensub/index.js,.js,4437,core/reference,adapt,GPLv3,port/adapt with preserved notices
+extras/worker/opensub/wrangler.toml,.toml,236,asset/reference,reference,GPLv3,port/adapt with preserved notices
+extras/worker/tmdb/README.md,.md,4720,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+extras/worker/tmdb/index.js,.js,6454,core/reference,adapt,GPLv3,port/adapt with preserved notices
+extras/worker/tmdb/wrangler.toml,.toml,225,asset/reference,reference,GPLv3,port/adapt with preserved notices
+gradle.properties,.properties,2986,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+gradle/gradle-daemon-jvm.properties,.properties,1139,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+gradle/libs.versions.toml,.toml,10440,asset/reference,reference,GPLv3,port/adapt with preserved notices
+gradle/wrapper/gradle-wrapper.jar,.jar,47505,asset/reference,reference,GPLv3,port/adapt with preserved notices
+gradle/wrapper/gradle-wrapper.properties,.properties,281,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+gradlew,,8656,asset/reference,reference,GPLv3,port/adapt with preserved notices
+gradlew.bat,.bat,2848,asset/reference,reference,GPLv3,port/adapt with preserved notices
+settings.gradle.kts,.kts,2390,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/.gitignore,,24,asset/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/README.md,.md,2378,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/baseline_migration.json,.json,261,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/check_hardcoded_strings.py,.py,26470,core/reference,adapt,GPLv3,port/adapt with preserved notices
+tools/i18n/check_number_locale.py,.py,11110,core/reference,adapt,GPLv3,port/adapt with preserved notices
+tools/i18n/check_pseudo_locales.py,.py,7236,core/reference,adapt,GPLv3,port/adapt with preserved notices
+tools/i18n/check_text_overflow.py,.py,8855,core/reference,adapt,GPLv3,port/adapt with preserved notices
+tools/i18n/format_specs.py,.py,4178,core/reference,adapt,GPLv3,port/adapt with preserved notices
+tools/i18n/hardcoded_baseline.txt,.txt,4150,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/locales.json,.json,14623,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/number_format_allowlist.txt,.txt,550,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/safe_literals.txt,.txt,131697,build/config/reference,reference,GPLv3,port/adapt with preserved notices
+tools/i18n/text_overflow_allowlist.txt,.txt,69,build/config/reference,reference,GPLv3,port/adapt with preserved notices

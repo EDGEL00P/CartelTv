@@ -11,6 +11,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -27,6 +28,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
@@ -39,10 +41,11 @@ import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.weather.Forecast
 import com.carteltv.tv.data.weather.Sky
 import com.carteltv.tv.ui.components.ClockFormat
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.nav.cardSurface
 import com.carteltv.tv.ui.theme.ThemeAccessibility
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.WeatherInks
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -63,16 +66,16 @@ private fun isoLocalMs(iso: String): Long =
 
 /** "2026-11-21T15:00" → "3 PM" / "15:00", honouring the house clock setting. */
 fun hourLabel(iso: String): String =
-    runCatching { ClockFormat.hour(isoLocalMs(iso), AppPreferences.clock24) }
+    runCatching { ClockFormat.hour(isoLocalMs(iso), AppPreferences.general.clock24) }
         .getOrDefault(iso.substring(11, 16))
 
 /** "2026-11-21T04:46" → "4:46 AM" / "04:46". */
 fun clockText(iso: String): String =
-    runCatching { ClockFormat.time(isoLocalMs(iso), AppPreferences.clock24) }
+    runCatching { ClockFormat.time(isoLocalMs(iso), AppPreferences.general.clock24) }
         .getOrDefault(iso.substring(11, 16))
 
 /** Epoch milliseconds → "4:46 AM" / "16:46", honouring the house clock setting. */
-fun clockText(ms: Long): String = ClockFormat.time(ms, AppPreferences.clock24)
+fun clockText(ms: Long): String = ClockFormat.time(ms, AppPreferences.general.clock24)
 
 /** Minutes since local midnight (may exceed 1440 for tomorrow) → "6:03 PM" / "18:03". */
 fun minuteText(minute: Int): String {
@@ -82,7 +85,7 @@ fun minuteText(minute: Int): String {
             set(Calendar.HOUR_OF_DAY, m / 60)
             set(Calendar.MINUTE, m % 60)
         }
-    return ClockFormat.time(cal.timeInMillis, AppPreferences.clock24)
+    return ClockFormat.time(cal.timeInMillis, AppPreferences.general.clock24)
 }
 
 fun durationText(
@@ -138,14 +141,7 @@ fun Forecast.nowcastText(context: Context): String? {
         }
 
         else -> {
-            context.getString(
-                R.string.weather_nowcast_none,
-                if (hours == 1) {
-                    context.getString(R.string.weather_hour_one)
-                } else {
-                    context.getString(R.string.weather_hours, hours)
-                },
-            )
+            context.resources.getQuantityString(R.plurals.weather_nowcast_dry, hours, hours)
         }
     }
 }
@@ -160,7 +156,7 @@ private fun spanText(
         else -> context.getString(R.string.weather_span_hours_min, minutes / 60, minutes % 60)
     }
 
-/** Liquid-glass card: the house card surface (glass fill, accent edge on focus, white ring + glow, compact lift). */
+/** A weather card: the house [cardSurface] at the compact lift. */
 @Composable
 fun Modifier.weatherCard(
     focused: Boolean,
@@ -173,7 +169,7 @@ fun Modifier.weatherCard(
 fun WeatherFocusCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -182,7 +178,7 @@ fun WeatherFocusCard(
         modifier
             .weatherCard(focused, pressed = pressed)
             .onFocusChanged { focused = it.isFocused }
-            .let { if (onClick != null) it.clickableNoIndication(interaction, onClick) else it.focusable() },
+            .let { if (onClick != null) it.clickableTv(interaction, onClick = onClick) else it.focusable() },
     ) { content() }
 }
 
@@ -227,14 +223,12 @@ fun BoltGlyph(
     Image(
         painterResource(R.drawable.ph_lightning),
         contentDescription = null,
-        colorFilter =
-            androidx.compose.ui.graphics.ColorFilter
-                .tint(color),
+        colorFilter = ColorFilter.tint(color),
         modifier = modifier,
     )
 }
 
-// ─────────────────────────── sky art, shared by the Today widget and the hero outlook ───────────────────────────
+// Sky art, shared by the Today widget and the hero outlook.
 
 /**
  * A 0→1 phase that loops while [active] and rests at 0 otherwise (or when system animations are off). An infinite
@@ -282,7 +276,7 @@ internal fun SkyScene(
                     radius = size.maxDimension * 0.55f,
                 )
             val puff = softDisc(look.cloud)
-            val flash = softDisc(LightningGlow)
+            val flash = softDisc(WeatherInks.lightning)
             val parts = if (look.bands) BandParts else CloudParts
             onDrawBehind {
                 val w = size.width
@@ -294,7 +288,7 @@ internal fun SkyScene(
                     Stars.forEachIndexed { i, (x, y, r) ->
                         val twinkle = 0.55f + 0.45f * ((sin(t + i * 1.7f) + 1f) / 2f)
                         drawCircle(
-                            Color.White.copy(alpha = 0.75f * twinkle * look.stars),
+                            WeatherInks.star.copy(alpha = 0.75f * twinkle * look.stars),
                             radius = r.dp.toPx(),
                             center =
                                 Offset(
@@ -359,38 +353,18 @@ private fun skyLook(
     day: Boolean,
 ): SkyLook {
     val open = sky == Sky.CLEAR || sky == Sky.PARTLY
-    val (top, bottom) =
-        when (sky) {
-            Sky.CLEAR -> DaySkyTop to DaySkyBottom
-            Sky.PARTLY -> Color(0xFF3A80D8) to Color(0xFF123566)
-            Sky.CLOUDY -> Color(0xFF5F6E84) to Color(0xFF242C3A)
-            Sky.FOG -> Color(0xFF7B8693) to Color(0xFF3A424C)
-            Sky.DRIZZLE -> Color(0xFF4C5C72) to Color(0xFF1C2431)
-            Sky.RAIN -> Color(0xFF38475C) to Color(0xFF131A24)
-            Sky.SNOW -> Color(0xFF8090A8) to Color(0xFF2D3747)
-            Sky.STORM -> Color(0xFF2B3047) to Color(0xFF0A0C14)
-        }
-    val cloud =
-        when (sky) {
-            Sky.CLEAR -> Color.Transparent
-            Sky.PARTLY -> Color(0x99FFFFFF)
-            Sky.CLOUDY -> Color(0x6BD3DBE6)
-            Sky.FOG -> Color(0x52DCE2E8)
-            Sky.DRIZZLE -> Color(0x61A3B0C2)
-            Sky.RAIN -> Color(0x66808DA0)
-            Sky.SNOW -> Color(0x70EDF2F8)
-            Sky.STORM -> Color(0x80595F7C)
-        }
+    val (top, bottom) = WeatherInks.daySky(sky)
+    val cloud = WeatherInks.cloud(sky)
     // An open night is the full night sky; under cloud a little of the day's grey stays in it.
     val dusk = if (open) 1f else 0.8f
     return SkyLook(
-        top = if (day) top else lerp(top, NightSkyTop, dusk),
-        bottom = if (day) bottom else lerp(bottom, NightSkyBottom, dusk),
+        top = if (day) top else lerp(top, WeatherInks.nightSkyTop, dusk),
+        bottom = if (day) bottom else lerp(bottom, WeatherInks.nightSkyBottom, dusk),
         bloom =
             when {
-                sky == Sky.CLEAR -> if (day) SunGlow.copy(alpha = 0.55f) else MoonGlow.copy(alpha = 0.22f)
-                sky == Sky.PARTLY -> if (day) SunGlow.copy(alpha = 0.42f) else MoonGlow.copy(alpha = 0.18f)
-                day && sky != Sky.STORM -> OvercastGlow
+                sky == Sky.CLEAR -> if (day) WeatherInks.sun.copy(alpha = 0.55f) else WeatherInks.moon.copy(alpha = 0.22f)
+                sky == Sky.PARTLY -> if (day) WeatherInks.sun.copy(alpha = 0.42f) else WeatherInks.moon.copy(alpha = 0.18f)
+                day && sky != Sky.STORM -> WeatherInks.overcastGlow
                 else -> Color.Transparent
             },
         stars =
@@ -400,7 +374,7 @@ private fun skyLook(
                 sky == Sky.PARTLY -> 0.6f
                 else -> 0f
             },
-        cloud = if (day) cloud else lerp(cloud, NightCloud, 0.6f),
+        cloud = if (day) cloud else lerp(cloud, WeatherInks.nightCloud, 0.6f),
         clouds =
             when (sky) {
                 Sky.CLEAR -> 0
@@ -530,16 +504,6 @@ internal fun SkyGlyph(
     isDay: Boolean,
     modifier: Modifier,
 ) = WeatherIcon(sky, modifier, isDay)
-
-private val NightCloud = Color(0x66465272)
-private val OvercastGlow = Color(0x1FDDE6F2)
-private val LightningGlow = Color(0x8CCFD8FF)
-private val DaySkyTop = Color(0xFF2F7DE1)
-private val DaySkyBottom = Color(0xFF0D2E63)
-private val NightSkyTop = Color(0xFF0B1238)
-private val NightSkyBottom = Color(0xFF02040C)
-private val SunGlow = Color(0xFFFFC85A)
-private val MoonGlow = Color(0xFFBFD4FF)
 
 /** Star positions and sizes as fractions of the box, fixed so the sky is the same every time it is drawn. */
 private val Stars: List<Triple<Float, Float, Float>> =

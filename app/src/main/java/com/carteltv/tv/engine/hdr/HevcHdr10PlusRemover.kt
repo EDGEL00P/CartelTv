@@ -45,17 +45,14 @@ internal object HevcHdr10PlusRemover {
         var pos = 0
         var changed = false
         while (pos + nalLengthFieldLength <= sampleLen) {
-            var nalSize = 0
-            for (i in 0 until nalLengthFieldLength) {
-                nalSize = (nalSize shl 8) or (sample[pos + i].toInt() and 0xFF)
-            }
+            val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
             val nalStart = pos + nalLengthFieldLength
             if (nalSize <= 0 || nalStart + nalSize > sampleLen) {
                 // Fallback: If length field parsing fails due to missing/corrupted CSD,
                 // perform an emergency Annex-B byte scan pass over this sample frame.
                 return stripHdr10PlusAnnexB(sample, sampleLen, out)
             }
-            val nalType = (sample[nalStart].toInt() ushr 1) and 0x3F
+            val nalType = hevcNalType(sample, nalStart)
             val filtered = if (nalType == NAL_TYPE_PREFIX_SEI || nalType == NAL_TYPE_SUFFIX_SEI) {
                 filterSeiNal(sample, nalStart, nalSize)
             } else {
@@ -105,7 +102,7 @@ internal object HevcHdr10PlusRemover {
 
             if (nalBegin < nalEnd) {
                 val nalSize = nalEnd - nalBegin
-                val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
+                val nalType = hevcNalType(sample, nalBegin)
                 if (nalType == NAL_TYPE_PREFIX_SEI || nalType == NAL_TYPE_SUFFIX_SEI) {
                     val filtered = filterSeiNal(sample, nalBegin, nalSize)
                     when {
@@ -250,30 +247,11 @@ internal object HevcHdr10PlusRemover {
         return false
     }
 
-    private fun findStartCode(data: ByteArray, from: Int, limit: Int): Int {
-        var i = from
-        while (i + 2 < limit) {
-            if (data[i].toInt() == 0 && data[i + 1].toInt() == 0) {
-                if (data[i + 2].toInt() == 1) return i
-                if (i + 3 < limit && data[i + 2].toInt() == 0 && data[i + 3].toInt() == 1) return i
-            }
-            i++
-        }
-        return -1
-    }
-
     private fun matchesSignature(data: ByteArray, offset: Int, sig: ByteArray): Boolean {
         if (offset + sig.size > data.size) return false
         for (i in sig.indices) {
             if (data[offset + i] != sig[i]) return false
         }
         return true
-    }
-
-    private fun startCodeLength(data: ByteArray, offset: Int, limit: Int): Int {
-        return if (offset + 3 < limit &&
-            data[offset].toInt() == 0 && data[offset + 1].toInt() == 0 &&
-            data[offset + 2].toInt() == 0 && data[offset + 3].toInt() == 1
-        ) 4 else 3
     }
 }

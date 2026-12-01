@@ -30,11 +30,13 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
@@ -151,7 +153,7 @@ fun LazyGridScope.skySeaItems(
                         color = ThemeSemantics.textSecondary,
                         modifier = Modifier.padding(ThemeSpec.Space.md),
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -198,38 +200,36 @@ private fun SunCard(
     s: SunMoonTimes.SunDay,
     nowMin: Int,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     Column(Modifier.padding(ThemeSpec.Space.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.sky_sun),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textTertiary,
-                letterSpacing = ThemeSpec.Type.trackCaps,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.weight(1f))
             s.dayLengthMin?.let {
                 Text(
-                    durationText(context, it),
+                    durationText(context, it.toDouble()),
                     fontSize = ThemeSpec.Type.body,
                     fontWeight = FontWeight.SemiBold,
                     color = ThemeSemantics.textEmphatic,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 s.dayDeltaSec?.takeIf { d -> d != 0 }?.let { d ->
                     Spacer(Modifier.width(ThemeSpec.Space.sm))
+                    val sign = if (d > 0) "+" else "−"
                     WeatherPill(
-                        stringResource(R.string.sky_day_delta, if (d > 0) "+" else "−", abs(d) / 60, abs(d) % 60),
-                        if (d >
-                            0
-                        ) {
-                            ThemeSemantics.accentBright
+                        if (abs(d) < 60) {
+                            stringResource(R.string.sky_day_delta_sec, sign, abs(d))
                         } else {
-                            ThemeSemantics.textTertiary
+                            stringResource(R.string.sky_day_delta, sign, abs(d) / 60, abs(d) % 60)
                         },
+                        if (d > 0) ThemeSemantics.accentBright else ThemeSemantics.textTertiary,
                     )
                 }
             }
@@ -243,7 +243,7 @@ private fun SunCard(
                     color = ThemeSemantics.textSecondary,
                     modifier = Modifier.height(70.dp),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -254,7 +254,7 @@ private fun SunCard(
                     color = ThemeSemantics.textSecondary,
                     modifier = Modifier.height(70.dp),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -302,7 +302,7 @@ private fun SunArc(
     nowMin: Int,
     modifier: Modifier,
 ) {
-    if (rise == null || set == null) return
+    if (rise == null || set == null || set <= rise) return
     val track = ThemeSemantics.hairline
     val line = ThemeSemantics.textTertiary
     val lit = ThemeSemantics.accent
@@ -356,9 +356,8 @@ private fun MoonCard(
             stringResource(R.string.sky_moon),
             fontSize = ThemeSpec.Type.label,
             color = ThemeSemantics.textTertiary,
-            letterSpacing = ThemeSpec.Type.trackCaps,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -403,7 +402,7 @@ private fun MoonCard(
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     ClockFormat.dateMedium(m.nextFullMs),
@@ -419,7 +418,7 @@ private fun MoonCard(
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     ClockFormat.dateMedium(m.nextNewMs),
@@ -506,16 +505,15 @@ private fun TideChart(
                 if (m.tideStation !=
                     null
                 ) {
-                    stringResource(R.string.sky_tide_station, m.tideStation.uppercase())
+                    stringResource(R.string.sky_tide_station, m.tideStation)
                 } else {
                     stringResource(R.string.sky_tide_model)
                 },
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textTertiary,
-                letterSpacing = ThemeSpec.Type.trackCaps,
                 modifier = Modifier.align(Alignment.TopStart),
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 stringResource(R.string.sky_range, WeatherUnits.length(m.rangeM)),
@@ -523,7 +521,7 @@ private fun TideChart(
                 color = ThemeSemantics.textTertiary,
                 modifier = Modifier.align(Alignment.TopEnd),
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Canvas(Modifier.fillMaxSize().padding(top = ThemeSpec.Space.lg)) {
                 val lo = (startIdx..endIdx).minOf { m.levels[it] }

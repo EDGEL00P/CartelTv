@@ -21,7 +21,7 @@ internal fun showFixGuide(
     stream: XtreamClient.LiveStream,
 ) {
     val name = GuideModel.displayName(stream.name)
-    if (stream.streamId !in AppPreferences.epgOverrides) {
+    if (stream.streamId !in AppPreferences.epg.epgOverrides) {
         searchGuide(ctx.applicationContext, client, stream)
         return
     }
@@ -45,7 +45,7 @@ private fun searchGuide(
         hint = ctx.getString(R.string.guide_fix_channel_name),
     ) { query ->
         AppScope.io.launch {
-            val hits = runCatching { EpgIndexDatabase.get(ctx).searchGuideChannels(query) }.getOrDefault(emptyList())
+            val hits = EpgIndexDatabase.get(ctx).searchGuideChannels(query)
             withContext(Dispatchers.Main) {
                 if (hits.isEmpty()) {
                     TransientStatus.show(ctx.getString(R.string.guide_fix_no_match, query))
@@ -66,11 +66,11 @@ private fun applyGuide(
     streamId: Long,
     guideId: String?,
 ) {
-    val overrides = AppPreferences.epgOverrides
-    AppPreferences.epgOverrides = if (guideId == null) overrides - streamId else overrides + (streamId to guideId)
+    val overrides = AppPreferences.epg.epgOverrides
+    AppPreferences.epg.epgOverrides = if (guideId == null) overrides - streamId else overrides + (streamId to guideId)
     TransientStatus.show(ctx.getString(R.string.guide_fix_updating))
     AppScope.io.launch {
-        runCatching { EpgIndexDatabase.get(ctx).resetStreamGuide(streamId) }
+        EpgIndexDatabase.get(ctx).resetStreamGuide(streamId)
         val updated = EpgSync.refreshIfDue(ctx, client, force = true)
         withContext(Dispatchers.Main) {
             GuideData.forget(streamId)

@@ -3,10 +3,14 @@ import androidx.annotation.StringRes
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.OkHttpTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -190,7 +194,7 @@ data class OfficialAlert(
 
 /** Official warnings. The US National Weather Service is the only keyless national feed, so it covers the US only. */
 object OfficialAlerts {
-    private val ua = mapOf("User-Agent" to com.carteltv.tv.data.network.OkHttpTransport.USER_AGENT, "Accept" to "application/geo+json")
+    private val ua = mapOf("User-Agent" to OkHttpTransport.USER_AGENT, "Accept" to "application/geo+json")
 
     fun covered(
         lat: Double,
@@ -206,7 +210,7 @@ object OfficialAlerts {
             suspendRunCatching {
                 val txt =
                     HttpSupport.get(
-                        "https://api.weather.gov/alerts/active?point=%.4f,%.4f".format(java.util.Locale.ROOT, lat, lon),
+                        "https://api.weather.gov/alerts/active?point=%.4f,%.4f".format(Locale.ROOT, lat, lon),
                         ua,
                     )
                 val feats =
@@ -214,7 +218,7 @@ object OfficialAlerts {
                 feats
                     .mapNotNull { it.jsonObject["properties"]?.jsonObject }
                     .map { p ->
-                        fun s(k: String) = (p[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                        fun s(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
                         OfficialAlert(
                             event = s("event"),
                             severity = s("severity"),
@@ -225,11 +229,10 @@ object OfficialAlerts {
                                     .ifBlank {
                                         s("expires")
                                     }.let {
-                                        runCatching {
-                                            java.text
-                                                .SimpleDateFormat(
+                                        suspendRunCatching {
+                                            SimpleDateFormat(
                                                     "yyyy-MM-dd'T'HH:mm:ssXXX",
-                                                    java.util.Locale.US,
+                                                    Locale.US,
                                                 ).parse(it)
                                                 ?.time
                                         }.getOrNull()

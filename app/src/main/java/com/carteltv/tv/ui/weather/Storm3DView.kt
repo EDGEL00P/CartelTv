@@ -5,23 +5,16 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,8 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -43,19 +34,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.data.weather.Place
 import com.carteltv.tv.data.weather.RadarFeed
 import com.carteltv.tv.data.weather.TileCache
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.nav.ShellStart
+import com.carteltv.tv.ui.nav.ShellTop
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusLift
-import com.carteltv.tv.ui.theme.focusRing
-import com.carteltv.tv.ui.theme.focusScaleState
 import io.github.sceneview.SceneView
 import io.github.sceneview.math.Position
 import io.github.sceneview.math.Rotation
@@ -109,6 +97,7 @@ private fun clockFmt(timeSec: Long): String = clockText(timeSec * 1000)
 private class Diorama(
     val ground: Bitmap,
     val pillars: List<Pillar>,
+    val provider: RadarFeed.Provider,
 ) {
     class Pillar(
         val u: Float,
@@ -200,7 +189,7 @@ private suspend fun buildDiorama(
                 val gy = tileAt(t0y + ty)
                 val dstX = tx * perTile
                 val dstY = ty * perTile
-                val dst = android.graphics.Rect(dstX, dstY, dstX + perTile, dstY + perTile)
+                val dst = Rect(dstX, dstY, dstX + perTile, dstY + perTile)
                 TileCache.peek(RadarFeed.baseUrl(z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, mapPaint) }
                 TileCache.peek(RadarFeed.radarUrl(m, f, z, gx, gy))?.let { canvas.drawBitmap(it.asAndroidBitmap(), null, dst, radarPaint) }
             }
@@ -214,7 +203,7 @@ private suspend fun buildDiorama(
         val minSep = 1.6f / SCAN_GRID
         for (gy in 0 until SCAN_GRID) {
             for (gx in 0 until SCAN_GRID) {
-                val level = RadarFeed.level(pixels[gy * SCAN_GRID + gx])
+                val level = RadarFeed.level(pixels[gy * SCAN_GRID + gx], m.provider)
                 if (level < PILLAR_MIN_LEVEL) continue
                 val u = (gx + 0.5f) / SCAN_GRID
                 val v = (gy + 0.5f) / SCAN_GRID
@@ -226,14 +215,18 @@ private suspend fun buildDiorama(
                 if (pillars.size >= MAX_PILLARS) break
             }
         }
-        Diorama(ground, pillars.sortedByDescending { it.height })
+        Diorama(ground, pillars.sortedByDescending { it.height }, m.provider)
     }
 
-/** Full-screen 3D storm view over the radar page; Back or the Close control returns to 2D. */
+/**
+ * Full-screen 3D storm view over the radar page. The arrows orbit the camera, OK plays or pauses the shared loop (steps
+ * it with [reduceMotion]), and Back returns to the 2D map.
+ */
 @Composable
 fun Storm3DView(
     state: RadarState,
     place: Place,
+    reduceMotion: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -243,7 +236,6 @@ fun Storm3DView(
     var pitch by remember { mutableFloatStateOf(DEFAULT_PITCH) }
     var diorama by remember { mutableStateOf<Diorama?>(null) }
     val sceneFocus = remember { FocusRequester() }
-    val closeFocus = remember { FocusRequester() }
 
     BackHandler { onDismiss() }
     LaunchedEffect(Unit) { sceneFocus.awaitFocus() }
@@ -279,7 +271,7 @@ fun Storm3DView(
         }
     }
 
-    Box(modifier.fillMaxSize().background(Color.White)) {
+    Box(modifier.fillMaxSize().background(ThemeSemantics.stage)) {
         val engine = rememberEngine()
         val modelLoader = rememberModelLoader(engine)
         val materialLoader = rememberMaterialLoader(engine)
@@ -325,6 +317,11 @@ fun Storm3DView(
                                 true
                             }
 
+                            Key.DirectionCenter, Key.Enter -> {
+                                state.togglePlayback(reduceMotion)
+                                true
+                            }
+
                             else -> {
                                 false
                             }
@@ -340,18 +337,19 @@ fun Storm3DView(
             cameraNode.position = eye
             cameraNode.rotation = Rotation(x = -pitch, y = yaw, z = 0f)
 
-            val bmp = diorama?.ground
+            val scene = diorama
+            val bmp = scene?.ground
             if (bmp != null) {
                 ImageNode(
                     bitmap = bmp,
                     size = Size(x = PLANE_UNITS, y = PLANE_UNITS),
                 )
-                diorama?.pillars?.forEach { p ->
+                scene.pillars.forEach { p ->
                     val h = 0.4f + p.height * 2.2f
                     CubeNode(
                         size = Size(x = 0.32f, y = h, z = 0.32f),
                         center = Position(x = (p.u - 0.5f) * PLANE_UNITS, y = h / 2f, z = (p.v - 0.5f) * PLANE_UNITS),
-                        materialInstance = rememberPillarMaterial(materialLoader, p.level),
+                        materialInstance = rememberPillarMaterial(materialLoader, p.level, scene.provider),
                     )
                 }
                 // Home pin: a slim cone at the diorama centre so the camera always knows where "here" is.
@@ -359,110 +357,40 @@ fun Storm3DView(
             }
         }
 
-        // Readout + controls, mirroring the 2D page's glass styling.
-        Column(Modifier.align(Alignment.TopStart).padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Safe.vertical)) {
-            MapBadge3D(stringResource(R.string.storm3d_title, place.name), dot = ThemeSemantics.accent)
-            Spacer(Modifier.height(ThemeSpec.Space.sm))
-            MapBadge3D(stringResource(R.string.storm3d_hint))
-            if (m != null) {
-                Spacer(Modifier.height(ThemeSpec.Space.sm))
-                MapBadge3D(m.provider.attribution)
-            }
+        // The scene owns every D-pad key, so the HUD is labels only: what is shown, how to drive it, and the frame time.
+        // Like the 2D map, the scene runs under the shell bar and its labels start below it.
+        Column(
+            Modifier.align(Alignment.TopStart).padding(start = ShellStart, top = ShellTop),
+            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+        ) {
+            MapBadge(stringResource(R.string.storm3d_title, place.name))
+            MapBadge(stringResource(if (reduceMotion) R.string.storm3d_hint_step else R.string.storm3d_hint))
+            if (m != null) MapBadge(m.provider.attribution)
         }
         m?.frames?.getOrNull(state.index)?.let { f ->
-            MapBadge3D(
+            MapBadge(
                 clockFmt(f.timeSec),
-                Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical),
+                Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ShellTop),
             )
         }
 
         if (diorama == null) {
-            MapBadge3D(
+            MapBadge(
                 if (state.loading) stringResource(R.string.storm3d_loading) else stringResource(R.string.storm3d_waiting),
                 Modifier.align(Alignment.Center),
                 dot = ThemeSemantics.accent,
             )
         }
-
-        Row(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = ThemeSpec.Space.margin)
-                .background(ThemeSemantics.scrimChip, RoundedCornerShape(ThemeSpec.Card.pill))
-                .padding(horizontal = ThemeSpec.Space.sm, vertical = ThemeSpec.Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Control3D(Glyph.ROTATE_LEFT) { yaw -= 12f }
-            Control3D(Glyph.ROTATE_RIGHT) { yaw += 12f }
-            Control3D(Glyph.TILT_UP) { pitch = (pitch + 6f).coerceIn(15f, 85f) }
-            Control3D(Glyph.TILT_DOWN) { pitch = (pitch - 6f).coerceIn(15f, 85f) }
-            Control3D(if (state.playing) Glyph.PAUSE else Glyph.PLAY) { state.playing = !state.playing }
-            Control3D(Glyph.CLOSE, primary = true, focusRequester = closeFocus) { onDismiss() }
-        }
     }
 }
 
-@Composable
-private fun MapBadge3D(
-    text: String,
-    modifier: Modifier = Modifier,
-    dot: Color? = null,
-) {
-    val shape = RoundedCornerShape(ThemeSpec.Card.pill)
-    Row(
-        modifier
-            .background(ThemeSemantics.scrimChip, shape)
-            .border(1.dp, ThemeSemantics.hairline, shape)
-            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (dot != null) {
-            Box(Modifier.width(8.dp).height(8.dp).background(dot, RoundedCornerShape(50)))
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
-        }
-        Text(text, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1)
-    }
-}
-
-/** One round control of the 3D view, drawn from the same glyph set as the 2D radar page. */
-@Composable
-private fun Control3D(
-    glyph: Glyph,
-    primary: Boolean = false,
-    focusRequester: FocusRequester? = null,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.pill)
-    val fg = if (primary) ThemeSemantics.textInverse else ThemeSemantics.textEmphatic
-    Box(
-        (focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftIcon, pressed))
-            .background(
-                when {
-                    primary -> ThemeSemantics.accent
-                    focused -> ThemeSemantics.onMedia
-                    else -> Color.Transparent
-                },
-                shape,
-            ).focusRing(focused, shape, idle = Color.Transparent)
-            .onFocusChanged { focused = it.isFocused }
-            .clickableNoIndication(interaction, onClick)
-            .padding(ThemeSpec.Space.cozy),
-        contentAlignment = Alignment.Center,
-    ) { RadarGlyph(glyph, fg) }
-}
-
-/** One unlit material per NEXRAD level, remembered so pillar rebuilds don't churn materials. */
+/** One unlit material per radar band, remembered so pillar rebuilds don't churn materials. */
 @Composable
 private fun rememberPillarMaterial(
     materialLoader: io.github.sceneview.loaders.MaterialLoader,
     level: Int,
-) = remember(materialLoader, level) {
-    materialLoader.createUnlitColorInstance(
-        RadarFeed.legend[(level - 1).coerceIn(0, RadarFeed.legend.lastIndex)].toInt(),
-    )
+    provider: RadarFeed.Provider,
+) = remember(materialLoader, level, provider) {
+    val palette = RadarFeed.legend(provider)
+    materialLoader.createUnlitColorInstance(palette[(level - 1).coerceIn(0, palette.lastIndex)].toInt())
 }

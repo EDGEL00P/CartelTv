@@ -7,7 +7,7 @@ package com.carteltv.tv.engine.stability
  * [slowFactor] speed (pitch preserved) to bank ~2.4 s of reserve per minute;
  * restore 1.0 once the low-water mark stays at or above [restoredMs].
  *
- * Pure so it can be unit-tested without a player; the caller samples
+ * Pure, with no player of its own: the caller samples
  * Player.getTotalBufferedDuration() about once a second. Hysteresis on the ring
  * minimum keeps this from flapping while the buffer oscillates around one threshold.
  */

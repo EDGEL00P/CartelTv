@@ -1,16 +1,14 @@
 package com.carteltv.tv.data.youtube
 
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pure JVM-testable YouTube streaming policy & resilience primitives.
+ * Pure YouTube streaming policy & resilience primitives.
  * Synthesized from Flow-Tube/Flow (StreamDenialClassifier, ClientGateTracker,
  * GoogleVideoRequestPolicy, StreamHostFallback, SignatureCipher, PrerollWait)
  * and TeamNewPipe/NewPipe (YoutubeHttpDataSource, ClientsConstants).
@@ -300,19 +298,16 @@ internal object YouTubePrerollWait {
 
     fun of(adPlacements: JsonArray?): Long {
         val skipOffsets = adPlacements.orEmpty()
-            .mapNotNull { (it as? JsonObject)?.child("adPlacementRenderer") }
-            .filter { it.child("config")?.child("adPlacementConfig")?.text("kind") == START_PLACEMENT }
+            .mapNotNull { (it as? JsonObject)?.obj("adPlacementRenderer") }
+            .filter { it.obj("config")?.obj("adPlacementConfig")?.str("kind") == START_PLACEMENT }
             .map { renderer ->
-                renderer.child("renderer")
-                    ?.child("instreamVideoAdRenderer")
-                    ?.text("skipOffsetMilliseconds")
+                renderer.obj("renderer")
+                    ?.obj("instreamVideoAdRenderer")
+                    ?.str("skipOffsetMilliseconds")
                     ?.toLongOrNull()
                     ?.let { (it * SHARE_OF_SKIP_OFFSET).toLong() }
                     ?: MAX_WAIT_MS
             }
         return skipOffsets.maxOrNull()?.coerceAtMost(MAX_WAIT_MS) ?: 0L
     }
-
-    private fun JsonElement.child(name: String): JsonObject? = (this as? JsonObject)?.get(name) as? JsonObject
-    private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.content
 }

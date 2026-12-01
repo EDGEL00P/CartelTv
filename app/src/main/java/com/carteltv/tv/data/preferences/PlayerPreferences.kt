@@ -1,130 +1,26 @@
 package com.carteltv.tv.data.preferences
 
 import android.content.SharedPreferences
-import com.carteltv.tv.engine.stability.SecretVault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * Player / video surface preferences: surface mode, refresh sync, tunneling, audio offload,
+ * Player / video surface preferences: trailers, refresh sync, tunneling, audio offload,
  * video enhance, low-latency live, DV native, bar autohide, player clock, recent live,
- * guide layout/preview, spoiler shield, active leagues.
- *
- * Extracted from [AppPreferences] — playback engine settings have their own responsibility.
+ * spoiler shield, active leagues, multi-view layouts.
  */
 class PlayerPreferences(private val sp: SharedPreferences) {
-
-    /** Green-flicker fix: video surface as media overlay (Shield). */
-    var videoMediaOverlay: Boolean
-        get() = sp.getBoolean("video_media_overlay", false)
-        set(v) = sp.edit().putBoolean("video_media_overlay", v).apply()
-
-    /** Native video surface (beta): SurfaceView behind transparent Flutter view. */
-    var nativeVideoSurface: Boolean
-        get() = sp.getBoolean("native_video_surface", true)
-        set(v) = sp.edit().putBoolean("native_video_surface", v).apply()
-
-    /** Compatibility video: draws into texture instead of native view (Android 7-). */
-    var compatVideo: Boolean
-        get() = sp.getBoolean("compat_video", false)
-        set(v) = sp.edit().putBoolean("compat_video", v).apply()
 
     /** Auto-play trailers while browsing movie/show details. */
     var autoTrailers: Boolean
         get() = sp.getBoolean("auto_trailers", true)
         set(v) = sp.edit().putBoolean("auto_trailers", v).apply()
 
-    /** Reminder and goal-alert popups without their fill (outline only). */
-    var transparentPopups: Boolean
-        get() = sp.getBoolean("transparent_popups", false)
-        set(v) = sp.edit().putBoolean("transparent_popups", v).apply()
-
-    /** One-switch TiviMate-like plain IPTV player. */
-    var minimalist: Boolean
-        get() = sp.getBoolean("minimalist", false)
-        set(v) = sp.edit().putBoolean("minimalist", v).apply()
-
-    /** JSON snapshot of settings before minimalist was enabled (for revert). */
-    var minimalistBefore: String
-        get() = sp.getString("minimalist_before", "") ?: ""
-        set(v) = sp.edit().putString("minimalist_before", v).apply()
-
-    /** Version string the user chose to skip. */
-    var skippedUpdateVersion: String
-        get() = sp.getString("skipped_update", "") ?: ""
-        set(v) = sp.edit().putString("skipped_update", v.trim()).apply()
-
     /** YYYY-MM-DD of last "subscription ends soon" card display. */
     var providerExpiryNoticeDay: String
         get() = sp.getString("provider_expiry_day", "") ?: ""
         set(v) = sp.edit().putString("provider_expiry_day", v).apply()
-
-    /** Channel IDs confirmed to play at 2160p. */
-    fun real4kChannels(): MutableSet<String> =
-        sp.getStringSet("real_4k_channels", null)?.toMutableSet() ?: mutableSetOf()
-
-    fun setReal4kChannels(ids: Set<String>) {
-        sp.edit().putStringSet("real_4k_channels", ids).apply()
-    }
-
-    fun isReal4k(id: String): Boolean = id in real4kChannels()
-
-    private val catalogSortJson get() = sp.getString("catalog_sort", "") ?: ""
-    private data class SortCache(val raw: String, val map: Map<String, String>)
-    @Volatile private var sortCache = SortCache("", emptyMap())
-
-    private fun catalogSortMap(): Map<String, String> {
-        val raw = catalogSortJson
-        val cur = sortCache
-        if (cur.raw == raw) return cur.map
-        val parsed = runCatching { Json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
-        sortCache = SortCache(raw, parsed)
-        return parsed
-    }
-
-    fun catalogSort(category: String): String = catalogSortMap()[category] ?: ""
-
-    fun setCatalogSort(category: String, sort: String) {
-        val map = catalogSortMap().toMutableMap()
-        map[category] = sort
-        sp.edit().putString("catalog_sort", Json.encodeToString(map)).apply()
-        sortCache = SortCache("", emptyMap())
-    }
-
-    /** Auto-select largest file in Media Hub source picker. */
-    var autoLargest: Boolean
-        get() = sp.getBoolean("auto_largest", false)
-        set(v) = sp.edit().putBoolean("auto_largest", v).apply()
-
-    /** Per-source preferences as JSON. */
-    var archiveSourcePreferences: String
-        get() = sp.getString("archive_source_prefs", "") ?: ""
-        set(v) = sp.edit().putString("archive_source_prefs", v).apply()
-
-    /** "playlistId:seriesId" → JSON of {after, next} episode data. */
-    var nextEpisodesJson: String
-        get() = sp.getString("next_episodes", "") ?: ""
-        set(v) = sp.edit().putString("next_episodes", v).apply()
-
-    /** Source name for Dispatcharr player. */
-    var dispatcharrSources: String
-        get() = SecretVault.decrypt(sp.getString("dispatcharr_sources", null)) ?: ""
-        set(v) = sp.edit().putString("dispatcharr_sources", SecretVault.encrypt(v.trim())).apply()
-
-    /** Web UI address, username and token as JSON. */
-    var tuliprox: String
-        get() = SecretVault.decrypt(sp.getString("tuliprox", null)) ?: ""
-        set(v) = sp.edit().putString("tuliprox", SecretVault.encrypt(v.trim())).apply()
-
-    /** Custom poster URL pattern for Media Hub. */
-    var posterPattern: String
-        get() = sp.getString("poster_pattern", "") ?: ""
-        set(v) = sp.edit().putString("poster_pattern", v.trim()).apply()
-
-    var barAutoHide: Boolean
-        get() = sp.getBoolean("bar_autohide", true)
-        set(v) = sp.edit().putBoolean("bar_autohide", v).apply()
 
     var playerClock: Boolean
         get() = sp.getBoolean("player_clock", false)
@@ -138,16 +34,6 @@ class PlayerPreferences(private val sp: SharedPreferences) {
         val next = (listOf(streamId) + recentLive().filter { it != streamId }).take(24)
         sp.edit().putString("recent_live", next.joinToString(",")).apply()
     }
-
-    /** Guide rows use the tighter layout. */
-    var guideCompact: Boolean
-        get() = sp.getBoolean("guide_compact", false)
-        set(v) = sp.edit().putBoolean("guide_compact", v).apply()
-
-    /** The guide plays a muted preview of the focused channel; it costs one extra connection to the provider. */
-    var guidePreview: Boolean
-        get() = sp.getBoolean("guide_preview", true)
-        set(v) = sp.edit().putBoolean("guide_preview", v).apply()
 
     /** Leagues shown in Sports, as a CSV of labels. Blank = the built-in set. */
     var activeLeagues: String

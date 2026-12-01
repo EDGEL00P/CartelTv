@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 

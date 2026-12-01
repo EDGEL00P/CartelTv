@@ -2,6 +2,8 @@ package com.carteltv.tv.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -15,6 +17,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Brush
@@ -37,31 +40,43 @@ import kotlinx.coroutines.launch
 private val EDGE_FADE = ThemeSpec.Space.xl * 2
 
 /**
- * Feathers a rail's horizontal edges so a partially visible tile dissolves into the stage instead of being
- * sliced at the viewport. Only the edge that can scroll further fades, so a row at home shows none.
+ * Feathers a rail's or list's edges along [orientation] so a partly visible item dissolves into the stage instead of
+ * being sliced at the viewport. Only an edge that can scroll further fades, so a row at home shows none at its start.
  */
-fun Modifier.railEdgeFade(state: LazyListState, length: Dp = EDGE_FADE): Modifier = graphicsLayer(
+fun Modifier.scrollEdgeFade(
+    state: ScrollableState,
+    orientation: Orientation = Orientation.Horizontal,
+    length: Dp = EDGE_FADE,
+): Modifier = graphicsLayer(
     compositingStrategy = CompositingStrategy.Offscreen,
 ).drawWithContent {
     drawContent()
     val px = length.toPx()
-    if (px >= 1f && size.width > px * 2) {
+    val horizontal = orientation == Orientation.Horizontal
+    val extent = if (horizontal) size.width else size.height
+    if (px >= 1f && extent > px * 2) {
+        val band = if (horizontal) size.copy(width = px) else size.copy(height = px)
         // DstIn keeps the content only where the gradient is opaque, so the stage shows through the feather.
         if (state.canScrollBackward) {
-            drawRect(
-                Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = px),
-                size = size.copy(width = px), blendMode = BlendMode.DstIn,
-            )
+            drawRect(feather(orientation, 0f, px, Color.Transparent, Color.Black), size = band, blendMode = BlendMode.DstIn)
         }
         if (state.canScrollForward) {
+            val start = extent - px
             drawRect(
-                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - px, endX = size.width),
-                topLeft = androidx.compose.ui.geometry.Offset(size.width - px, 0f),
-                size = size.copy(width = px), blendMode = BlendMode.DstIn,
+                feather(orientation, start, extent, Color.Black, Color.Transparent),
+                topLeft = if (horizontal) Offset(start, 0f) else Offset(0f, start),
+                size = band, blendMode = BlendMode.DstIn,
             )
         }
     }
 }
+
+private fun feather(orientation: Orientation, from: Float, to: Float, startColor: Color, endColor: Color): Brush =
+    if (orientation == Orientation.Horizontal) {
+        Brush.horizontalGradient(listOf(startColor, endColor), startX = from, endX = to)
+    } else {
+        Brush.verticalGradient(listOf(startColor, endColor), startY = from, endY = to)
+    }
 
 /**
  * One focus line for every rail on a page: the focused card parks at [parentFraction] of the viewport,

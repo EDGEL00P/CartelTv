@@ -12,6 +12,10 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.carteltv.tv.data.media.sessionArt
+import com.carteltv.tv.data.media.sessionArtUrl
+import com.carteltv.tv.data.media.sessionSubtitle
+import com.carteltv.tv.data.media.sessionTitle
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.engine.stability.NotificationListenerGuard
 import java.util.concurrent.Executors
@@ -24,7 +28,6 @@ class WatchProgressRecorder(private val context: Context) {
     private val component = ComponentName(context, NotificationListenerGuard::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "carteltv-history").apply { isDaemon = true } }
-    private val prefs get() = context.getSharedPreferences("carteltv", Context.MODE_PRIVATE)
 
     private class Watch(val pkg: String, val title: String) {
         val id = "$pkg|$title"
@@ -56,7 +59,9 @@ class WatchProgressRecorder(private val context: Context) {
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener, component, handler)
             attach(msm.getActiveSessions(component))
-        } catch (_: SecurityException) { } // bughunt:ignore kt-empty-catch
+        } catch (_: SecurityException) {
+            // Without notification-listener access there are no media sessions to watch.
+        }
     }
 
     fun stop() {
@@ -102,8 +107,7 @@ class WatchProgressRecorder(private val context: Context) {
     private fun update(c: MediaController) {
         val now = SystemClock.elapsedRealtime()
         val md = c.metadata
-        val title = (md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))
-            ?.trim()?.takeIf { it.isNotEmpty() }
+        val title = md?.sessionTitle
         var w = watches[c.sessionToken]
         if (w != null && w.title != title) {
             end(w, now)
@@ -115,19 +119,16 @@ class WatchProgressRecorder(private val context: Context) {
             w = Watch(c.packageName, title)
             watches[c.sessionToken] = w
         }
-        w.subtitle = (md.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
-            ?.trim()?.takeIf { it.isNotEmpty() && it != title }
+        w.subtitle = md.sessionSubtitle(title)
         w.durationMs = md.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0)
         if (!w.artSaved && w.art == null && w.artUrl == null) {
-            w.art = md.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-            w.artUrl = listOf(
-                MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
-            ).firstNotNullOfOrNull { k -> md.getString(k)?.takeIf { it.startsWith("https://") } }
+            w.art = md.sessionArt
+            w.artUrl = md.sessionArtUrl
         }
         val ps = c.playbackState
-        if (ps != null) {
+        // A player reports PLAYBACK_POSITION_UNKNOWN (-1) while it buffers and before its first sample. Reading that
+        // as zero wrote the resume point away, so only a real position replaces the one held here.
+        if (ps != null && ps.position >= 0L) {
             val playingNow = ps.state == PlaybackState.STATE_PLAYING
             val since = ps.lastPositionUpdateTime.takeIf { it in 1..now } ?: now
             w.positionMs = (ps.position + if (playingNow) ((now - since) * ps.playbackSpeed).toLong() else 0L).coerceAtLeast(0)
@@ -150,7 +151,7 @@ class WatchProgressRecorder(private val context: Context) {
     }
 
     private fun save(w: Watch, now: Long) {
-        if (!AppPreferences.historyOn) return
+        if (!AppPreferences.general.historyOn) return
         if (w.played(now) < MIN_WATCH_MS) return
         val id = w.id
         if (w.durationMs > 0 && w.positionMs >= w.durationMs * WatchHistoryStore.FINISHED) {
@@ -172,7 +173,6 @@ class WatchProgressRecorder(private val context: Context) {
     }
 
     companion object {
-        const val HISTORY_PREF = "history_on"
         private const val MIN_WATCH_MS = 2 * 60_000L
         private const val TICK_MS = 30_000L
         private val MUSIC_APPS = setOf(

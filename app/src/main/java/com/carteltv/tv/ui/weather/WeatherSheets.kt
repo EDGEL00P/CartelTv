@@ -5,7 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +24,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.byValue
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,14 +38,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,22 +52,24 @@ import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.weather.DeviceLocation
 import com.carteltv.tv.data.weather.Place
+import com.carteltv.tv.data.weather.WeatherObservations
 import com.carteltv.tv.data.weather.WeatherService
 import com.carteltv.tv.data.weather.WeatherUnits
 import com.carteltv.tv.data.weather.WindUnit
 import com.carteltv.tv.data.weather.reverseGeocode
-import com.carteltv.tv.ui.catalog.ActionButton
+import com.carteltv.tv.ui.components.ActionButton
 import com.carteltv.tv.ui.components.FilterChip
+import com.carteltv.tv.ui.components.TvTextField
 import com.carteltv.tv.ui.components.combinedClickableNoIndication
 import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.entryFocus
 import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.floatingPane
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.glassLight
-import com.carteltv.tv.ui.theme.glassSurface
+import com.carteltv.tv.ui.theme.focusSurface
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -109,10 +111,7 @@ private fun SheetFrame(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .width(500.dp)
-                .clip(sheetShape)
-                .background(ThemeSemantics.surfaceModal)
-                .glassLight()
-                .border(1.dp, ThemeSemantics.hairline, sheetShape)
+                .floatingPane(sheetShape)
                 .trapFocus()
                 .padding(start = ThemeSpec.Space.lg, end = ThemeSpec.Space.lg, top = ThemeSpec.Space.lg, bottom = ThemeSpec.Space.xl),
         ) {
@@ -124,11 +123,9 @@ private fun SheetFrame(
                 fontFamily = ThemeSpec.Font.display,
                 color = ThemeSemantics.textEmphatic,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle !=
-                null
-            ) {
+            if (subtitle != null) {
                 Text(
                     subtitle,
                     fontSize = ThemeSpec.Type.meta,
@@ -161,7 +158,7 @@ private fun OptionRow(
             fontSize = ThemeSpec.Type.meta,
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
@@ -202,12 +199,11 @@ fun OptionsSheet(
             OptionRow(
                 stringResource(R.string.weather_temperature),
                 listOf("°C", "°F"),
-                if (AppPreferences.weatherFahrenheit) 1 else 0,
+                if (AppPreferences.weather.weatherFahrenheit) 1 else 0,
                 first = true,
             ) {
-                AppPreferences.weatherFahrenheit =
-                    it == 1
-                ; bump()
+                AppPreferences.weather.weatherFahrenheit = it == 1
+                bump()
             }
         }
 
@@ -215,9 +211,9 @@ fun OptionsSheet(
             OptionRow(
                 stringResource(R.string.weather_wind_distance),
                 WindUnit.entries.map { it.label },
-                WindUnit.of(AppPreferences.weatherWindUnit).ordinal,
+                WindUnit.of(AppPreferences.weather.weatherWindUnit).ordinal,
             ) {
-                AppPreferences.weatherWindUnit = WindUnit.entries[it].name
+                AppPreferences.weather.weatherWindUnit = WindUnit.entries[it].name
                 bump()
             }
         }
@@ -228,11 +224,10 @@ fun OptionsSheet(
                     stringResource(R.string.weather_whole_degrees),
                     stringResource(R.string.weather_one_decimal),
                 ),
-                if (AppPreferences.weatherDecimals) 1 else 0,
+                if (AppPreferences.weather.weatherDecimals) 1 else 0,
             ) {
-                AppPreferences.weatherDecimals =
-                    it == 1
-                ; bump()
+                AppPreferences.weather.weatherDecimals = it == 1
+                bump()
             }
         }
         item {
@@ -243,17 +238,17 @@ fun OptionsSheet(
                         stringResource(R.string.weather_nearest_station),
                         stringResource(R.string.weather_model_only),
                     ),
-                    if (AppPreferences.weatherUseStation) 0 else 1,
+                    if (AppPreferences.weather.weatherUseStation) 0 else 1,
                 ) {
-                    AppPreferences.weatherUseStation = it == 0
+                    AppPreferences.weather.weatherUseStation = it == 0
                     onStation()
                     bump()
                 }
                 Text(
                     stringResource(
                         R.string.weather_station_note,
-                        WeatherUnits.distance(com.carteltv.tv.data.weather.WeatherObservations.MAX_KM),
-                        com.carteltv.tv.data.weather.WeatherObservations.MAX_AGE_MIN,
+                        WeatherUnits.distance(WeatherObservations.MAX_KM),
+                        WeatherObservations.MAX_AGE_MIN,
                     ),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
@@ -266,22 +261,20 @@ fun OptionsSheet(
             OptionRow(
                 stringResource(R.string.weather_refresh_every),
                 mins.map { stringResource(R.string.weather_minutes, it) },
-                mins.indexOf(AppPreferences.weatherRefreshMin).coerceAtLeast(1),
+                mins.indexOf(AppPreferences.weather.weatherRefreshMin).takeIf { it >= 0 } ?: mins.indexOf(15),
             ) {
-                AppPreferences.weatherRefreshMin =
-                    mins[it]
-                ; bump()
+                AppPreferences.weather.weatherRefreshMin = mins[it]
+                bump()
             }
         }
         item {
             OptionRow(
                 stringResource(R.string.weather_ambient_effects),
                 onOffLabels(),
-                if (AppPreferences.weatherAmbient) 0 else 1,
+                if (AppPreferences.weather.weatherAmbient) 0 else 1,
             ) {
-                AppPreferences.weatherAmbient =
-                    it == 0
-                ; onAmbient(it == 0)
+                AppPreferences.weather.weatherAmbient = it == 0
+                onAmbient(it == 0)
                 bump()
             }
         }
@@ -290,11 +283,10 @@ fun OptionsSheet(
                 OptionRow(
                     stringResource(R.string.weather_live_lightning),
                     onOffLabels(),
-                    if (AppPreferences.lightningFeed) 0 else 1,
+                    if (AppPreferences.weather.lightningFeed) 0 else 1,
                 ) {
-                    AppPreferences.lightningFeed =
-                        it == 0
-                    ; onFeed(it == 0)
+                    AppPreferences.weather.lightningFeed = it == 0
+                    onFeed(it == 0)
                     bump()
                 }
                 Text(
@@ -305,16 +297,15 @@ fun OptionsSheet(
                 )
             }
         }
-        if (AppPreferences.lightningFeed) {
+        if (AppPreferences.weather.lightningFeed) {
             item {
                 OptionRow(
                     stringResource(R.string.weather_show_strikes),
                     onOffLabels(),
-                    if (AppPreferences.radarLightning) 0 else 1,
+                    if (AppPreferences.weather.radarLightning) 0 else 1,
                 ) {
-                    AppPreferences.radarLightning =
-                        it == 0
-                    ; onLightning(it == 0)
+                    AppPreferences.weather.radarLightning = it == 0
+                    onLightning(it == 0)
                     bump()
                 }
             }
@@ -323,11 +314,10 @@ fun OptionsSheet(
             OptionRow(
                 stringResource(R.string.weather_radar_autoplay),
                 onOffLabels(),
-                if (AppPreferences.radarAutoPlay) 0 else 1,
+                if (AppPreferences.weather.radarAutoPlay) 0 else 1,
             ) {
-                AppPreferences.radarAutoPlay = it == 0
-                radar.playing =
-                    it == 0
+                AppPreferences.weather.radarAutoPlay = it == 0
+                radar.playing = it == 0
                 bump()
             }
         }
@@ -340,17 +330,11 @@ fun OptionsSheet(
                     stringResource(R.string.weather_normal),
                     stringResource(R.string.weather_fast),
                 ),
-                speeds.indexOf(AppPreferences.radarFrameMs).let {
-                    if (it <
-                        0
-                    ) {
-                        1
-                    } else {
-                        it
-                    }
+                speeds.indexOf(AppPreferences.weather.radarFrameMs).let {
+                    if (it < 0) 1 else it
                 },
             ) {
-                AppPreferences.radarFrameMs = speeds[it]
+                AppPreferences.weather.radarFrameMs = speeds[it]
                 radar.frameMs = speeds[it]
                 bump()
             }
@@ -360,9 +344,9 @@ fun OptionsSheet(
             OptionRow(
                 stringResource(R.string.weather_radar_opacity),
                 levels.map { stringResource(R.string.weather_percent, it) },
-                levels.indexOf(AppPreferences.radarOpacity).let { if (it < 0) 2 else it },
+                levels.indexOf(AppPreferences.weather.radarOpacity).let { if (it < 0) 2 else it },
             ) {
-                AppPreferences.radarOpacity = levels[it]
+                AppPreferences.weather.radarOpacity = levels[it]
                 radar.opacity = levels[it]
                 bump()
             }
@@ -376,10 +360,10 @@ fun OptionsSheet(
                     stringResource(R.string.weather_metro),
                     stringResource(R.string.weather_local),
                 ),
-                (AppPreferences.radarZoom - 4).coerceIn(0, 3),
+                (AppPreferences.weather.radarZoom - 4).coerceIn(0, 3),
             ) {
                 radar.zoom = it + 4
-                AppPreferences.radarZoom = it + 4
+                AppPreferences.weather.radarZoom = it + 4
                 bump()
             }
         }
@@ -404,7 +388,7 @@ private fun PlaceRow(
         modifier
             .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
             .fillMaxWidth()
-            .glassSurface(focused, shape)
+            .focusSurface(focused, shape)
             .then(if (current && !focused) Modifier.background(ThemeSemantics.accent.copy(alpha = 0.10f)) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .combinedClickableNoIndication(interactionSource = interaction, onLongClick = onLongClick, onClick = onClick)
@@ -435,38 +419,28 @@ private fun PlaceRow(
     }
 }
 
+/** A coordinate entry: digits, a point and a minus sign, typed on the number pad. */
 @Composable
 private fun CoordField(
-    value: String,
+    state: TextFieldState,
     hint: String,
-    onChange: (String) -> Unit,
     modifier: Modifier,
 ) {
-    BasicTextField(
-        value = value,
-        onValueChange = { onChange(it.filter { c -> c.isDigit() || c == '.' || c == '-' || c == '−' }.replace('−', '-')) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        textStyle = TextStyle(fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textEmphatic),
-        cursorBrush = SolidColor(ThemeSemantics.accent),
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(ThemeSemantics.surfaceRaised, RoundedCornerShape(ThemeSpec.Card.corner))
-                    .border(
-                        1.dp,
-                        ThemeSemantics.hairline,
-                        RoundedCornerShape(ThemeSpec.Card.corner),
-                    ).padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.cozy),
-            ) {
-                if (value.isEmpty()) Text(hint, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textTertiary, maxLines = 1)
-                inner()
-            }
-        },
+    TvTextField(
+        state = state,
         modifier = modifier,
+        hint = hint,
+        label = hint,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        inputTransformation = CoordinateInput,
     )
 }
+
+// The number pad's minus can arrive as U+2212; it is kept as a hyphen so the text parses.
+private val CoordinateInput =
+    InputTransformation.byValue { _, proposed ->
+        proposed.filter { c -> c.isDigit() || c == '.' || c == '-' || c == '−' }.toString().replace('−', '-')
+    }
 
 @Composable
 fun LocationSheet(
@@ -480,25 +454,26 @@ fun LocationSheet(
     val ctx = LocalContext.current
     val resources = LocalResources.current
     var deviceStatus by remember { mutableStateOf<String?>(null) }
-    var latText by remember { mutableStateOf("") }
-    var lonText by remember { mutableStateOf("") }
+    val latText = rememberTextFieldState()
+    val lonText = rememberTextFieldState()
     var coordError by remember { mutableStateOf<String?>(null) }
-    var auto by remember { mutableStateOf(AppPreferences.weatherAuto) }
-    var query by remember { mutableStateOf("") }
+    var auto by remember { mutableStateOf(AppPreferences.weather.weatherAuto) }
+    val query = rememberTextFieldState()
     var results by remember { mutableStateOf<List<Place>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var detecting by remember { mutableStateOf<String?>(null) }
-    var saved by remember { mutableStateOf(AppPreferences.weatherPlaces) }
+    var saved by remember { mutableStateOf(AppPreferences.weather.weatherPlaces) }
 
-    LaunchedEffect(query) {
-        if (query.trim().length < 2) {
+    val queryText = query.text.toString()
+    LaunchedEffect(queryText) {
+        if (queryText.trim().length < 2) {
             results = emptyList()
             searching = false
             return@LaunchedEffect
         }
         searching = true
         delay(450)
-        results = WeatherService.search(query)
+        results = WeatherService.search(queryText)
         searching = false
     }
 
@@ -507,11 +482,11 @@ fun LocationSheet(
         manual: Boolean,
     ) {
         if (manual) {
-            AppPreferences.weatherAuto = false
+            AppPreferences.weather.weatherAuto = false
             auto = false
         }
         WeatherService.activate(p)
-        if (manual) AppPreferences.weatherPlaces = (listOf(p) + saved.filterNot { it.sameSpot(p) }).take(8).also { saved = it }
+        if (manual) AppPreferences.weather.weatherPlaces = (listOf(p) + saved.filterNot { it.sameSpot(p) }).take(8).also { saved = it }
         onPlace(p)
         onDismiss()
     }
@@ -535,8 +510,16 @@ fun LocationSheet(
         }
 
     fun useCoordinates() {
-        val lat = latText.trim().toDoubleOrNull()
-        val lon = lonText.trim().toDoubleOrNull()
+        val lat =
+            latText.text
+                .toString()
+                .trim()
+                .toDoubleOrNull()
+        val lon =
+            lonText.text
+                .toString()
+                .trim()
+                .toDoubleOrNull()
         if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
             coordError = resources.getString(R.string.weather_coord_range)
             return
@@ -554,22 +537,24 @@ fun LocationSheet(
         onDismiss,
     ) {
         item {
-            OptionRow(
-                stringResource(R.string.weather_detect_auto),
-                onOffLabels(),
-                if (auto) 0 else 1,
-                first = true,
-            ) {
-                auto = it == 0
-                AppPreferences.weatherAuto = auto
-                onAutoChanged()
+            Column {
+                OptionRow(
+                    stringResource(R.string.weather_detect_auto),
+                    onOffLabels(),
+                    if (auto) 0 else 1,
+                    first = true,
+                ) {
+                    auto = it == 0
+                    AppPreferences.weather.weatherAuto = auto
+                    onAutoChanged()
+                }
+                Text(
+                    stringResource(R.string.weather_auto_note),
+                    fontSize = ThemeSpec.Type.label,
+                    color = ThemeSemantics.textTertiary,
+                    modifier = Modifier.padding(top = ThemeSpec.Space.sm),
+                )
             }
-            Text(
-                stringResource(R.string.weather_auto_note),
-                fontSize = ThemeSpec.Type.label,
-                color = ThemeSemantics.textTertiary,
-                modifier = Modifier.padding(top = ThemeSpec.Space.sm),
-            )
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
@@ -593,39 +578,14 @@ fun LocationSheet(
                     deviceStatus ?: stringResource(R.string.weather_device_note),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
         }
         item {
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textEmphatic),
-                cursorBrush = SolidColor(ThemeSemantics.accent),
-                decorationBox = { inner ->
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(ThemeSemantics.surfaceRaised, RoundedCornerShape(ThemeSpec.Card.corner))
-                            .border(1.dp, ThemeSemantics.accent.copy(alpha = 0.4f), RoundedCornerShape(ThemeSpec.Card.corner))
-                            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy),
-                    ) {
-                        if (query.isEmpty()) {
-                            Text(
-                                stringResource(R.string.weather_search_place),
-                                fontSize = ThemeSpec.Type.body,
-                                color = ThemeSemantics.textTertiary,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                        }
-                        inner()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
+            TvTextField(
+                state = query,
+                hint = stringResource(R.string.weather_search_place),
+                label = stringResource(R.string.weather_search_place),
             )
         }
         item {
@@ -635,21 +595,11 @@ fun LocationSheet(
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textSecondary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    CoordField(
-                        latText,
-                        stringResource(R.string.weather_latitude),
-                        { latText = it },
-                        Modifier.weight(1f),
-                    )
-                    CoordField(
-                        lonText,
-                        stringResource(R.string.weather_longitude),
-                        { lonText = it },
-                        Modifier.weight(1f),
-                    )
+                    CoordField(latText, stringResource(R.string.weather_latitude), Modifier.weight(1f))
+                    CoordField(lonText, stringResource(R.string.weather_longitude), Modifier.weight(1f))
                 }
                 ActionButton(
                     stringResource(R.string.weather_use_coordinates),
@@ -662,12 +612,12 @@ fun LocationSheet(
                         fontSize = ThemeSpec.Type.label,
                         color = ThemeSemantics.danger,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-        if (query.trim().length >= 2) {
+        if (queryText.trim().length >= 2) {
             if (results.isEmpty()) {
                 item {
                     Text(
@@ -675,7 +625,7 @@ fun LocationSheet(
                         fontSize = ThemeSpec.Type.meta,
                         color = ThemeSemantics.textTertiary,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -694,14 +644,14 @@ fun LocationSheet(
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textSecondary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             items(saved.size, key = { "s_${it}_${saved[it].lat}_${saved[it].lon}" }, contentType = { "place" }) { i ->
                 val p = saved[i]
                 PlaceRow(p, current = p.sameSpot(current), onLongClick = {
                     saved =
-                        saved.filterNot { it === p }.also { AppPreferences.weatherPlaces = it }
+                        saved.filterNot { it === p }.also { AppPreferences.weather.weatherPlaces = it }
                 }) { choose(p, manual = true) }
             }
         }

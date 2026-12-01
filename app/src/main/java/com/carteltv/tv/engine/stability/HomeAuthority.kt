@@ -1,8 +1,10 @@
 package com.carteltv.tv.engine.stability
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.ui.screensaver.CartelScreensaver
@@ -14,30 +16,30 @@ import com.carteltv.tv.ui.screensaver.CartelScreensaver
  *
  * Each action returns a line describing what happened, for the restore
  * ledger and for Settings display. Every mutating call first SNAPSHOTS the
- * prior value into AppPreferences.authorityLedger.
+ * prior value into AppPreferences.authority.authorityLedger.
  */
 object HomeAuthority {
 
     const val LEDGER_SEP = "\n---\n"
     private fun ledger(): MutableSet<String> =
-        AppPreferences.authorityLedger.split(LEDGER_SEP).filter { it.isNotBlank() }.toMutableSet()
+        AppPreferences.authority.authorityLedger.split(LEDGER_SEP).filter { it.isNotBlank() }.toMutableSet()
 
     private fun push(op: String) {
         val set = ledger()
         set.add("${System.currentTimeMillis()}|$op")
-        AppPreferences.authorityLedger = set.joinToString(LEDGER_SEP)
+        AppPreferences.authority.authorityLedger = set.joinToString(LEDGER_SEP)
     }
 
     fun canWriteSecure(ctx: Context): Boolean =
-        ctx.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun currentScreensaver(ctx: Context): String? =
         Settings.Secure.getString(ctx.contentResolver, "screensaver_components")
 
     fun registerScreensaver(ctx: Context): String {
         if (!canWriteSecure(ctx)) return "Needs WRITE_SECURE_SETTINGS grant first"
-        val mine = ComponentName(ctx, com.carteltv.tv.ui.screensaver.CartelScreensaver::class.java)
+        val mine = ComponentName(ctx, CartelScreensaver::class.java)
             .flattenToString()
         val prev = currentScreensaver(ctx)
         if (prev != null) push("screensaver:${prev}")
@@ -64,8 +66,8 @@ object HomeAuthority {
 
     fun homeSummary(ctx: Context): String {
         val resolver = ctx.packageManager.resolveActivity(
-            Intent(android.content.Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            PackageManager.MATCH_DEFAULT_ONLY,
         )
         val pkg = resolver?.activityInfo?.packageName ?: "?"
         val mine = ctx.packageName

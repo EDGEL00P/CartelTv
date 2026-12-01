@@ -5,6 +5,9 @@ import com.carteltv.tv.data.network.OkHttpTransport
 import com.carteltv.tv.util.trimTrailingSlash
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Request
@@ -26,7 +29,15 @@ object MirrorHttp {
     private const val CONNECT_MS = 6_000
     private const val READ_MS = 12_000
 
-    private val lastGood = ConcurrentHashMap<String, String>()
+    private data class LastGood(
+        val base: String,
+        val at: Long,
+    )
+
+    private val lastGood = ConcurrentHashMap<String, LastGood>()
+
+    /** A mirror that worked an hour ago may be blocked now; the order is a hint, not a fact. */
+    private const val LAST_GOOD_TTL_MS = 60 * 60_000L
 
     suspend fun get(
         sourceId: String,
@@ -36,19 +47,36 @@ object MirrorHttp {
     ): String {
         require(mirrors.isNotEmpty()) { "no mirrors for $sourceId" }
         val headers = mapOf("User-Agent" to BROWSER_UA, "Accept" to accept)
-        val ordered = lastGood[sourceId]?.let { first -> listOf(first) + mirrors.filterNot { it == first } } ?: mirrors
+        val fresh = lastGood[sourceId]?.takeIf { System.currentTimeMillis() - it.at < LAST_GOOD_TTL_MS }?.base
+        val ordered = fresh?.let { first -> listOf(first) + mirrors.filterNot { it == first } } ?: mirrors
         val failures = mutableListOf<String>()
         for (base in ordered) {
             val url = base.trimTrailingSlash() + path
             val body =
-                attempt(failures, base) { HttpSupport.get(url, headers, CONNECT_MS, READ_MS) }
-                    ?: attempt(failures, "$base via DoH") { dohGet(url, headers) }
+                attempt(failures, base) { jsonBody(HttpSupport.get(url, headers, CONNECT_MS, READ_MS), accept) }
+                    ?: attempt(failures, "$base via DoH") { jsonBody(dohGet(url, headers), accept) }
             if (body != null) {
-                lastGood[sourceId] = base
+                lastGood[sourceId] = LastGood(base, System.currentTimeMillis())
                 return body
             }
         }
         throw IOException("$sourceId unreachable: ${failures.joinToString("; ")}")
+    }
+
+    /** A mirror answering a block page with HTTP 200 is not a working mirror: try the next one. */
+    private fun jsonBody(
+        body: String,
+        accept: String,
+    ): String {
+        if ("json" !in accept) return body
+        val root =
+            try {
+                HttpSupport.lenientJson.parseToJsonElement(body)
+            } catch (e: SerializationException) {
+                throw IOException("not JSON (${HttpSupport.redact(e.message)})", e)
+            }
+        if (root !is JsonObject && root !is JsonArray) throw IOException("not a JSON document")
+        return body
     }
 
     private suspend fun attempt(

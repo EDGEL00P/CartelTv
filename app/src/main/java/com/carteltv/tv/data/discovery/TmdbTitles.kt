@@ -1,5 +1,6 @@
 package com.carteltv.tv.data.discovery
 
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import java.util.Locale
@@ -18,12 +19,12 @@ object TmdbTitles {
 
     /** Null without a TMDB key, offline, or when TMDB has no entry for [imdbId]: callers keep the name they already have. */
     suspend fun forImdb(imdbId: String, series: Boolean): Title? {
-        val key = AppPreferences.tmdbKey.trim()
+        val key = AppPreferences.debrid.tmdbKey.trim()
         if (key.isBlank() || !imdbId.startsWith("tt")) return null
         val cacheKey = "$imdbId:$series"
         cache[cacheKey]?.let { return it }
         return withContext(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 val (url, headers) = DiscoveryFeeds.tmdbRequest(key, "find/$imdbId")
                 val joiner = if ('?' in url) '&' else '?'
                 val language = Locale.getDefault().toLanguageTag()
@@ -40,9 +41,9 @@ object TmdbTitles {
         val show = forImdb(imdbId, series = true)?.tmdbId ?: return emptyMap()
         val cacheKey = "$show:$season"
         seasonCache[cacheKey]?.let { return it }
-        val key = AppPreferences.tmdbKey.trim()
+        val key = AppPreferences.debrid.tmdbKey.trim()
         return withContext(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 val (url, headers) = DiscoveryFeeds.tmdbRequest(key, "tv/$show/season/$season")
                 val joiner = if ('?' in url) '&' else '?'
                 parseSeason(HttpSupport.get("$url${joiner}language=${Locale.getDefault().toLanguageTag()}", headers))
@@ -51,7 +52,7 @@ object TmdbTitles {
     }
 
     internal fun parseSeason(body: String): Map<Int, String> {
-        val root = runCatching { HttpSupport.lenientJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyMap()
+        val root = suspendRunCatching { HttpSupport.lenientJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyMap()
         val episodes = root["episodes"] as? JsonArray ?: return emptyMap()
         return episodes.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
@@ -62,7 +63,7 @@ object TmdbTitles {
     }
 
     internal fun parseFind(body: String, series: Boolean): Title? {
-        val root = runCatching { HttpSupport.lenientJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+        val root = suspendRunCatching { HttpSupport.lenientJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
         val hit = (root[if (series) "tv_results" else "movie_results"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
         fun text(key: String) = (hit[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
         val name = text(if (series) "name" else "title") ?: return null

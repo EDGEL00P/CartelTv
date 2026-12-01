@@ -10,10 +10,14 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.provider.Provider
 import com.carteltv.tv.engine.stability.SecretVault
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.carteltv.tv.system.DnsResumeReceiver
+import java.net.InetAddress
+import java.net.UnknownHostException
 
 /**
  * Network-wide ad blocking via Android's Private DNS (DNS-over-TLS). "Off" returns the setting to
@@ -48,8 +52,15 @@ class PrivateDnsController(private val context: Context) {
         get() = Settings.Global.getString(resolver, MODE) == "hostname" &&
             Settings.Global.getString(resolver, SPECIFIER) == hostname
 
+    /** Also ends a pause, so a pending resume cannot turn blocking back on afterwards. */
     fun turnOff() {
+        endPause()
         Settings.Global.putString(resolver, MODE, "opportunistic")
+    }
+
+    private fun endPause() {
+        context.getSystemService(AlarmManager::class.java).cancel(resumeIntent())
+        prefs.edit().remove("resumeAt").apply()
     }
 
     private val prefs get() = context.getSharedPreferences("dns", Context.MODE_PRIVATE)
@@ -70,7 +81,7 @@ class PrivateDnsController(private val context: Context) {
             Settings.Global.putString(resolver, SPECIFIER, hostname)
             Settings.Global.putString(resolver, MODE, "hostname")
         }
-        prefs.edit().remove("resumeAt").apply()
+        endPause()
     }
 
     /** The pause alarm does not survive a reboot; without this, DNS would stay off with nothing left to turn it back on. */
@@ -84,13 +95,13 @@ class PrivateDnsController(private val context: Context) {
         }
     }
 
-
     private fun resumeIntent(): PendingIntent = PendingIntent.getBroadcast(
         context, 1, Intent(context, DnsResumeReceiver::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
     suspend fun turnOnSafely(): Boolean {
+        endPause()
         Settings.Global.putString(resolver, SPECIFIER, hostname)
         Settings.Global.putString(resolver, MODE, "hostname")
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -102,10 +113,10 @@ class PrivateDnsController(private val context: Context) {
                 val lp = net?.let { cm.getLinkProperties(it) }
                 val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
                 if (validated && lp?.isPrivateDnsActive == true && lp.privateDnsServerName == hostname) {
-                    if (runCatching { java.net.InetAddress.getAllByName("api.trakt.tv").isNotEmpty() }.getOrDefault(false)) return true
+                    if (resolves("api.trakt.tv")) return true
                 }
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             turnOff()
             throw e
         }
@@ -113,10 +124,18 @@ class PrivateDnsController(private val context: Context) {
         return false
     }
 
+    private suspend fun resolves(host: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            InetAddress.getAllByName(host).isNotEmpty()
+        } catch (_: UnknownHostException) {
+            false
+        }
+    }
+
     // NextDNS profile stored via SecretVault for security
     private fun nextDnsProfile(): String {
-        val typed = AppPreferences.nextDnsProfileTyped
-        return if (typed.isNotBlank()) typed else AppPreferences.nextDnsProfileBuiltIn
+        val typed = AppPreferences.dns.nextDnsProfileTyped
+        return if (typed.isNotBlank()) typed else AppPreferences.dns.nextDnsProfileBuiltIn
     }
 
     private companion object {

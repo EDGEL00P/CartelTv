@@ -14,7 +14,7 @@ import com.carteltv.tv.engine.dolbyvision.DolbyVisionBridge
  *  - MaxCLL/MaxFALL come from the L6 block; CLLI is omitted when both are 0.
  *  - Display primaries are assumed BT.2020 + D65; the RPU does not carry them.
  *
- * [selfTest] round-trips the bytes. RPU parsing: quietvoid/libdovi (MIT).
+ * RPU parsing: quietvoid/libdovi (MIT).
  */
 internal object Hdr10SeiInjector {
 
@@ -146,26 +146,6 @@ internal object Hdr10SeiInjector {
         return out
     }
 
-    /**
-     * Insert [seiNals] as 4-byte-start-code NALs immediately before the first VCL
-     * NAL of an Annex-B sample. If [seiNals] is empty the input is returned
-     * unchanged.
-     */
-    fun injectAnnexB(sample: ByteArray, sampleLen: Int, seiNals: List<ByteArray>): ByteArray {
-        if (seiNals.isEmpty()) return sample.copyOf(sampleLen)
-        val insertAt = firstVclOffsetAnnexB(sample, sampleLen)
-        val extra = seiNals.sumOf { 4 + it.size }
-        val out = ByteArray(sampleLen + extra)
-        System.arraycopy(sample, 0, out, 0, insertAt)
-        var o = insertAt
-        for (nal in seiNals) {
-            out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; o += 4
-            System.arraycopy(nal, 0, out, o, nal.size); o += nal.size
-        }
-        System.arraycopy(sample, insertAt, out, o, sampleLen - insertAt)
-        return out
-    }
-
     // Offset at which to insert (start of the first VCL NAL's length prefix), or
     // sampleLen (append) if no VCL NAL is found.
     private fun firstVclOffsetLengthDelimited(sample: ByteArray, sampleLen: Int, nlf: Int): Int {
@@ -174,26 +154,9 @@ internal object Hdr10SeiInjector {
             val nalSize = readLengthField(sample, pos, nlf)
             val nalStart = pos + nlf
             if (nalSize <= 0 || nalStart + nalSize > sampleLen) break
-            val nalType = (sample[nalStart].toInt() ushr 1) and 0x3F
+            val nalType = hevcNalType(sample, nalStart)
             if (nalType <= VCL_NAL_MAX_TYPE) return pos
             pos = nalStart + nalSize
-        }
-        return sampleLen
-    }
-
-    // Offset of the start code of the first VCL NAL, or sampleLen if none.
-    private fun firstVclOffsetAnnexB(sample: ByteArray, sampleLen: Int): Int {
-        var scan = 0
-        while (scan < sampleLen) {
-            val sc = findStartCode(sample, scan, sampleLen)
-            if (sc < 0) break
-            val scLen = startCodeLength(sample, sc, sampleLen)
-            val nalBegin = sc + scLen
-            if (nalBegin < sampleLen) {
-                val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
-                if (nalType <= VCL_NAL_MAX_TYPE) return sc
-            }
-            scan = nalBegin
         }
         return sampleLen
     }
@@ -234,44 +197,11 @@ internal object Hdr10SeiInjector {
 
     private fun isHdr10StaticSeiNal(sample: ByteArray, nalOffset: Int, nalSize: Int): Boolean {
         if (nalSize < 3) return false
-        val nalType = (sample[nalOffset].toInt() ushr 1) and 0x3F
+        val nalType = hevcNalType(sample, nalOffset)
         if (nalType != 39) return false
         return seiHasPayloadType(sample, nalOffset, nalSize, SEI_TYPE_MDCV, SEI_TYPE_CLLI)
     }
 
-    /**
-     * Whether the prefix-SEI NAL at [offset] carries a message of type [first] or [second]. One NAL can hold several
-     * messages (x265 writes mastering display and content light level back to back), so the first payload type alone
-     * is not an answer. Payload sizes count RBSP bytes, so the walk steps over emulation-prevention bytes.
-     */
-    private fun seiHasPayloadType(d: ByteArray, offset: Int, size: Int, first: Int, second: Int): Boolean {
-        val end = offset + size
-        var i = offset + 2
-        fun skipEmulationPrevention() {
-            while (i < end && d[i] == 3.toByte() && d[i - 1] == 0.toByte() && d[i - 2] == 0.toByte()) i++
-        }
-        fun take(): Int {
-            skipEmulationPrevention()
-            if (i >= end) return -1
-            return d[i++].toInt() and 0xFF
-        }
-        while (true) {
-            skipEmulationPrevention()
-            // End of the RBSP, or its trailing bits.
-            if (i >= end || (i == end - 1 && d[i] == 0x80.toByte())) return false
-            var type = 0
-            var b: Int
-            do { b = take(); if (b < 0) return false; type += b } while (b == 0xFF)
-            var payloadBytes = 0L
-            do { b = take(); if (b < 0) return false; payloadBytes += b } while (b == 0xFF)
-            if (type == first || type == second) return true
-            var left = payloadBytes
-            while (left-- > 0L) { skipEmulationPrevention(); if (i >= end) return false; i++ }
-        }
-    }
-
-    // Low-level byte helpers, kept self-contained so this file is independently
-    // testable; deliberately not sharing HevcDolbyVisionRpuRemover's private helpers.
     private fun putU16(a: ByteArray, off: Int, v: Int): Int {
         a[off] = ((v ushr 8) and 0xFF).toByte()
         a[off + 1] = (v and 0xFF).toByte()
@@ -286,156 +216,8 @@ internal object Hdr10SeiInjector {
         return off + 4
     }
 
-    private fun readLengthField(a: ByteArray, off: Int, len: Int): Int {
-        var v = 0
-        for (k in 0 until len) v = (v shl 8) or (a[off + k].toInt() and 0xFF)
-        return v
-    }
-
     private fun putLengthField(a: ByteArray, off: Int, v: Int, len: Int): Int {
         for (k in 0 until len) a[off + k] = ((v ushr (8 * (len - 1 - k))) and 0xFF).toByte()
         return off + len
     }
-
-    // Returns the offset of the next Annex-B start code (00 00 01 or 00 00 00 01)
-    // at or after [from], or -1.
-    private fun findStartCode(a: ByteArray, from: Int, end: Int): Int {
-        var i = from
-        while (i + 2 < end) {
-            if (a[i].toInt() == 0 && a[i + 1].toInt() == 0) {
-                if (a[i + 2].toInt() == 1) return i
-                if (i + 3 < end && a[i + 2].toInt() == 0 && a[i + 3].toInt() == 1) return i
-            }
-            i++
-        }
-        return -1
-    }
-
-    private fun startCodeLength(a: ByteArray, at: Int, end: Int): Int =
-        if (at + 3 < end && a[at + 2].toInt() == 0 && a[at + 3].toInt() == 1) 4 else 3
-
-    // Self-test (build -> parse round trip + injection ordering). Logs and
-    // returns pass/fail; called from DolbyVisionBridge's startup self-test.
-    private data class ParsedSei(val type: Int, val payload: ByteArray)
-
-    private fun parseSeiNal(nal: ByteArray): ParsedSei? {
-        if (nal.size < 4) return null
-        val rbsp = unescapeRbsp(nal, 2)
-        if (rbsp.size < 3) return null
-        val type = rbsp[0].toInt() and 0xFF
-        val size = rbsp[1].toInt() and 0xFF
-        if (2 + size > rbsp.size) return null
-        return ParsedSei(type, rbsp.copyOfRange(2, 2 + size))
-    }
-
-    private fun unescapeRbsp(nal: ByteArray, from: Int): ByteArray {
-        val out = ArrayList<Byte>(nal.size)
-        var zeros = 0
-        var i = from
-        while (i < nal.size) {
-            val v = nal[i].toInt() and 0xFF
-            if (zeros >= 2 && v == 0x03 && i + 1 < nal.size && (nal[i + 1].toInt() and 0xFF) <= 0x03) {
-                zeros = 0; i++; continue
-            }
-            out.add(nal[i])
-            zeros = if (v == 0x00) zeros + 1 else 0
-            i++
-        }
-        return out.toByteArray()
-    }
-
-    private fun readU16(a: ByteArray, off: Int): Int =
-        ((a[off].toInt() and 0xFF) shl 8) or (a[off + 1].toInt() and 0xFF)
-
-    private fun readU32(a: ByteArray, off: Int): Long =
-        ((a[off].toLong() and 0xFF) shl 24) or ((a[off + 1].toLong() and 0xFF) shl 16) or
-            ((a[off + 2].toLong() and 0xFF) shl 8) or (a[off + 3].toLong() and 0xFF)
-
-    fun selfTest(): String {
-        // MDCV round trip (~0.005 and ~1000 nits from representative PQ codes).
-        val mdcv = buildMdcvSeiNal(sourceMinPq = 62, sourceMaxPq = 3079)
-        val pm = parseSeiNal(mdcv) ?: return "FAIL:mdcv-parse"
-        if (pm.type != SEI_TYPE_MDCV || pm.payload.size != 24) return "FAIL:mdcv-header"
-        if (readU16(pm.payload, 0) != PRIM_G_X || readU16(pm.payload, 14) != WHITE_Y) return "FAIL:mdcv-primaries"
-        val maxLum = readU32(pm.payload, 16)
-        if (maxLum < 9_000_000L || maxLum > 11_000_000L) return "FAIL:mdcv-luminance($maxLum)"
-
-        // CLLI round trip + zero-suppression.
-        val clli = buildClliSeiNal(617, 496) ?: return "FAIL:clli-null"
-        val pc = parseSeiNal(clli) ?: return "FAIL:clli-parse"
-        if (pc.type != SEI_TYPE_CLLI) return "FAIL:clli-type"
-        if (readU16(pc.payload, 0) != 617 || readU16(pc.payload, 2) != 496) return "FAIL:clli-values"
-        if (buildClliSeiNal(0, 0) != null) return "FAIL:clli-zero-not-suppressed"
-
-        // Emulation-prevention round trip: a payload forcing 00 00 00 must survive.
-        val forced = wrapSeiNal(5, byteArrayOf(0, 0, 0, 1, 2))
-        val pf = parseSeiNal(forced) ?: return "FAIL:escape-parse"
-        if (!pf.payload.contentEquals(byteArrayOf(0, 0, 0, 1, 2))) return "FAIL:escape-roundtrip"
-
-        // Injection ordering (length-delimited): SPS(33) + slice(1) -> SEI before slice.
-        val ld = syntheticLd()
-        val injLd = injectLengthDelimited(ld, ld.size, 4, listOf(mdcv))
-        if (nalTypeSequenceLd(injLd, 4) != listOf(33, 39, 1)) return "FAIL:inject-ld-order"
-        if (!hasHdr10StaticSei(injLd, injLd.size, annexB = false, nalLengthFieldLength = 4)) return "FAIL:detect-ld"
-
-        // Injection ordering (Annex-B): SPS(33) + slice(1) -> SEI before slice.
-        val ab = syntheticAnnexB()
-        val injAb = injectAnnexB(ab, ab.size, listOf(mdcv))
-        if (nalTypeSequenceAnnexB(injAb, injAb.size) != listOf(33, 39, 1)) return "FAIL:inject-annexb-order"
-        if (!hasHdr10StaticSei(injAb, injAb.size, annexB = true, nalLengthFieldLength = 4)) return "FAIL:detect-annexb"
-
-        return "PASS"
-    }
-
-    private fun spsNal() = byteArrayOf((33 shl 1).toByte(), 0x01, 0x11, 0x22)
-    private fun sliceNal() = byteArrayOf((1 shl 1).toByte(), 0x01, 0x33, 0x44, 0x55)
-
-    private fun syntheticLd(): ByteArray {
-        val sps = spsNal(); val slice = sliceNal()
-        val out = ByteArray(4 + sps.size + 4 + slice.size)
-        var o = putLengthField(out, 0, sps.size, 4)
-        System.arraycopy(sps, 0, out, o, sps.size); o += sps.size
-        o = putLengthField(out, o, slice.size, 4)
-        System.arraycopy(slice, 0, out, o, slice.size)
-        return out
-    }
-
-    private fun syntheticAnnexB(): ByteArray {
-        val sps = spsNal(); val slice = sliceNal()
-        val out = ByteArray(4 + sps.size + 4 + slice.size)
-        var o = 0
-        out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; o += 4
-        System.arraycopy(sps, 0, out, o, sps.size); o += sps.size
-        out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; o += 4
-        System.arraycopy(slice, 0, out, o, slice.size)
-        return out
-    }
-
-    private fun nalTypeSequenceLd(a: ByteArray, nlf: Int): List<Int> {
-        val types = ArrayList<Int>()
-        var pos = 0
-        while (pos + nlf <= a.size) {
-            val nalSize = readLengthField(a, pos, nlf)
-            val nalStart = pos + nlf
-            if (nalSize <= 0 || nalStart + nalSize > a.size) break
-            types += (a[nalStart].toInt() ushr 1) and 0x3F
-            pos = nalStart + nalSize
-        }
-        return types
-    }
-
-    private fun nalTypeSequenceAnnexB(a: ByteArray, len: Int): List<Int> {
-        val types = ArrayList<Int>()
-        var scan = 0
-        while (scan < len) {
-            val sc = findStartCode(a, scan, len)
-            if (sc < 0) break
-            val scLen = startCodeLength(a, sc, len)
-            val nalBegin = sc + scLen
-            if (nalBegin < len) types += (a[nalBegin].toInt() ushr 1) and 0x3F
-            scan = findStartCode(a, nalBegin + 2, len).let { if (it < 0) len else it }
-        }
-        return types
-    }
 }
-

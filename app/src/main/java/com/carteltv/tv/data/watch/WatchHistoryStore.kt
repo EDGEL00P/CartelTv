@@ -36,7 +36,6 @@ object WatchHistoryStore {
         val match: Match? = null,
     )
 
-    private const val PREFS = "carteltv_history"
     private const val KEY = "entries"
     private const val MAX_ENTRIES = 40
     private const val MAX_AGE_MS = 60L * 24 * 3600 * 1000
@@ -60,8 +59,12 @@ object WatchHistoryStore {
         val list = load(context).toMutableList()
         val old = list.firstOrNull { it.id == id }
         val artRef = old?.art ?: art?.let { saveArt(context, id, it) } ?: artUrl
+        // A zero sample for a title already held at the same runtime is a player with no position to give, not a
+        // restart from the beginning: keeping the known offset stops the resume point being overwritten with 0.
+        val keepPosition =
+            if (positionMs == 0L && old != null && old.durationMs == durationMs && old.positionMs > 0L) old.positionMs else positionMs
         list.removeAll { it.id == id }
-        list.add(0, Entry(id, pkg, title, subtitle, positionMs, durationMs, System.currentTimeMillis(), artRef,
+        list.add(0, Entry(id, pkg, title, subtitle, keepPosition, durationMs, System.currentTimeMillis(), artRef,
             checked = old?.checked ?: false, match = old?.match))
         store(context, list)
         changed()

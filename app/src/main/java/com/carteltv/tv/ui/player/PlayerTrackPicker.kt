@@ -1,4 +1,5 @@
 package com.carteltv.tv.ui.player
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,11 +22,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -35,13 +36,14 @@ import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusScaleState
+import java.util.Locale
 
 /**
  * The audio or subtitle tracks of what is playing. With [timing], the panel offers a row that swaps
@@ -55,6 +57,9 @@ internal fun TrackPickerOverlay(
     onDismiss: () -> Unit,
     timing: PlayerTiming? = null,
     online: PlayerOnlineSubtitles? = null,
+    onUserSelection: () -> Unit = {},
+    /** Told what the viewer picked, for a host that keeps the choice for the rest of the series. */
+    onRemember: (TrackRow) -> Unit = {},
 ) {
     var adjusting by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
@@ -79,7 +84,7 @@ internal fun TrackPickerOverlay(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    val pickerCtx = androidx.compose.ui.platform.LocalContext.current
+    val pickerCtx = LocalContext.current
     val options = remember(currentTracks, trackType) { getTrackList(pickerCtx, currentTracks, trackType, pickerCtx::getString) }
     val focusIdx = options.indexOfFirst { it.isSelected }.coerceAtLeast(0)
     val available = options.count { !it.isOff }
@@ -88,9 +93,7 @@ internal fun TrackPickerOverlay(
             recommendedRow(
                 options,
                 trackType,
-                java.util.Locale
-                    .getDefault()
-                    .language,
+                Locale.getDefault().language,
             )
         }
     val search = online?.takeIf { trackType == TrackType.SUBTITLE && it.offered }
@@ -112,11 +115,14 @@ internal fun TrackPickerOverlay(
                 .trapFocus()
                 .widthIn(max = 620.dp)
                 .fillMaxHeight(0.8f)
-                .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true)
+                .playerPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                 .padding(ThemeSpec.Space.lg),
         ) {
             if (finding && search != null) {
-                OnlineSubtitleList(search, player, onDismiss)
+                OnlineSubtitleList(search, player) {
+                    onUserSelection()
+                    onDismiss()
+                }
             } else {
                 TrackList(
                     trackType = trackType,
@@ -127,6 +133,8 @@ internal fun TrackPickerOverlay(
                     onPicked = { track ->
                         if (trackType == TrackType.SUBTITLE) online?.chosen(currentTracks, track)
                         selectTrack(player, trackType, track)
+                        onRemember(track)
+                        onUserSelection()
                         onDismiss()
                     },
                 )
@@ -246,7 +254,6 @@ internal fun PickerHeader(
                 fontWeight = FontWeight.Bold,
                 fontFamily = ThemeSpec.Font.mono,
                 color = PlayerChrome.inkDim,
-                modifier = Modifier.playerWell(false, CircleShape).padding(horizontal = ThemeSpec.Space.md, vertical = 3.dp),
                 maxLines = 1,
             )
         }
@@ -283,8 +290,11 @@ internal fun PickerActionRow(
             .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
             .clip(shape)
             .background(if (focused) PlayerChrome.focusFill else PlayerChrome.well)
-            .border(1.dp, if (focused) PlayerChrome.focusFill else PlayerChrome.hairline, shape)
-            .clickableNoIndication(interaction) { onClick() }
+            .border(
+                if (focused) ThemeSpec.Focus.ringWidth else ThemeSpec.Focus.idleWidth,
+                if (focused) PlayerChrome.focusFill else PlayerChrome.hairline,
+                shape,
+            ).clickableTv(interaction) { onClick() }
             .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
@@ -347,7 +357,7 @@ internal fun TrackRowItem(
                     PlayerChrome.well
                 },
             ).border(
-                1.dp,
+                if (focused) ThemeSpec.Focus.ringWidth else ThemeSpec.Focus.idleWidth,
                 if (focused) {
                     PlayerChrome.focusFill
                 } else if (track.isSelected) {
@@ -357,7 +367,7 @@ internal fun TrackRowItem(
                 },
                 shape,
             ).then(if (focusHere) Modifier.focusRequester(focus) else Modifier)
-            .clickableNoIndication(interaction) { onClick() }
+            .clickableTv(interaction) { onClick() }
             .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
@@ -367,7 +377,12 @@ internal fun TrackRowItem(
                 // Radio selection: a filled dot in the ring instead of a glyph.
                 Box(Modifier.size(12.dp).clip(CircleShape).background(if (focused) content else ThemeSemantics.accent))
             } else {
-                Box(Modifier.size(12.dp).border(2.dp, if (focused) content.copy(alpha = 0.6f) else PlayerChrome.inkDim, CircleShape))
+                Box(
+                    Modifier
+                        .size(
+                            12.dp,
+                        ).border(ThemeSpec.Focus.ringWidth, if (focused) content.copy(alpha = 0.6f) else PlayerChrome.inkDim, CircleShape),
+                )
             }
         }
         Column(Modifier.weight(1f)) {
@@ -493,4 +508,3 @@ internal fun selectTrack(
             .setOverrideForType(override)
             .build()
 }
-

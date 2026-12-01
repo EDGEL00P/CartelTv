@@ -1,9 +1,15 @@
 package com.carteltv.tv.engine.dolbyvision
 
 import androidx.media3.common.util.UnstableApi
+import com.carteltv.tv.engine.hdr.findStartCode
+import com.carteltv.tv.engine.hdr.hevcLayerId
+import com.carteltv.tv.engine.hdr.hevcNalType
+import com.carteltv.tv.engine.hdr.readLengthField
+import com.carteltv.tv.engine.hdr.seiHasPayloadType
+import com.carteltv.tv.engine.hdr.startCodeLength
 import java.io.ByteArrayOutputStream
 
-internal class ExposedByteArrayOutputStream(size: Int) : java.io.ByteArrayOutputStream(size) {
+internal class ExposedByteArrayOutputStream(size: Int) : ByteArrayOutputStream(size) {
     fun backingArray(): ByteArray = buf
 }
 
@@ -33,21 +39,11 @@ internal object HevcDolbyVisionRpuRemover {
         var pos = 0
         var changed = false
         while (pos + nalLengthFieldLength <= sampleLen) {
-            var nalSize = 0
-            for (i in 0 until nalLengthFieldLength) {
-                nalSize = (nalSize shl 8) or (sample[pos + i].toInt() and 0xFF)
-            }
+            val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
             val nalStart = pos + nalLengthFieldLength
             if (nalSize <= 0 || nalStart + nalSize > sampleLen) return false
-            val nalHeader = sample[nalStart].toInt()
-            val nalType = (nalHeader ushr 1) and 0x3F
-            val layerId =
-                if (nalStart + 1 < sampleLen) {
-                    ((nalHeader and 0x01) shl 5) or
-                            ((sample[nalStart + 1].toInt() and 0xF8) ushr 3)
-                } else {
-                    0
-                }
+            val nalType = hevcNalType(sample, nalStart)
+            val layerId = hevcLayerId(sample, nalStart, sampleLen)
             val isRpu = nalType == NAL_TYPE_DV_RPU
             val isEnhancementLayer =
                 layerId > 0 || nalType == NAL_TYPE_DV_EL
@@ -63,18 +59,6 @@ internal object HevcDolbyVisionRpuRemover {
             pos = nalStart + nalSize
         }
         return changed
-    }
-
-    private fun readLengthField(
-        data: ByteArray,
-        offset: Int,
-        lengthBytes: Int
-    ): Int {
-        var value = 0
-        for (i in 0 until lengthBytes) {
-            value = (value shl 8) or (data[offset + i].toInt() and 0xFF)
-        }
-        return value
     }
 
     private const val NAL_TYPE_PREFIX_SEI = 39
@@ -102,7 +86,7 @@ internal object HevcDolbyVisionRpuRemover {
             val nalSize = readLengthField(sample, offset, nalUnitLengthFieldLength)
             offset += nalUnitLengthFieldLength
             if (nalSize <= 0 || offset + nalSize > sampleLength) break
-            val nalType = (sample[offset].toInt() ushr 1) and 0x3F
+            val nalType = hevcNalType(sample, offset)
             if (nalType == NAL_TYPE_PREFIX_SEI && nalSize >= 3 &&
                 seiHasPayloadType(sample, offset, nalSize, SEI_PAYLOAD_TYPE_MASTERING_DISPLAY, SEI_PAYLOAD_TYPE_CONTENT_LIGHT_LEVEL)
             ) {
@@ -111,37 +95,6 @@ internal object HevcDolbyVisionRpuRemover {
             offset += nalSize
         }
         return found
-    }
-
-    /**
-     * Whether the prefix-SEI NAL at [offset] carries a message of type [first] or [second]. One NAL can hold several
-     * messages (x265 writes mastering display and content light level back to back), so the first payload type alone
-     * is not an answer. Payload sizes count RBSP bytes, so the walk steps over emulation-prevention bytes.
-     */
-    private fun seiHasPayloadType(d: ByteArray, offset: Int, size: Int, first: Int, second: Int): Boolean {
-        val end = offset + size
-        var i = offset + 2
-        fun skipEmulationPrevention() {
-            while (i < end && d[i] == 3.toByte() && d[i - 1] == 0.toByte() && d[i - 2] == 0.toByte()) i++
-        }
-        fun take(): Int {
-            skipEmulationPrevention()
-            if (i >= end) return -1
-            return d[i++].toInt() and 0xFF
-        }
-        while (true) {
-            skipEmulationPrevention()
-            // End of the RBSP, or its trailing bits.
-            if (i >= end || (i == end - 1 && d[i] == 0x80.toByte())) return false
-            var type = 0
-            var b: Int
-            do { b = take(); if (b < 0) return false; type += b } while (b == 0xFF)
-            var payloadBytes = 0L
-            do { b = take(); if (b < 0) return false; payloadBytes += b } while (b == 0xFF)
-            if (type == first || type == second) return true
-            var left = payloadBytes
-            while (left-- > 0L) { skipEmulationPrevention(); if (i >= end) return false; i++ }
-        }
     }
 
     /**
@@ -162,7 +115,7 @@ internal object HevcDolbyVisionRpuRemover {
             val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
             val nalStart = pos + nalLengthFieldLength
             if (nalSize <= 0 || nalStart + nalSize > sampleLen) return null
-            val nalType = (sample[nalStart].toInt() ushr 1) and 0x3F
+            val nalType = hevcNalType(sample, nalStart)
             if (nalType == NAL_TYPE_DV_RPU) return nalStart to nalSize
             pos = nalStart + nalSize
         }
@@ -188,7 +141,7 @@ internal object HevcDolbyVisionRpuRemover {
             val nalSize = readLengthField(sample, pos, nalLengthFieldLength)
             val nalStart = pos + nalLengthFieldLength
             if (nalSize <= 0 || nalStart + nalSize > sampleLen) break
-            types += (sample[nalStart].toInt() ushr 1) and 0x3F
+            types += hevcNalType(sample, nalStart)
             pos = nalStart + nalSize
         }
         return types
@@ -212,7 +165,7 @@ internal object HevcDolbyVisionRpuRemover {
             val nextStartCode = findStartCode(sample, nalBegin + 2, sampleLen)
             val nalEnd = if (nextStartCode < 0) sampleLen else nextStartCode
             if (nalBegin < nalEnd) {
-                val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
+                val nalType = hevcNalType(sample, nalBegin)
                 if (nalType == NAL_TYPE_DV_RPU) return nalBegin to (nalEnd - nalBegin)
             }
             scan = nalEnd
@@ -262,14 +215,8 @@ internal object HevcDolbyVisionRpuRemover {
             if (startCode > scan) out.write(sample, scan, startCode - scan)
 
             if (nalBegin < nalEnd) {
-                val nalType = (sample[nalBegin].toInt() ushr 1) and 0x3F
-                val layerId =
-                    if (nalBegin + 1 < nalEnd) {
-                        ((sample[nalBegin].toInt() and 0x01) shl 5) or
-                                ((sample[nalBegin + 1].toInt() ushr 3) and 0x1F)
-                    } else {
-                        0
-                    }
+                val nalType = hevcNalType(sample, nalBegin)
+                val layerId = hevcLayerId(sample, nalBegin, nalEnd)
 
                 if (
                     nalType == NAL_TYPE_DV_RPU ||
@@ -296,26 +243,4 @@ internal object HevcDolbyVisionRpuRemover {
         val changed = stripRpuAnnexB(sample, sampleLen, out)
         return if (changed) out.toByteArray() else null
     }
-
-    private fun findStartCode(data: ByteArray, from: Int, limit: Int): Int {
-        var i = from
-        while (i + 2 < limit) {
-            if (data[i].toInt() == 0 && data[i + 1].toInt() == 0) {
-                if (data[i + 2].toInt() == 1) return i
-                if (i + 3 < limit && data[i + 2].toInt() == 0 && data[i + 3].toInt() == 1) return i
-            }
-            i++
-        }
-        return -1
-    }
-
-    private fun startCodeLength(data: ByteArray, offset: Int, limit: Int): Int {
-        return if (offset + 3 < limit &&
-            data[offset].toInt() == 0 &&
-            data[offset + 1].toInt() == 0 &&
-            data[offset + 2].toInt() == 0 &&
-            data[offset + 3].toInt() == 1
-        ) 4 else 3
-    }
 }
-

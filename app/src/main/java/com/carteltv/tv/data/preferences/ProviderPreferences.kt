@@ -1,6 +1,7 @@
 package com.carteltv.tv.data.preferences
 
 import android.content.SharedPreferences
+import android.util.Log
 import com.carteltv.tv.data.provider.Provider
 import com.carteltv.tv.data.provider.ProviderEdit
 import com.carteltv.tv.data.provider.ProviderHealth
@@ -14,7 +15,6 @@ import kotlinx.serialization.json.Json
 /**
  * Provider session preferences: saved providers, active provider, credentials, group config.
  *
- * Extracted from [AppPreferences] to give provider state its own responsibility (SRP).
  * All reads are memoized; writes go straight to SharedPreferences.
  */
 class ProviderPreferences(
@@ -41,7 +41,7 @@ class ProviderPreferences(
                 if (raw == provRaw) return provList
                 val parsed =
                     runCatching {
-                        json.decodeFromString<List<Provider>>(SecretVault.decrypt(raw) ?: raw)
+                        json.decodeFromString<List<Provider>>(SecretVault.decrypt(raw, "providers") ?: raw)
                     }.getOrDefault(emptyList())
                 provList = parsed
                 provRaw = raw
@@ -50,10 +50,12 @@ class ProviderPreferences(
         }
         val legacy =
             sp.getString("creds", null)?.let {
-                runCatching { json.decodeFromString<Credentials>(SecretVault.decrypt(it) ?: it) }.getOrNull()
+                runCatching { json.decodeFromString<Credentials>(SecretVault.decrypt(it, "creds") ?: it) }.getOrNull()
             } ?: return emptyList()
         val migrated = listOf(Provider.of(legacy))
-        saveProviders(migrated)
+        // Drop the old login only once the new list reached the disk. A failed re-encrypt (keystore unavailable)
+        // leaves `creds` in place so the next read tries again, instead of the login vanishing for good.
+        if (!saveProviders(migrated)) return migrated
         sp
             .edit()
             .putString("active_provider", migrated[0].id)
@@ -62,13 +64,15 @@ class ProviderPreferences(
         return migrated
     }
 
-    internal fun saveProviders(list: List<Provider>) {
-        val encrypted = SecretVault.encrypt(json.encodeToString(list))
+    /** Writes the list encrypted; false when the vault could not seal it, so callers keep whatever they migrated from. */
+    internal fun saveProviders(list: List<Provider>): Boolean {
+        val encrypted = SecretVault.encrypt(json.encodeToString(list), "providers")
         if (encrypted == null) {
-            android.util.Log.e("ProviderPreferences", "saveProviders: encryption failed; providers NOT saved to avoid data loss")
-            return
+            Log.e("ProviderPreferences", "saveProviders: encryption failed; providers NOT saved to avoid data loss")
+            return false
         }
         sp.edit().putString("providers", encrypted).apply()
+        return true
     }
 
     /** Moves a provider one place up (-1) or down (+1); the list order is the failover priority. */
@@ -99,13 +103,13 @@ class ProviderPreferences(
         val all = channelGroupConfigs().toMutableMap()
         if (config.isDefault) all.remove(id) else all[id] = config
         val jsonStr = json.encodeToString(all)
-        val encrypted = SecretVault.encrypt(jsonStr) ?: jsonStr
+        val encrypted = SecretVault.encrypt(jsonStr, "group_cfg") ?: jsonStr
         sp.edit().putString("group_cfg", encrypted).apply()
     }
 
     private fun channelGroupConfigs(): Map<String, ChannelGroupConfig> {
         val raw = sp.getString("group_cfg", null) ?: return emptyMap()
-        val decrypted = SecretVault.decrypt(raw) ?: raw // backward compat: unencrypted fallback
+        val decrypted = SecretVault.decrypt(raw, "group_cfg") ?: raw // backward compat: unencrypted fallback
         if (decrypted == groupRaw) return groupMap
         synchronized(memoLock) {
             if (decrypted == groupRaw) return groupMap
@@ -122,16 +126,15 @@ class ProviderPreferences(
     fun provider(id: String): Provider? = providers().firstOrNull { it.id == id }
 
     /**
-     * Providers flagged for the deeper live rebuffer cushion, keyed by provider id. A provider with
-     * uneven throughput (bursty progressive-TS that re-stalls at the lighter 3 s resume) opts in here;
-     * everyone else keeps the fast 3 s. Backed by a plain string set — no encryption needed, it is not
-     * a secret and holds only provider ids.
+     * Providers flagged for the deeper live buffer cushion, keyed by provider id. A provider whose
+     * silences outlast the standard live reserve opts in here. Backed by a plain string set — no
+     * encryption needed, it is not a secret and holds only provider ids.
      */
-    fun deepBufferProviders(): Set<String> = sp.getStringSet("deep_buffer_providers", emptySet())?.toSet() ?: emptySet()
+    private fun deepBufferProviders(): Set<String> = sp.getStringSet("deep_buffer_providers", emptySet())?.toSet() ?: emptySet()
 
-    fun deepBufferProvider(id: String): Boolean = id in deepBufferProviders()
+    private fun deepBufferProvider(id: String): Boolean = id in deepBufferProviders()
 
-    fun setDeepBufferProvider(
+    private fun setDeepBufferProvider(
         id: String,
         on: Boolean,
     ) {
@@ -139,6 +142,13 @@ class ProviderPreferences(
         if (on) all.add(id) else all.remove(id)
         sp.edit().putStringSet("deep_buffer_providers", all).apply()
     }
+
+    /** The active provider's deep-buffer flag: a 15 s min / 60 s max live buffer when on. */
+    var deepBufferActive: Boolean
+        get() = activeProvider()?.let { deepBufferProvider(it.id) } ?: false
+        set(v) {
+            activeProvider()?.let { setDeepBufferProvider(it.id, v) }
+        }
 
     /** Persists what the server last said about one provider's account (status, expiry, connections). */
     fun setProviderHealth(
@@ -196,10 +206,6 @@ class ProviderPreferences(
         activeProviderId = saved.id
     }
 
-    fun clearCredentials() {
-        activeProvider()?.let { removeProvider(it.id) }
-    }
-
     /** The active provider's login, or null when none is set. */
     val credentials: Credentials?
         get() = activeProvider()?.let { Credentials(it.host, it.user, it.pass) }
@@ -207,6 +213,16 @@ class ProviderPreferences(
     var providerFailover: Boolean
         get() = sp.getBoolean("provider_failover", false)
         set(v) = sp.edit().putBoolean("provider_failover", v).apply()
+
+    /** Privacy: show "Provider N" instead of names, hosts and logins. List stays; identity is hidden. */
+    var hideProviderNames: Boolean
+        get() = sp.getBoolean("hide_provider_names", false)
+        set(v) = sp.edit().putBoolean("hide_provider_names", v).apply()
+
+    fun displayName(
+        p: Provider,
+        index: Int,
+    ): String = if (hideProviderNames) "Provider ${index + 1}" else p.name
 }
 
 /** Provider login credentials. */

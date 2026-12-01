@@ -1,10 +1,12 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.data.youtube
 
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -95,7 +97,7 @@ class YouTubeDataSource private constructor(
         throw lastError ?: HttpDataSource.HttpDataSourceException(
             "Unable to open YouTube stream",
             spec,
-            androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             HttpDataSource.HttpDataSourceException.TYPE_OPEN,
         )
     }

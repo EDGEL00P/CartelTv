@@ -1,6 +1,6 @@
 package com.carteltv.tv.ui.settings
 import com.carteltv.tv.R
-import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.companion.SigninRelay
 import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.trakt.TraktClient
 import com.carteltv.tv.data.trakt.TraktHttpException
@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
-enum class PairStage { NEED_CLIENT_ID, REQUESTING, AWAITING_CODE, LINKED }
+enum class PairStage { REQUESTING, AWAITING_CODE, LINKED, FAILED }
 
 data class PairState(
     val stage: PairStage,
@@ -19,83 +19,94 @@ data class PairState(
     val error: String? = null,
 )
 
-/** What the pairing flow needs from Trakt; production binds [TraktAccountPort], tests bind a fake. */
-interface TraktPairingPort {
-    suspend fun begin(): TraktClient.DeviceCode
-    suspend fun poll(device: TraktClient.DeviceCode): TraktClient.Tokens?
-    /** Persists the tokens and returns the linked account name, if known. */
-    suspend fun complete(tokens: TraktClient.Tokens): String?
-}
-
-object TraktAccountPort : TraktPairingPort {
-    private fun client() = TraktClient(AppPreferences.traktClientId, clientSecret = AppPreferences.traktClientSecret)
-
-    override suspend fun begin() = client().beginPairing()
-    override suspend fun poll(device: TraktClient.DeviceCode) = client().pollToken(device)
-    override suspend fun complete(tokens: TraktClient.Tokens): String? {
-        TraktAuth.completePairing(tokens)
-        TraktAuth.refreshAccount()
-        return TraktAuth.userName
-    }
-}
-
 /** Device-code pairing state machine, free of Compose so the UI only renders [state]. */
 class TraktPairing(
     initial: PairState,
-    private val port: TraktPairingPort,
     private val text: (Int) -> String,
-    private val now: () -> Long = System::currentTimeMillis,
-    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val _state = MutableStateFlow(initial)
     val state: StateFlow<PairState> = _state
 
-    private fun pollFailure(code: Int) = when (code) {
-        410 -> text(R.string.settings_the_code_has_expired_start_again)
-        418 -> text(R.string.settings_trakt_access_was_denied_start_again)
-        409 -> text(R.string.settings_that_code_was_already_used_start)
-        else -> text(R.string.settings_trakt_did_not_recognise_the_code)
+    private val trakt = TraktClient()
+
+    /** Persists the tokens and returns the linked account name, if known. */
+    private suspend fun complete(tokens: TraktClient.Tokens): String? {
+        TraktAuth.completePairing(tokens)
+        TraktAuth.refreshAccount()
+        return TraktAuth.userName
     }
 
-    fun authorize() = _state.update { it.copy(stage = PairStage.REQUESTING, error = null) }
+    private fun pollFailure(code: Int) =
+        when (code) {
+            410 -> text(R.string.settings_the_code_has_expired_start_again)
+            418 -> text(R.string.settings_trakt_access_was_denied_start_again)
+            409 -> text(R.string.settings_that_code_was_already_used_start)
+            else -> text(R.string.settings_trakt_did_not_recognise_the_code)
+        }
 
-    fun cancel(hasToken: Boolean) = _state.update {
-        it.copy(stage = if (hasToken) PairStage.LINKED else PairStage.NEED_CLIENT_ID)
+    /** A failed code is dead: it leaves the screen with the reason, and [authorize] asks for a new one. */
+    private fun fail(reason: String) {
+        SigninRelay.failed("Trakt")
+        _state.update { it.copy(stage = PairStage.FAILED, device = null, error = reason) }
     }
+
+    fun authorize() = _state.update { it.copy(stage = PairStage.REQUESTING, device = null, error = null) }
 
     suspend fun request() {
         try {
-            val device = port.begin()
+            val device = trakt.beginPairing()
+            SigninRelay.awaiting("Trakt", device.userCode, device.verificationUrl, System.currentTimeMillis() + device.expiresIn * 1000L)
             _state.update { it.copy(device = device, stage = PairStage.AWAITING_CODE) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(error = e.message, stage = PairStage.NEED_CLIENT_ID) }
+            fail(text(R.string.trakt_could_not_start))
         }
     }
 
     suspend fun awaitConfirmation() {
-        val device = _state.value.device ?: return
-        val expiresAt = now() + device.expiresIn * 1000L
-        while (_state.value.stage == PairStage.AWAITING_CODE) {
-            if (now() >= expiresAt) {
-                _state.update { it.copy(error = text(R.string.settings_the_code_has_expired_start_again), stage = PairStage.NEED_CLIENT_ID) }
+        var device = _state.value.device ?: return
+        // Each time a code nears its end a fresh one takes its place on screen, so nobody is left
+        // scanning or typing a code with seconds left (the 2026 device-flow pattern).
+        while (true) {
+            val expiresAt = System.currentTimeMillis() + device.expiresIn * 1000L
+            var intervalMs = maxOf(device.intervalSec, 1) * 1000L
+            while (System.currentTimeMillis() < expiresAt - REFRESH_AHEAD_MS) {
+                delay(intervalMs)
+                if (System.currentTimeMillis() >= expiresAt - REFRESH_AHEAD_MS) break
+                val tokens =
+                    try {
+                        trakt.pollToken(device)
+                    } catch (e: TraktHttpException) {
+                        if (e.code != 429) return fail(pollFailure(e.code))
+                        // Trakt asks for slower polling; the longer interval holds for the rest of this code's life.
+                        intervalMs += SLOW_DOWN_MS
+                        continue
+                    } ?: continue
+                val user = complete(tokens)
+                SigninRelay.linked("Trakt")
+                _state.update { it.copy(user = user, stage = PairStage.LINKED) }
                 return
             }
-            pause(maxOf(device.intervalSec, 1) * 1000L)
-            if (_state.value.stage != PairStage.AWAITING_CODE) return
-            val tokens = try {
-                port.poll(device)
-            } catch (e: TraktHttpException) {
-                if (e.code == 429) {
-                    pause(maxOf(device.intervalSec, 1) * 1000L)
-                    continue
+            device =
+                try {
+                    trakt.beginPairing()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    SigninRelay.failed("Trakt")
+                    return fail(text(R.string.settings_the_code_has_expired_start_again))
                 }
-                _state.update { it.copy(error = pollFailure(e.code), stage = PairStage.NEED_CLIENT_ID) }
-                return
-            } ?: continue
-            val user = port.complete(tokens)
-            _state.update { it.copy(user = user, stage = PairStage.LINKED) }
+            SigninRelay.awaiting("Trakt", device.userCode, device.verificationUrl, System.currentTimeMillis() + device.expiresIn * 1000L)
+            _state.update { it.copy(device = device) }
         }
+    }
+
+    private companion object {
+        /** The step RFC 8628 gives for a `slow_down` answer. */
+        const val SLOW_DOWN_MS = 5_000L
+
+        /** How long before a code dies a fresh one is requested. */
+        const val REFRESH_AHEAD_MS = 60_000L
     }
 }

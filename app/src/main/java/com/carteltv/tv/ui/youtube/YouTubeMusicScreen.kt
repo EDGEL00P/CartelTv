@@ -1,5 +1,6 @@
 package com.carteltv.tv.ui.youtube
 
+import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -18,49 +19,57 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.tv.material3.Text
 import com.carteltv.tv.R
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.youtube.YouTubeApiClient
 import com.carteltv.tv.data.youtube.YouTubeLibrary
 import com.carteltv.tv.data.youtube.YouTubeMusicClient
-import com.carteltv.tv.ui.catalog.ActionButton
+import com.carteltv.tv.data.youtube.YouTubeVideo
 import com.carteltv.tv.ui.components.MusicArtCard
 import com.carteltv.tv.ui.components.MusicShelfHeader
+import com.carteltv.tv.ui.components.PageError
 import com.carteltv.tv.ui.components.RailFocusLine
+import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.entryFocus
-import com.carteltv.tv.ui.components.railEdgeFade
 import com.carteltv.tv.ui.components.railWrapItem
 import com.carteltv.tv.ui.components.railWrapToStart
 import com.carteltv.tv.ui.components.rememberRailWrapState
 import com.carteltv.tv.ui.components.restoreRowFocus
+import com.carteltv.tv.ui.components.scrollEdgeFade
 import com.carteltv.tv.ui.components.shimmer
+import com.carteltv.tv.ui.nav.HideBarWhile
 import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.theme.PhosphorIcon
+import com.carteltv.tv.ui.player.BufferingIndicator
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.glassPane
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private fun listenAgainShelf(context: Context): YouTubeMusicClient.Shelf? {
     val entries =
@@ -82,26 +91,28 @@ fun YouTubeMusicScreen() {
     var shelves by remember { mutableStateOf<List<YouTubeMusicClient.Shelf>>(emptyList()) }
     var busy by remember { mutableStateOf(true) }
     var resolving by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var playing by remember { mutableStateOf<YouTubeApiClient.YouTubeVideo?>(null) }
+    var playing by remember { mutableStateOf<YouTubeVideo?>(null) }
     var streams by remember { mutableStateOf<YouTubeApiClient.YouTubeStreams?>(null) }
-    var queue by remember { mutableStateOf<List<YouTubeApiClient.YouTubeVideo>>(emptyList()) }
-    var restoreVideoId by androidx.compose.runtime.saveable
-        .rememberSaveable { mutableStateOf<String?>(null) }
-    var restoreQueueIds by androidx.compose.runtime.saveable
-        .rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var queue by remember { mutableStateOf<List<YouTubeVideo>>(emptyList()) }
+    var restoreVideoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var restoreQueueIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var playRequest by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    // The shelves leave composition while a track plays, so their place and the card to come back to live here.
+    val columnState = rememberLazyListState()
+    val rowStates = remember { mutableStateMapOf<Int, LazyListState>() }
+    var lastOpened by rememberSaveable { mutableStateOf("c:0:0") }
 
-    // Fullscreen immersion while a video is playing, as on the video screen: keep the screen on
-    // and hide the system bars so the player owns the whole display.
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+    // Fullscreen immersion while a track plays, as on the video screen: hide the system bars so the
+    // app owns the whole display. The screen-on flag is deliberately NOT set: playback here is
+    // audio-only, so the display must follow the system's inactivity timeout and sleep.
+    val context = LocalContext.current
+    val resources = LocalResources.current
     DisposableEffect(playing != null) {
-        val activity = context as? android.app.Activity
+        val activity = context as? Activity
         val window = activity?.window
         val active = playing != null
         if (active) {
-            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
             controller?.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -109,7 +120,6 @@ fun YouTubeMusicScreen() {
         }
         onDispose {
             if (active) {
-                window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
                 controller?.show(WindowInsetsCompat.Type.systemBars())
             }
@@ -118,18 +128,20 @@ fun YouTubeMusicScreen() {
 
     fun load() {
         busy = true
-        notice = null
         scope.launch {
-            val remote = kotlinx.coroutines.withTimeoutOrNull(15_000L) { YouTubeMusicClient.home() }.orEmpty()
+            val remote = withTimeoutOrNull(15_000L) { YouTubeMusicClient.home() }.orEmpty()
             val listenAgain = listenAgainShelf(context)
             shelves = if (listenAgain != null) listOf(listenAgain) + remote else remote
             busy = false
-            if (shelves.isEmpty()) notice = resources.getString(R.string.youtube_music_load_failed)
+            // Listen again still fills the page when YouTube does not answer, so the missing shelves are said once.
+            if (remote.isEmpty() && shelves.isNotEmpty()) TransientStatus.show(resources.getString(R.string.youtube_music_load_failed))
         }
     }
     LaunchedEffect(Unit) { load() }
 
     fun close() {
+        playRequest++
+        resolving = false
         playing = null
         streams = null
         restoreVideoId = null
@@ -137,19 +149,20 @@ fun YouTubeMusicScreen() {
     }
 
     fun play(
-        track: YouTubeApiClient.YouTubeVideo,
-        list: List<YouTubeApiClient.YouTubeVideo>,
+        track: YouTubeVideo,
+        list: List<YouTubeVideo>,
     ) {
+        val request = ++playRequest
         resolving = true
-        notice = null
         queue = list.ifEmpty { listOf(track) }
         restoreVideoId = track.videoId
         restoreQueueIds = queue.map { it.videoId }
         scope.launch {
-            val s = YouTubeApiClient.resolve(track.videoId)
+            val s = suspendRunCatching { YouTubeApiClient.resolve(track.videoId) }.getOrNull()
+            if (playRequest != request) return@launch
             resolving = false
             if (s == null || (s.videoUrl == null && s.muxedUrl == null && s.hlsUrl == null && s.audioUrl == null)) {
-                notice = resources.getString(R.string.youtube_music_track_unavailable)
+                TransientStatus.show(resources.getString(R.string.youtube_music_track_unavailable))
                 close()
             } else {
                 streams = s.copy(title = track.title)
@@ -165,7 +178,7 @@ fun YouTubeMusicScreen() {
         val restoredQueue = restoreQueueIds.mapNotNull { videoId -> history.firstOrNull { it.videoId == videoId } }
         val video =
             history.firstOrNull { it.videoId == id }
-                ?: YouTubeApiClient.YouTubeVideo(
+                ?: YouTubeVideo(
                     id,
                     resources.getString(R.string.youtube_music_title),
                     channel = null,
@@ -182,10 +195,11 @@ fun YouTubeMusicScreen() {
     }
 
     fun open(entry: YouTubeMusicClient.Entry) {
+        val request = ++playRequest
         resolving = true
-        notice = null
         scope.launch {
             val list = entry.playlistId?.let { YouTubeMusicClient.queue(it, entry.videoId) }.orEmpty()
+            if (playRequest != request) return@launch
             val first = list.firstOrNull { it.videoId == entry.videoId } ?: list.firstOrNull()
             when {
                 first != null -> {
@@ -193,12 +207,12 @@ fun YouTubeMusicScreen() {
                 }
 
                 entry.videoId != null -> {
-                    play(YouTubeApiClient.YouTubeVideo(entry.videoId, entry.title, entry.subtitle, null, entry.art), emptyList())
+                    play(YouTubeVideo(entry.videoId, entry.title, entry.subtitle, null, entry.art), emptyList())
                 }
 
                 else -> {
                     resolving = false
-                    notice = resources.getString(R.string.youtube_music_playlist_failed)
+                    TransientStatus.show(resources.getString(R.string.youtube_music_playlist_failed))
                 }
             }
         }
@@ -209,96 +223,104 @@ fun YouTubeMusicScreen() {
     val current = playing
     val live = streams
     // YouTube Music is a full-surface app: the global rail steps aside while it is open.
-    com.carteltv.tv.ui.nav
-        .HideBarWhile()
+    HideBarWhile()
     Box(Modifier.fillMaxSize().background(YouTubeBg)) {
         if (current != null && live != null) {
             YouTubeEmbeddedPlayer(
-                videoId = current.videoId,
+                video = current,
                 streams = live,
                 next = queue.indexOfFirst { it.videoId == current.videoId }.let { at -> if (at >= 0) queue.getOrNull(at + 1) else null },
-                channel = current.channel,
                 queue = queue,
-                onOpenQueue = {},
+                watch = null,
                 onClosed = ::close,
                 onEnded = ::playNextOrClose,
                 onPlayNext = ::playNextOrClose,
-                onPlayQueued = { play(it, queue) },
+                onPick = { play(it, queue) },
             )
         } else {
             ScreenPage {
-                Box(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize()) {
-                        when {
-                            busy -> {
-                                MusicSkeleton()
-                            }
+                Column(Modifier.fillMaxSize()) {
+                    when {
+                        busy -> {
+                            MusicSkeleton()
+                        }
 
-                            shelves.isEmpty() -> {
-                                MusicEmptyState(notice, ::load)
-                            }
+                        shelves.isEmpty() -> {
+                            PageError(stringResource(R.string.youtube_music_load_failed), onRetry = ::load)
+                        }
 
-                            else -> {
-                                // Rail scroll offsets live here, not in each item, so a shelf scrolled away and back keeps its place.
-                                val rowStates = remember { mutableStateMapOf<Int, LazyListState>() }
-                                // Every rail parks its focused card on the same line, the way a streaming catalog
-                                // keeps its sliders aligned while you browse down the page.
-                                RailFocusLine {
-                                    LazyColumn(
-                                        Modifier.fillMaxSize(),
-                                        contentPadding = PagePadding,
-                                        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
-                                    ) {
-                                        shelves.forEachIndexed { si, shelf ->
-                                            item(key = "h:$si:${shelf.title}", contentType = "header") {
-                                                MusicShelfHeader(
-                                                    shelf.title,
-                                                    Modifier.padding(
-                                                        top =
-                                                            if (si ==
-                                                                0
-                                                            ) {
-                                                                0.dp
-                                                            } else {
-                                                                ThemeSpec.Space.xl
-                                                            },
-                                                    ),
-                                                    shelf.eyebrow,
-                                                )
-                                            }
-                                            // One shelf, one slider: the tiles run off the edge and feather away.
-                                            item(key = "r:$si:${shelf.title}", contentType = "rail") {
-                                                val rowState = rowStates.getOrPut(si) { LazyListState() }
-                                                val wrapState = rememberRailWrapState()
-                                                val wrapFirst = remember { FocusRequester() }
-                                                LazyRow(
-                                                    state = rowState,
-                                                    // The peek of the next tile dissolves into the page instead of being sliced at the viewport.
-                                                    modifier =
-                                                        Modifier
-                                                            .restoreRowFocus()
-                                                            .railEdgeFade(rowState)
-                                                            .railWrapToStart(wrapState, rowState, shelf.entries.size, wrapFirst),
-                                                    // Vertical room so a lifted tile is not clipped by the row.
-                                                    contentPadding = PaddingValues(vertical = ThemeSpec.Space.sm),
-                                                    horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-                                                ) {
-                                                    itemsIndexed(shelf.entries, key = {
-                                                        ei,
-                                                        _,
-                                                        ->
-                                                        "c:$si:$ei"
-                                                    }, contentType = { _, _ -> "card" }) { index, entry ->
-                                                        MusicArtCard(
-                                                            entry.title,
-                                                            entry.subtitle,
-                                                            entry.art,
-                                                            width = 220.dp,
-                                                            modifier =
-                                                                Modifier
-                                                                    .railWrapItem(wrapState, index)
-                                                                    .then(if (index == 0) Modifier.focusRequester(wrapFirst) else Modifier),
-                                                        ) { open(entry) }
+                        else -> {
+                            val returnTo = remember { FocusRequester() }
+                            var entered by remember { mutableStateOf(false) }
+                            // Every rail parks its focused card on the same line, the way a streaming catalog
+                            // keeps its sliders aligned while you browse down the page.
+                            RailFocusLine {
+                                LazyColumn(
+                                    Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) entered = true },
+                                    state = columnState,
+                                    contentPadding = PagePadding,
+                                    verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
+                                ) {
+                                    shelves.forEachIndexed { si, shelf ->
+                                        item(key = "h:$si:${shelf.title}", contentType = "header") {
+                                            MusicShelfHeader(
+                                                shelf.title,
+                                                Modifier.padding(
+                                                    top =
+                                                        if (si ==
+                                                            0
+                                                        ) {
+                                                            0.dp
+                                                        } else {
+                                                            ThemeSpec.Space.xl
+                                                        },
+                                                ),
+                                                shelf.eyebrow,
+                                            )
+                                        }
+                                        // One shelf, one slider: the tiles run off the edge and feather away.
+                                        item(key = "r:$si:${shelf.title}", contentType = "rail") {
+                                            val rowState = rowStates.getOrPut(si) { LazyListState() }
+                                            val wrapState = rememberRailWrapState()
+                                            val wrapFirst = remember { FocusRequester() }
+                                            LazyRow(
+                                                state = rowState,
+                                                // The peek of the next tile dissolves into the page instead of being sliced at the viewport.
+                                                modifier =
+                                                    Modifier
+                                                        .restoreRowFocus()
+                                                        .scrollEdgeFade(rowState)
+                                                        .railWrapToStart(wrapState, rowState, shelf.entries.size, wrapFirst),
+                                                // Vertical room so a lifted tile is not clipped by the row.
+                                                contentPadding = PaddingValues(vertical = ThemeSpec.Space.sm),
+                                                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
+                                            ) {
+                                                itemsIndexed(shelf.entries, key = {
+                                                    ei,
+                                                    _,
+                                                    ->
+                                                    "c:$si:$ei"
+                                                }, contentType = { _, _ -> "card" }) { index, entry ->
+                                                    val cardKey = "c:$si:$index"
+                                                    MusicArtCard(
+                                                        entry.title,
+                                                        entry.subtitle,
+                                                        entry.art,
+                                                        width = 220.dp,
+                                                        modifier =
+                                                            Modifier
+                                                                .railWrapItem(wrapState, index)
+                                                                .then(if (index == 0) Modifier.focusRequester(wrapFirst) else Modifier)
+                                                                .then(
+                                                                    if (cardKey == lastOpened) {
+                                                                        Modifier.entryFocus(enabled = !entered, requester = returnTo)
+                                                                    } else {
+                                                                        Modifier
+                                                                    },
+                                                                ),
+                                                    ) {
+                                                        lastOpened = cardKey
+                                                        open(entry)
                                                     }
                                                 }
                                             }
@@ -308,22 +330,6 @@ fun YouTubeMusicScreen() {
                             }
                         }
                     }
-                    if (notice != null && shelves.isNotEmpty()) {
-                        Text(
-                            notice.orEmpty(),
-                            fontSize = ThemeSpec.Type.meta,
-                            color = ThemeSemantics.textEmphatic,
-                            modifier =
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = ThemeSpec.Space.xl)
-                                    .background(
-                                        ThemeSemantics.scrimChip,
-                                        androidx.compose.foundation.shape
-                                            .RoundedCornerShape(ThemeSpec.Card.cornerSm),
-                                    ).padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
-                        )
-                    }
                 }
             }
         }
@@ -331,56 +337,7 @@ fun YouTubeMusicScreen() {
             Box(
                 Modifier.fillMaxSize().background(ThemeSemantics.scrimBase.copy(alpha = 0.55f)),
                 Alignment.Center,
-            ) { LoadingSpinner() }
-        }
-    }
-}
-
-/** The empty / error panel: a glass card with the section glyph, a line of copy and one retry action. */
-@Composable
-private fun MusicEmptyState(
-    message: String?,
-    onRetry: () -> Unit,
-) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-            modifier =
-                Modifier
-                    .width(520.dp)
-                    .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .padding(ThemeSpec.Space.xl),
-        ) {
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                    .background(ThemeSemantics.accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                PhosphorIcon(com.carteltv.tv.R.drawable.ph_music_notes, ThemeSemantics.textInverse, 30.dp)
-            }
-            Text(
-                stringResource(R.string.youtube_music_title),
-                fontSize = ThemeSpec.Type.titleL,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                fontFamily = ThemeSpec.Font.display,
-                color = ThemeSemantics.textEmphatic,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                message.orEmpty(),
-                fontSize = ThemeSpec.Type.body,
-                fontFamily = ThemeSpec.Font.body,
-                color = ThemeSemantics.textSecondary,
-                textAlign = TextAlign.Center,
-            )
-            ActionButton(
-                stringResource(R.string.catalog_retry),
-                filled = true,
-                modifier = Modifier.entryFocus(),
-            ) { onRetry() }
+            ) { BufferingIndicator() }
         }
     }
 }

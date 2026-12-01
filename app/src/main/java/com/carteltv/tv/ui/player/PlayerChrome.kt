@@ -1,23 +1,20 @@
 package com.carteltv.tv.ui.player
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -25,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -33,12 +31,10 @@ import com.carteltv.tv.R
 import com.carteltv.tv.ui.components.TABULAR
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.cornerOf
-import com.carteltv.tv.ui.theme.glassFill
-import com.carteltv.tv.ui.theme.halo
+import com.carteltv.tv.ui.theme.focusElevation
 
 /**
- * The picture is the content, so the player stays dark and spare. Its smoked surfaces inherit the selected
+ * The picture is the content, so the player stays dark and spare. Its panes are solid sheets in the selected
  * broadcast ground instead of a fixed black, while light ink and the picture's own colour carry focus.
  */
 internal object PlayerChrome {
@@ -48,21 +44,14 @@ internal object PlayerChrome {
     val inkDim: Color get() = ThemeSemantics.textTertiary
     val track: Color get() = ink.copy(alpha = 0.20f)
     val buffered: Color get() = ink.copy(alpha = 0.38f)
-    val scrimTop: Color get() = ThemeSemantics.stage.copy(alpha = 0.55f)
+    val scrimTop: Color get() = ThemeSemantics.stage.copy(alpha = 0.74f)
     val scrimBottom: Color get() = ThemeSemantics.stage.copy(alpha = 0.90f)
-    val chip: Color get() = ThemeSemantics.mediaInk.copy(alpha = 0.42f)
     val hairline: Color get() = ink.copy(alpha = 0.14f)
 
-    /** Smoked glass in the preset's own ground: the tint a pane carries over the frame (the player never backdrop-blurs). */
-    val glassTop: Color get() = ThemeSemantics.mediaInk.copy(alpha = 0.50f)
-    val glassHeavyTop: Color get() = ThemeSemantics.mediaInk.copy(alpha = 0.60f)
-    val glassHeavyBottom: Color get() = ThemeSemantics.stage.copy(alpha = 0.72f)
+    /** A solid sheet for panes, cards and notes over bare video: it reads on any frame. */
+    val sheet: Color get() = ThemeSemantics.mediaInk.copy(alpha = 0.94f)
 
-    /** Specular rim along a pane's top edge, fading toward the bottom. */
-    val rim: Color get() = ink.copy(alpha = 0.20f)
-    val rimSoft: Color get() = ink.copy(alpha = 0.07f)
-
-    /** Quiet wells for controls that need a resting shape; the focused control is a solid light capsule. */
+    /** Quiet wells for placeholders and the YouTube rows; player controls are clear until focused. */
     val well: Color get() = ink.copy(alpha = 0.08f)
     val wellStrong: Color get() = ink.copy(alpha = 0.16f)
     val focusFill: Color get() = ThemeSemantics.textEmphatic
@@ -75,30 +64,14 @@ internal object PlayerChrome {
 /** Clocks, channel numbers and durations: the broadcast face with tabular figures, so they hold their width as they tick. */
 internal val PlayerTabular: TextStyle get() = TextStyle(fontFamily = ThemeSpec.Font.broadcast, fontFeatureSettings = TABULAR)
 
-/**
- * A floating smoked pane: translucent tint and a rim of light along the top edge.
- *
- * Player glass never backdrop-blurs. It floats over a Media3 `PlayerView`, which renders into a
- * `SurfaceView` — a separate hardware surface Haze cannot capture (see PlayerScreen's glassState).
- * A blur source that goes stale the instant playback buffers makes the chip strobe between the live
- * capture and its fallback tint, so the player uses the smoked-tint path everywhere.
- */
-@Composable
-internal fun Modifier.playerGlass(
-    shape: Shape,
-    heavy: Boolean = false,
-): Modifier =
+/** A pane floating over the picture: the solid [PlayerChrome.sheet] seated on the pane shadow, with a hairline
+ *  edge, so it reads on any frame. */
+internal fun Modifier.playerPane(shape: Shape): Modifier =
     this
+        .shadow(ThemeSpec.Elevation.pane, shape, clip = false)
         .clip(shape)
-        .glassFill(if (heavy) PlayerChrome.glassHeavyTop else PlayerChrome.glassTop, blur = false)
-        .border(1.dp, Brush.verticalGradient(listOf(PlayerChrome.rim, PlayerChrome.rimSoft, Color.Transparent)), shape)
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                Brush.verticalGradient(listOf(PlayerChrome.rimSoft, Color.Transparent), startY = 0f, endY = 44f),
-                size = Size(size.width, 44f),
-            )
-        }
+        .background(PlayerChrome.sheet)
+        .border(ThemeSpec.Focus.idleWidth, PlayerChrome.hairline, shape)
 
 /**
  * The deck: a bottom sheet, not a card. It has no shadow, no outline and no corner; its scrim eases in
@@ -144,19 +117,12 @@ internal fun Modifier.playerLit(): Modifier {
     return drawBehind { drawRect(light()) }
 }
 
-/** Focus is light, not an outline: the bloom a focused card carries on the deck, round the lit control. */
-@Composable
-internal fun Modifier.playerHalo(
-    focused: Boolean,
-    shape: Shape,
-): Modifier {
-    val light = playerLight()
-    return if (focused) drawBehind { halo(light(), cornerOf(shape)) } else this
-}
+/** The transport's keys, its play button and the light that travels between them share one shape. */
+internal val PlayerKeyShape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
 
 /**
- * A player key: a bare glyph at rest, a lit capsule with a halo on focus. [active] (its panel is open,
- * its mode is on) gives it a quiet well and a small accent pip under the glyph.
+ * A player control: clear at rest, so the picture shows round it, and the solid light fill on its focus shadow when
+ * focused. [active] (its panel is open, its mode is on) underlines it in the accent.
  */
 @Composable
 internal fun Modifier.playerKey(
@@ -164,53 +130,37 @@ internal fun Modifier.playerKey(
     active: Boolean,
     shape: Shape,
 ): Modifier {
-    val pip = ThemeSemantics.accent
+    val accent = ThemeSemantics.accent
     return this
-        .playerHalo(focused, shape)
+        .focusElevation(focused, shape)
         .clip(shape)
-        .background(
-            when {
-                focused -> PlayerChrome.focusFill
-                active -> PlayerChrome.wellStrong
-                else -> Color.Transparent
-            },
-        ).drawWithContent {
+        .background(if (focused) PlayerChrome.focusFill else Color.Transparent)
+        .drawWithContent {
             drawContent()
             if (active && !focused) {
-                drawCircle(pip, radius = 2.dp.toPx(), center = Offset(size.width / 2f, size.height - 5.dp.toPx()))
+                val inset = ThemeSpec.Space.lg.toPx()
+                val bar = Size(size.width - 2 * inset, ThemeSpec.Focus.ringWidth.toPx())
+                drawRect(accent, topLeft = Offset(inset, size.height - bar.height - ThemeSpec.Space.xs.toPx()), size = bar)
             }
         }
 }
 
-/** A small control well: a quiet tint at rest, the solid light capsule with a halo on focus. */
-@Composable
-internal fun Modifier.playerWell(
-    focused: Boolean,
-    shape: Shape,
-): Modifier =
-    this
-        .playerHalo(focused, shape)
-        .clip(shape)
-        .background(if (focused) PlayerChrome.focusFill else PlayerChrome.well, shape)
-
-/** A softly pulsing live dot: the only ambient motion on the deck. */
+/** A live marker: a solid dot in the live colour. No animation — the colour carries the state. */
 @Composable
 internal fun LiveDot(
     modifier: Modifier = Modifier,
     color: Color = PlayerChrome.ink,
 ) {
-    val pulse =
-        rememberInfiniteTransition(label = "liveDot").animateFloat(
-            initialValue = 0.40f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1_100, easing = LinearEasing), RepeatMode.Reverse),
-            label = "liveDotPulse",
-        )
-    Box(modifier.size(6.dp).clip(CircleShape).drawBehind { drawRect(color.copy(alpha = pulse.value)) })
+    Box(
+        modifier
+            .size(6.dp)
+            .clip(CircleShape)
+            .background(color),
+    )
 }
 
 /** "1h 51m left", "42m left", "Under a minute left". */
-@androidx.compose.runtime.Composable
+@Composable
 internal fun timeLeftLabel(remainingMs: Long): String {
     val totalMinutes = (remainingMs.coerceAtLeast(0L) + 59_999L) / 60_000L
     return when {

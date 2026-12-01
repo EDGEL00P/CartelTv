@@ -8,6 +8,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import com.carteltv.tv.core.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -33,7 +34,7 @@ private val reads = ConcurrentHashMap<String, ArtRead>()
 
 /**
  * Reads [url] small: once for its shape, once for the colour of its left quarter, which is the part of the band
- * the navigation bar's glass sits over. Null when there is nothing to read, so the caller falls back on its own ground.
+ * the navigation bar sits over. Null when there is nothing to read, so the caller falls back on its own ground.
  */
 internal suspend fun readArt(
     ctx: Context,
@@ -51,7 +52,7 @@ internal suspend fun readArt(
                     .allowHardware(false)
                     .build()
             val bitmap =
-                (runCatching { SingletonImageLoader.get(ctx).execute(request) }.getOrNull() as? SuccessResult)
+                (suspendRunCatching { SingletonImageLoader.get(ctx).execute(request) }.getOrNull() as? SuccessResult)
                     ?.image
                     ?.let { (it as? BitmapImage)?.bitmap }
             if (bitmap == null || bitmap.width < 2 || bitmap.height < 2) {

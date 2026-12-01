@@ -3,6 +3,10 @@ package com.carteltv.tv.companion
 import android.os.SystemClock
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import com.carteltv.tv.AppScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Phone-to-TV typing. The companion page sends text and key names; the activity replays them as
@@ -12,15 +16,52 @@ object PhoneKeys {
     private const val MAX_CHARS = 200
     private const val MAX_DELETES = 200
 
+    /**
+     * A held phone button that goes quiet (the phone slept or lost Wi-Fi before sending "up") is released after this.
+     * Longer than the page's 400 ms wait before its first repeat.
+     */
+    private const val HOLD_TIMEOUT_MS = 1_000L
+
     /** Set by the activity while it is on screen; receives events on any thread. */
     @Volatile var sink: ((KeyEvent) -> Unit)? = null
 
+    /** What the phone did with a button. */
+    enum class Action {
+        /** Tapped: down and up together. */
+        PRESS,
+
+        /** Pressed, or still held: the first sends a key down, each repeat a down with a rising repeat count. */
+        DOWN,
+
+        /** Let go of the held button. */
+        UP,
+        ;
+
+        companion object {
+            fun of(name: String): Action =
+                entries.firstOrNull { it.name.equals(name.ifBlank { "press" }, ignoreCase = true) }
+                    ?: error("Unknown action")
+        }
+    }
+
+    /** The button being held: one key down that later events repeat and release, like a remote's held key. */
+    private class Held(
+        val code: Int,
+        val downTime: Long,
+        var repeats: Int = 0,
+    )
+
+    private var held: Held? = null
+    private var holdTimeout: Job? = null
+
     /** Deletes [del] characters, then types [text]. Returns how many characters were typed. */
+    @Synchronized
     fun type(
         text: String,
         del: Int = 0,
     ): Int {
         val out = sink ?: error("TV app is not in the foreground")
+        release(out)
         repeat(del.coerceIn(0, MAX_DELETES)) { press(out, KeyEvent.KEYCODE_DEL) }
         val events =
             KeyCharacterMap
@@ -64,20 +105,59 @@ object PhoneKeys {
         }
     }
 
-    /** [action] is "press" (down + up), or "down"/"up" alone so a held phone button can repeat. */
+    @Synchronized
     fun key(
         name: String,
-        action: String = "press",
+        action: Action,
     ) {
         val out = sink ?: error("TV app is not in the foreground")
         val code = keyCodeOf(name) ?: error("Unknown key: $name")
-        val t = SystemClock.uptimeMillis()
         when (action) {
-            "down" -> out(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
-            "up" -> out(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
-            "press" -> press(out, code)
-            else -> error("Unknown action")
+            Action.PRESS -> {
+                release(out)
+                press(out, code)
+            }
+            Action.DOWN -> hold(out, code)
+            // An up for a key that is no longer held (already timed out, or another key took over) has nothing to end.
+            Action.UP -> if (held?.code == code) release(out)
         }
+    }
+
+    private fun hold(
+        out: (KeyEvent) -> Unit,
+        code: Int,
+    ) {
+        val now = SystemClock.uptimeMillis()
+        val current = held
+        val h: Held
+        if (current != null && current.code == code) {
+            current.repeats++
+            h = current
+        } else {
+            release(out)
+            h = Held(code, now)
+            held = h
+        }
+        out(KeyEvent(h.downTime, now, KeyEvent.ACTION_DOWN, code, h.repeats))
+        holdTimeout?.cancel()
+        // A cancelled timeout may already be waiting on the lock, so it only releases the hold it was armed for.
+        val armedAt = h.repeats
+        holdTimeout =
+            AppScope.io.launch {
+                delay(HOLD_TIMEOUT_MS)
+                synchronized(this@PhoneKeys) {
+                    if (held === h && h.repeats == armedAt) sink?.let(::release)
+                }
+            }
+    }
+
+    /** Ends the held key, if any, with its key up. */
+    private fun release(out: (KeyEvent) -> Unit) {
+        holdTimeout?.cancel()
+        holdTimeout = null
+        val h = held ?: return
+        held = null
+        out(KeyEvent(h.downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, h.code, 0))
     }
 
     private fun press(

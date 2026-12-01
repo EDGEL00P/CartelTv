@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -37,8 +37,11 @@ import com.carteltv.tv.engine.playback.PlaybackSync
 import com.carteltv.tv.engine.playback.SeekAccumulator
 import com.carteltv.tv.engine.stability.PlaybackBufferPolicy
 
-/** Media3's default estimate is a few Mbps, so multi-variant HLS starts on its lowest rendition and ramps slowly. */
+/** Media3's default estimate is a few Mbps, so a live multi-variant HLS starts on its lowest rendition and ramps slowly. */
 internal const val INITIAL_BITRATE_BPS = 20_000_000L
+
+/** A film or episode opens on a modest estimate: a high one makes a film wait on a rendition the link cannot sustain. */
+internal const val VOD_INITIAL_BITRATE_BPS = 2_500_000L
 
 /** IPTV transport streams often omit access-unit delimiters and IDR keyframes; without these flags they stall in buffering. */
 internal const val TS_PAYLOAD_FLAGS =
@@ -74,21 +77,21 @@ fun buildCartelPlayer(
     deepBuffer: Boolean = false,
     sync: PlaybackSync? = null,
 ): ExoPlayer.Builder {
-    val timing = sync ?: PlaybackSync(audioMs = AppPreferences.audioSyncMs)
+    val timing = sync ?: PlaybackSync(audioMs = AppPreferences.playback.audioSyncMs)
     val lowRam = isLowRamDevice(context)
     val spec =
         if (live) {
             PlaybackBufferPolicy.live(
-                AppPreferences.bufferPreset,
+                AppPreferences.playback.bufferPreset,
                 lowRam,
                 deepBuffer,
             )
         } else {
-            PlaybackBufferPolicy.vod(AppPreferences.bufferPreset, lowRam)
+            PlaybackBufferPolicy.vod(AppPreferences.playback.bufferPreset, lowRam)
         }
     // Tunneling cannot run through the GL effects pipeline, and a tunneled decoder times its frames from
     // the audio track itself, which would ignore the audio delay.
-    val tunneling = AppPreferences.tunneling && !AppPreferences.videoEnhance && timing.audioMs == 0
+    val tunneling = AppPreferences.player.tunneling && !AppPreferences.player.videoEnhance && timing.audioMs == 0
     val sources = sourceFactory ?: LenientMediaSourceFactory(cartelDataSource(context), cartelExtractors(context))
     // Scrubbing mode drops the audio track by default, which would end tunneling and reconfigure the
     // video decoder on every held seek.
@@ -114,13 +117,15 @@ fun buildCartelPlayer(
         ).setBandwidthMeter(
             DefaultBandwidthMeter
                 .Builder(context)
-                .setInitialBitrateEstimate(INITIAL_BITRATE_BPS)
+                .setInitialBitrateEstimate(if (live) INITIAL_BITRATE_BPS else VOD_INITIAL_BITRATE_BPS)
+                // A Wi-Fi to cellular move re-measures instead of keeping the old link's idea of the network.
+                .setResetOnNetworkTypeChange(true)
                 .build(),
         ).setTrackSelector(
             DefaultTrackSelector(context).also { selector ->
                 // Let ABR switch between H.264/HEVC renditions as well as bitrates; sports variants are not
                 // always packaged with one codec.
-                val audioOffload = AppPreferences.audioOffload
+                val audioOffload = AppPreferences.player.audioOffload
                 val builder =
                     selector
                         .buildUponParameters()
@@ -175,7 +180,7 @@ internal fun providerDataSource(
 internal fun cartelExtractors(context: Context): ExtractorsFactory =
     DolbyVisionExtractorsFactory(
         delegate = DefaultExtractorsFactory().setTsExtractorFlags(TS_PAYLOAD_FLAGS),
-        config = DvPolicy.resolve(DeviceVideoCapabilities.probe(context), AppPreferences.dvNativeProfile7),
+        config = DvPolicy.resolve(DeviceVideoCapabilities.probe(context), AppPreferences.player.dvNativeProfile7),
     )
 
 /** Provider streams over the shared HTTP factory: what [buildCartelPlayer] falls back to. */
@@ -212,7 +217,7 @@ internal fun cartelLiveMediaItem(
         .setLiveConfiguration(
             MediaItem.LiveConfiguration
                 .Builder()
-                .setTargetOffsetMs(PlaybackBufferPolicy.liveTargetOffsetMs(AppPreferences.bufferPreset))
+                .setTargetOffsetMs(PlaybackBufferPolicy.liveTargetOffsetMs(AppPreferences.playback.bufferPreset))
                 .setMinPlaybackSpeed(1f)
                 .setMaxPlaybackSpeed(1f)
                 .build(),

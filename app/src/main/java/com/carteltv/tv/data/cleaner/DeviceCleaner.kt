@@ -181,7 +181,7 @@ object DeviceCleaner {
 
             val stats = if (AppLaunchHistory.hasUsageAccess(app)) app.getSystemService(StorageStatsManager::class.java) else null
             val user = Process.myUserHandle()
-            val hidden = AppPreferences.hiddenApps()
+            val hidden = AppPreferences.home.hiddenApps()
             val apps =
                 installed
                     .filter { it.packageName != self && it.packageName !in hidden }

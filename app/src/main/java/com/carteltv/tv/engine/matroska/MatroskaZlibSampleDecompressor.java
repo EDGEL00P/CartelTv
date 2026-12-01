@@ -45,11 +45,6 @@ final class MatroskaZlibSampleDecompressor {
     return inflate(compressedBuffer, 0, compressedSize);
   }
 
-  /** Visible for unit tests that exercise the inflater without an {@link ExtractorInput}. */
-  ParsableByteArray decompress(byte[] compressed, int offset, int length) throws ParserException {
-    return inflate(compressed, offset, length);
-  }
-
   private ParsableByteArray inflate(byte[] compressed, int offset, int length)
       throws ParserException {
     Inflater activeInflater = inflater;

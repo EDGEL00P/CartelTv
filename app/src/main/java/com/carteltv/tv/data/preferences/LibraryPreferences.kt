@@ -6,10 +6,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * The household library: one profile-scoped JSON list of titles a person saved for later.
- * Bare `favs` sets from older builds are folded in on first read, so a saved title never
- * disappears on upgrade, and every write mirrors back into `favs` for the screens that still
- * read the old set.
+ * The household library: one profile-scoped JSON list of titles a person saved for later, plus the
+ * `favs` set of favourite ids (live channels as `live:<id>`, and every library title).
+ * Bare `favs` sets from older builds are folded into the library on first read, so a saved title never
+ * disappears on upgrade, and every library write mirrors back into `favs` for the screens that read it.
  *
  * Entry ids are refs: `stremio:tt…`, `tmdb:movie:…`, `movie:…` or `series:…`.
  */
@@ -50,7 +50,7 @@ class LibraryPreferences(
                 .filter { it.startsWith(LIBRARY_KEY) }
                 .flatMap { k -> runCatching { json.decodeFromString<List<Entry>>(sp.getString(k, null).orEmpty()) }.getOrDefault(emptyList()) }
                 .mapTo(HashSet()) { it.id }
-            val legacy = (sp.getStringSet("favs", emptySet()) ?: emptySet())
+            val legacy = favIds()
                 .filterNot { it in known }
                 .mapIndexed { index, id -> legacyEntry(id, System.currentTimeMillis() - index) }
             if (legacy.isNotEmpty()) write((legacy + read()).distinctBy { it.id })
@@ -81,11 +81,21 @@ class LibraryPreferences(
     fun toggle(entry: Entry): Boolean =
         if (has(entry.id)) { remove(entry.id); false } else { add(entry); true }
 
+    fun favIds(): Set<String> = sp.getStringSet(FAVS, emptySet()) ?: emptySet()
+
+    fun isFav(id: String): Boolean = id in favIds()
+
+    fun toggleFav(id: String) {
+        mirrorFav(id, add = id !in favIds())
+    }
+
+    fun replaceFavs(ids: Set<String>) {
+        sp.edit().putStringSet(FAVS, ids).apply()
+    }
+
     private fun mirrorFav(id: String, add: Boolean) {
-        val cur = (sp.getStringSet("favs", emptySet()) ?: emptySet()).toMutableSet()
-        if ((if (add) cur.add(id) else cur.remove(id))) {
-            sp.edit().putStringSet("favs", cur).apply()
-        }
+        val cur = favIds().toMutableSet()
+        if ((if (add) cur.add(id) else cur.remove(id))) replaceFavs(cur)
     }
 
     /** A bare id from the old favourites set, enough for a tile until metadata is fetched. */
@@ -100,6 +110,7 @@ class LibraryPreferences(
 
     private companion object {
         const val MAX_ENTRIES = 500
+        const val FAVS = "favs"
         const val MIGRATED = "library_favs_migrated"
         const val LIBRARY_KEY = "library_json_"
     }

@@ -49,9 +49,12 @@ object EspnDateMapper {
         else -> game.startMs in w.startMs until w.endMs
     }
 
-    /** Boards for several Eastern dates as one list: each game once, earliest start first. */
+    /**
+     * Boards for several Eastern dates as one list: each game once, earliest start first. The key is the game's own
+     * ([EspnScoreboardClient.Score.key]): two games of a doubleheader share a name and a day, not an id.
+     */
     fun merge(boards: List<List<EspnScoreboardClient.Score>>): List<EspnScoreboardClient.Score> =
-        boards.flatten().distinctBy { it.name to it.startMs }.sortedBy { if (it.startMs > 0) it.startMs else Long.MAX_VALUE }
+        boards.flatten().distinctBy { it.key }.sortedBy { if (it.startMs > 0) it.startMs else Long.MAX_VALUE }
 
     /** "Yesterday", "Today", "Tomorrow", then "Sun 23", in [zone]. */
     fun label(offset: Int, zone: ZoneId, nowMs: Long, locale: Locale = Locale.getDefault()): String = when (offset) {
@@ -65,5 +68,5 @@ object EspnDateMapper {
     fun clock(ms: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
         if (ms <= 0L) "" else Instant.ofEpochMilli(ms).atZone(zone).format(DateTimeFormatter.ofPattern(timePattern(), locale))
 
-    fun timePattern(): String = if (AppPreferences.clock24) "HH:mm" else "h:mm a"
+    fun timePattern(): String = if (AppPreferences.general.clock24) "HH:mm" else "h:mm a"
 }

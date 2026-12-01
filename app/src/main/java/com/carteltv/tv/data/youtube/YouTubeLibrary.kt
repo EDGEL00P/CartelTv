@@ -5,7 +5,7 @@ import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
-/** The viewer's own YouTube history, saved list and recent searches, kept on the box. */
+/** The viewer's own YouTube history, saved list, recent searches and "Not interested" videos, kept on the box. */
 object YouTubeLibrary {
 
     @Serializable
@@ -24,6 +24,7 @@ object YouTubeLibrary {
     const val HISTORY_CAP = 80
     const val SAVED_CAP = 300
     const val SEARCH_CAP = 12
+    const val NOT_INTERESTED_CAP = 500
 
     /** [item] first, any earlier copy removed, trimmed to [cap]. */
     internal fun <T> front(list: List<T>, item: T, cap: Int, same: (T, T) -> Boolean): List<T> =
@@ -35,10 +36,31 @@ object YouTubeLibrary {
         return front(list, q, SEARCH_CAP) { a, b -> a.equals(b, ignoreCase = true) }
     }
 
-    private fun toEntry(v: YouTubeApiClient.YouTubeVideo) =
+    private fun toEntry(v: YouTubeVideo) =
         Entry(v.videoId, v.title, v.channel, v.duration, v.thumb, v.channelId, v.publishedMs, v.publishedText, v.viewsText)
+    // Every video has a still at a fixed address, so an entry saved without one (opened from a Watch Next card, which
+    // carries only the id and title) still shows its frame instead of a monogram.
     private fun toVideo(e: Entry) =
-        YouTubeApiClient.YouTubeVideo(e.id, e.title, e.channel, e.duration, e.thumb, e.channelId, e.publishedMs, e.publishedText, e.viewsText)
+        YouTubeVideo(
+            e.id, e.title, e.channel, e.duration, e.thumb ?: "https://i.ytimg.com/vi/${e.id}/hqdefault.jpg",
+            e.channelId, e.publishedMs, e.publishedText, e.viewsText,
+        )
+
+    /** [fresh] with whatever it lacks taken from [known]: a bare re-watch must not wipe what an earlier one learned. */
+    internal fun merged(fresh: Entry, known: Entry?): Entry =
+        if (known == null) {
+            fresh
+        } else {
+            fresh.copy(
+                channel = fresh.channel ?: known.channel,
+                duration = fresh.duration ?: known.duration,
+                thumb = fresh.thumb ?: known.thumb,
+                channelId = fresh.channelId ?: known.channelId,
+                publishedMs = if (fresh.publishedMs != 0L) fresh.publishedMs else known.publishedMs,
+                publishedText = fresh.publishedText ?: known.publishedText,
+                viewsText = fresh.viewsText ?: known.viewsText,
+            )
+        }
 
     private fun read(raw: String): List<Entry> =
         if (raw.isBlank()) emptyList() else runCatching { HttpSupport.json.decodeFromString<List<Entry>>(raw) }.getOrDefault(emptyList())
@@ -48,7 +70,7 @@ object YouTubeLibrary {
     @Volatile private var savedCache = EntryCache(null, emptyList())
 
     private fun historyEntries(): List<Entry> {
-        val raw = AppPreferences.youTubeHistoryRaw
+        val raw = AppPreferences.youtubeMods.youTubeHistoryRaw
         val cur = historyCache
         if (cur.raw == raw) return cur.entries
         val parsed = read(raw)
@@ -57,7 +79,7 @@ object YouTubeLibrary {
     }
 
     private fun savedEntries(): List<Entry> {
-        val raw = AppPreferences.youTubeSavedRaw
+        val raw = AppPreferences.youtubeMods.youTubeSavedRaw
         val cur = savedCache
         if (cur.raw == raw) return cur.entries
         val parsed = read(raw)
@@ -65,42 +87,54 @@ object YouTubeLibrary {
         return parsed
     }
 
-    fun history(): List<YouTubeApiClient.YouTubeVideo> = historyEntries().map(::toVideo)
+    fun history(): List<YouTubeVideo> = historyEntries().map(::toVideo)
 
-    fun noteWatched(v: YouTubeApiClient.YouTubeVideo) {
-        AppPreferences.youTubeHistoryRaw = HttpSupport.json.encodeToString(front(historyEntries(), toEntry(v), HISTORY_CAP) { a, b -> a.id == b.id })
+    fun noteWatched(v: YouTubeVideo) {
+        val known = historyEntries()
+        val entry = merged(toEntry(v), known.firstOrNull { it.id == v.videoId })
+        AppPreferences.youtubeMods.youTubeHistoryRaw = HttpSupport.json.encodeToString(front(known, entry, HISTORY_CAP) { a, b -> a.id == b.id })
     }
 
     /** Also drops the video from continue watching, here and in the system Watch Next row. */
     fun removeFromHistory(id: String) {
-        AppPreferences.youTubeHistoryRaw = HttpSupport.json.encodeToString(historyEntries().filterNot { it.id == id })
-        AppPreferences.removeRecentByRef("yt:$id")
+        AppPreferences.youtubeMods.youTubeHistoryRaw = HttpSupport.json.encodeToString(historyEntries().filterNot { it.id == id })
+        AppPreferences.watchHistory.removeRecentByRef("yt:$id")
     }
 
     fun clearHistory() {
-        AppPreferences.youTubeHistoryRaw = ""
+        AppPreferences.youtubeMods.youTubeHistoryRaw = ""
         // From recents rather than history, which is capped and may have dropped older ids.
-        AppPreferences.recentEntries().filter { it.ref.startsWith("yt:") }.forEach { AppPreferences.removeRecentByRef(it.ref) }
+        AppPreferences.watchHistory.recentEntries().filter { it.ref.startsWith("yt:") }.forEach { AppPreferences.watchHistory.removeRecentByRef(it.ref) }
     }
 
-    fun saved(): List<YouTubeApiClient.YouTubeVideo> = savedEntries().map(::toVideo)
+    fun saved(): List<YouTubeVideo> = savedEntries().map(::toVideo)
 
     fun isSaved(id: String): Boolean = savedEntries().any { it.id == id }
 
     /** Adds the video to the top of the saved list, or removes it if already there. Returns true when now saved. */
-    fun toggleSaved(v: YouTubeApiClient.YouTubeVideo): Boolean {
+    fun toggleSaved(v: YouTubeVideo): Boolean {
         val cur = savedEntries()
         return if (cur.any { it.id == v.videoId }) {
-            AppPreferences.youTubeSavedRaw = HttpSupport.json.encodeToString(cur.filterNot { it.id == v.videoId })
+            AppPreferences.youtubeMods.youTubeSavedRaw = HttpSupport.json.encodeToString(cur.filterNot { it.id == v.videoId })
             false
         } else {
-            AppPreferences.youTubeSavedRaw = HttpSupport.json.encodeToString(front(cur, toEntry(v), SAVED_CAP) { a, b -> a.id == b.id })
+            AppPreferences.youtubeMods.youTubeSavedRaw = HttpSupport.json.encodeToString(front(cur, toEntry(v), SAVED_CAP) { a, b -> a.id == b.id })
             true
         }
     }
 
-    fun searches(): List<String> = AppPreferences.youTubeSearchesRaw.split('\n').filter { it.isNotBlank() }
+    fun searches(): List<String> = AppPreferences.youtubeMods.youTubeSearchesRaw.split('\n').filter { it.isNotBlank() }
 
-    fun noteSearch(q: String) { AppPreferences.youTubeSearchesRaw = frontSearch(searches(), q).joinToString("\n") }
+    fun noteSearch(q: String) { AppPreferences.youtubeMods.youTubeSearchesRaw = frontSearch(searches(), q).joinToString("\n") }
+
+    fun notInterested(): Set<String> = notInterestedIds().toSet()
+
+    /** Keeps the video out of every feed from now on; the newest marks are kept when the list is full. */
+    fun markNotInterested(videoId: String) {
+        AppPreferences.youtubeMods.youTubeNotInterestedRaw =
+            front(notInterestedIds(), videoId, NOT_INTERESTED_CAP) { a, b -> a == b }.joinToString("\n")
+    }
+
+    private fun notInterestedIds(): List<String> = AppPreferences.youtubeMods.youTubeNotInterestedRaw.split('\n').filter { it.isNotBlank() }
 
 }

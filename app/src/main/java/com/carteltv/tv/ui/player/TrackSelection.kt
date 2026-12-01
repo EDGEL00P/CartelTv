@@ -18,6 +18,16 @@ internal data class TrackChoice(
 private const val AUTO = "auto"
 private const val OFF = "off"
 
+/** A subtitle pick that turned subtitles off, remembered as one. */
+internal const val TRACK_OFF: String = OFF
+
+/** A row's identity across players of the same title: its language plus what the row says about itself. */
+internal fun TrackRow.trackSignature(): String = "${language.orEmpty().lowercase(Locale.ROOT)}|$detail"
+
+/** The ref a hand-picked track belongs to: every episode of one series shares its series' choice. */
+internal fun trackKeyRef(refId: String): String =
+    if (!refId.startsWith("series:")) refId else "series:" + refId.removePrefix("series:").substringBefore('/')
+
 /** The language a subtitle preference names; null for "auto" and "off". */
 internal fun subtitlePrefLanguage(pref: String): String? = pref.trim().lowercase().takeUnless { it.isEmpty() || it == AUTO || it == OFF }
 
@@ -79,23 +89,62 @@ internal fun applyPreferredTracks(
     player: ExoPlayer,
     tracks: Tracks,
     includeAudio: Boolean = true,
+    /** The title or series whose hand-picked tracks win over the language rule; null to follow the rule alone. */
+    ref: String? = null,
 ) {
     val device = Locale.getDefault().language
     val audio = getTrackList(context, tracks, TrackType.AUDIO, context::getString)
+    val subtitles = getTrackList(context, tracks, TrackType.SUBTITLE, context::getString)
     val choice =
         chooseTracks(
             if (includeAudio) audio else audio.filter { it.isSelected },
-            getTrackList(context, tracks, TrackType.SUBTITLE, context::getString),
-            AppPreferences.preferredAudioLanguage,
+            subtitles,
+            AppPreferences.language.preferredAudioLanguage,
             // An explicit in-app language always wins; otherwise CaptioningManager decides.
             SystemCaptions.subtitlePref(
-                AppPreferences.preferredSubtitleLanguage,
+                AppPreferences.language.preferredSubtitleLanguage,
                 SystemCaptions.defaults(context),
                 device,
             ),
             device,
         )
-    applyTrackChoice(player, if (includeAudio) choice else choice.copy(audio = null))
+    val wanted = withRememberedTracks(choice, audio, subtitles, ref)
+    applyTrackChoice(player, if (includeAudio) wanted else wanted.copy(audio = null))
+}
+
+/**
+ * The tracks the viewer picked by hand for this title last time, where the same tracks are still in the file. A pick
+ * that is gone (another rip, a different episode) falls back to the language rule instead of guessing.
+ */
+private fun withRememberedTracks(
+    choice: TrackChoice,
+    audio: List<TrackRow>,
+    subtitles: List<TrackRow>,
+    ref: String?,
+): TrackChoice {
+    if (ref == null) return choice
+    val savedAudio = AppPreferences.playback.titleAudioTrack(ref)
+    val savedSubs = AppPreferences.playback.titleSubtitleTrack(ref)
+    val audioRow = savedAudio?.let { key -> audio.firstOrNull { !it.isOff && it.trackSignature() == key } }
+    val subsRow =
+        savedSubs
+            ?.takeIf { it != TRACK_OFF }
+            ?.let { key -> subtitles.firstOrNull { !it.isOff && it.trackSignature() == key } }
+    return TrackChoice(
+        audio = audioRow ?: choice.audio,
+        subtitle =
+            when {
+                savedSubs == TRACK_OFF -> null
+                subsRow != null -> subsRow
+                else -> choice.subtitle
+            },
+        subtitlesOff =
+            when {
+                savedSubs == TRACK_OFF -> true
+                subsRow != null -> false
+                else -> choice.subtitlesOff
+            },
+    )
 }
 
 internal fun applyTrackChoice(player: ExoPlayer, choice: TrackChoice) {

@@ -50,13 +50,66 @@ class CatalogDiskCache<T>(private val file: String, row: KSerializer<T>) {
         /** A saved list is only good for this provider account and this language choice, and never holds the password. */
         fun key(client: XtreamClient): String {
             val raw =
-                "$FILTER_VERSION|${client.baseUrl}|${client.username}|${AppPreferences.englishOnly}|" +
-                    AppPreferences.contentLanguages.map { it.code }.sorted().joinToString(",")
-            return MessageDigest
+                "$FILTER_VERSION|${client.baseUrl}|${client.username}|${AppPreferences.language.englishOnly}|" +
+                    AppPreferences.language.contentLanguages.map { it.code }.sorted().joinToString(",")
+            return hash(raw)
+        }
+
+        /** A saved copy of a provider's own listing, which no language setting changes: the account alone. */
+        fun accountKey(client: XtreamClient): String = hash("${client.baseUrl}|${client.username}")
+
+        private fun hash(raw: String): String =
+            MessageDigest
                 .getInstance("SHA-256")
                 .digest(raw.toByteArray())
                 .joinToString("") { "%02x".format(it) }
                 .take(24)
+    }
+}
+
+/**
+ * One serializable value saved to disk under a key, for a cache whose payload is not a bare list (an M3U
+ * playlist's entries and guide links, say). Written through a temporary file, so a crash mid-write never leaves
+ * half a value behind.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+class PayloadDiskCache<T>(private val file: String, payload: KSerializer<T>) {
+    @Serializable
+    class Stored<T>(val key: String, val savedAt: Long, val payload: T)
+
+    private val serializer = Stored.serializer(payload)
+
+    // Writes can overlap (a download's save and a revalidation's); one at a time keeps the temp file whole.
+    private val io = Any()
+
+    /** The saved value, or null when it is for another key, unreadable, or older than [maxAgeMs]. */
+    fun read(
+        dir: File,
+        key: String,
+        nowMs: Long,
+        maxAgeMs: Long = CatalogDiskCache.MAX_AGE_MS,
+    ): Stored<T>? =
+        synchronized(io) {
+            runCatching { File(dir, file).inputStream().buffered().use { json.decodeFromStream(serializer, it) } }
+                .getOrNull()
+                ?.takeIf { it.key == key && nowMs - it.savedAt in 0..maxAgeMs }
         }
+
+    fun write(
+        dir: File,
+        key: String,
+        savedAt: Long,
+        payload: T,
+    ) = synchronized(io) {
+        runCatching {
+            val tmp = File(dir, "$file.tmp")
+            tmp.outputStream().buffered().use { json.encodeToStream(serializer, Stored(key, savedAt, payload), it) }
+            if (!tmp.renameTo(File(dir, file))) tmp.delete()
+        }
+        Unit
+    }
+
+    private companion object {
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }

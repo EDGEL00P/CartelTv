@@ -1,8 +1,10 @@
 package com.carteltv.tv.data.simkl
 
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.util.trimTrailingSlash
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -26,13 +28,15 @@ object SimklClient {
         val qrUrl: String = verifyUrl,
     )
 
-    @Volatile var lastError: String = ""
-        private set
+    enum class PairResult { LINKED, EXPIRED, INVALID_CLIENT }
 
-    val isConfigured: Boolean get() = AppPreferences.simklClientId.isNotBlank()
-    val isConnected: Boolean get() = AppPreferences.simklToken.isNotBlank()
-    val userName: String get() = AppPreferences.simklUser
-    val isRateLimited: Boolean get() = System.currentTimeMillis() < AppPreferences.simklBlockedUntil
+    /** The body a rate-limited call answers with instead of asking Simkl again. */
+    @Volatile private var lastError: String = ""
+
+    val isConfigured: Boolean get() = AppPreferences.simkl.simklClientId.isNotBlank()
+    val isConnected: Boolean get() = AppPreferences.simkl.simklToken.isNotBlank()
+    val userName: String get() = AppPreferences.simkl.simklUser
+    val isRateLimited: Boolean get() = System.currentTimeMillis() < AppPreferences.simkl.simklBlockedUntil
 
     /** Computes the next UTC midnight + 10 min backoff timestamp for Simkl daily 429 limits (API-24 safe). */
     fun nextUtcResetMs(nowMs: Long = System.currentTimeMillis()): Long {
@@ -49,16 +53,16 @@ object SimklClient {
     }
 
     fun signOut() {
-        AppPreferences.simklToken = ""
-        AppPreferences.simklRefresh = ""
-        AppPreferences.simklUser = ""
-        AppPreferences.simklExpiresAt = 0L
-        AppPreferences.simklBlockedUntil = 0L
+        AppPreferences.simkl.simklToken = ""
+        AppPreferences.simkl.simklRefresh = ""
+        AppPreferences.simkl.simklUser = ""
+        AppPreferences.simkl.simklExpiresAt = 0L
+        AppPreferences.simkl.simklBlockedUntil = 0L
     }
 
     private fun recordRateLimit(daily: Boolean) {
         val until = if (daily) nextUtcResetMs() else System.currentTimeMillis() + 5 * 60_000L
-        AppPreferences.simklBlockedUntil = until
+        AppPreferences.simkl.simklBlockedUntil = until
         lastError =
             if (daily) {
                 "Simkl daily limit reached; retrying after UTC reset"
@@ -89,28 +93,26 @@ object SimklClient {
         val v = raw.trim()
         return when {
             v.isBlank() || v.startsWith("https://") || v.startsWith("http://") -> v
-
-            // bughunt:ignore kt-cleartext-http
             else -> "https://$v"
         }
     }
 
     private fun saveTokens(obj: JSONObject) {
-        AppPreferences.simklToken = obj.getString("access_token")
+        AppPreferences.simkl.simklToken = obj.getString("access_token")
         val refresh = obj.optString("refresh_token")
-        if (refresh.isNotBlank()) AppPreferences.simklRefresh = refresh
+        if (refresh.isNotBlank()) AppPreferences.simkl.simklRefresh = refresh
         if (obj.has("expires_in")) {
-            AppPreferences.simklExpiresAt = System.currentTimeMillis() + obj.optLong("expires_in") * 1000L
+            AppPreferences.simkl.simklExpiresAt = System.currentTimeMillis() + obj.optLong("expires_in") * 1000L
         }
     }
 
     private val refreshMutex = Mutex()
 
     private suspend fun refreshToken(): Boolean =
-        runCatching {
+        suspendRunCatching {
             refreshMutex.withLock {
-                val r = AppPreferences.simklRefresh
-                val cid = AppPreferences.simklClientId
+                val r = AppPreferences.simkl.simklRefresh
+                val cid = AppPreferences.simkl.simklClientId
                 if (r.isBlank() || cid.isBlank()) return@withLock false
                 val (code, text) =
                     postForm(
@@ -124,7 +126,7 @@ object SimklClient {
         }.getOrDefault(false)
 
     private suspend fun refreshIfDue() {
-        val exp = AppPreferences.simklExpiresAt
+        val exp = AppPreferences.simkl.simklExpiresAt
         if (exp > 0L && System.currentTimeMillis() > exp - 24 * 3600_000L) refreshToken()
     }
 
@@ -136,8 +138,8 @@ object SimklClient {
     ): Pair<Int, String> {
         if (isRateLimited) return 429 to lastError
         refreshIfDue()
-        val cid = AppPreferences.simklClientId
-        val tok = AppPreferences.simklToken
+        val cid = AppPreferences.simkl.simklClientId
+        val tok = AppPreferences.simkl.simklToken
         val sep = if ('?' in path) '&' else '?'
         val headers =
             mapOf(
@@ -167,7 +169,7 @@ object SimklClient {
 
     /** Starts OAuth 2.0 device pairing, falling back to legacy `/oauth/pin`. */
     suspend fun startPairing(): PinCode {
-        val cid = AppPreferences.simklClientId
+        val cid = AppPreferences.simkl.simklClientId
         check(cid.isNotBlank()) { "Configure Simkl Client ID first" }
         val (dc, dt) = postForm("/oauth2/device", mapOf("client_id" to cid, "scope" to "media:read media:write"))
         if (dc in 200..299) {
@@ -191,15 +193,15 @@ object SimklClient {
     }
 
     /** Polls Simkl until approved, cancelled, or expired. Suspends; cancellation stops the poll. */
-    suspend fun pollPairing(pin: PinCode): Boolean {
+    suspend fun pollPairing(pin: PinCode): PairResult {
         val deadline = System.currentTimeMillis() + pin.expiresInSec * 1000L
         var interval = pin.intervalSec.coerceAtLeast(2)
-        val cid = AppPreferences.simklClientId
+        val cid = AppPreferences.simkl.simklClientId
         while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(interval * 1000L)
+            delay(interval * 1000L)
             if (pin.deviceCode != null) {
                 val (code, text) =
-                    runCatching {
+                    suspendRunCatching {
                         postForm(
                             "/oauth2/token",
                             mapOf(
@@ -209,46 +211,38 @@ object SimklClient {
                             ),
                         )
                     }.getOrNull() ?: continue
-                val o = runCatching { JSONObject(text) }.getOrNull() ?: continue
+                val o = suspendRunCatching { JSONObject(text) }.getOrNull() ?: continue
                 if (code in 200..299 && o.optString("access_token").isNotBlank()) {
                     saveTokens(o)
                     fetchUserName()
-                    return true
+                    return PairResult.LINKED
                 }
                 when (o.optString("error")) {
                     "slow_down" -> {
                         interval += 5
                     }
 
-                    "expired_token" -> {
-                        lastError = "Code expired"
-                        return false
-                    }
-
-                    "invalid_client" -> {
-                        lastError = "Invalid Simkl Client ID"
-                        return false
-                    }
+                    "expired_token" -> return PairResult.EXPIRED
+                    "invalid_client" -> return PairResult.INVALID_CLIENT
                 }
             } else {
-                val (code, text) = runCatching { call("GET", "/oauth/pin/${pin.userCode}") }.getOrNull() ?: continue
+                val (code, text) = suspendRunCatching { call("GET", "/oauth/pin/${pin.userCode}") }.getOrNull() ?: continue
                 if (code !in 200..299) continue
-                val o = runCatching { JSONObject(text) }.getOrNull() ?: continue
+                val o = suspendRunCatching { JSONObject(text) }.getOrNull() ?: continue
                 if (o.optString("result") == "OK" && o.optString("access_token").isNotBlank()) {
-                    AppPreferences.simklToken = o.getString("access_token")
+                    AppPreferences.simkl.simklToken = o.getString("access_token")
                     fetchUserName()
-                    return true
+                    return PairResult.LINKED
                 }
             }
         }
-        lastError = "Code expired"
-        return false
+        return PairResult.EXPIRED
     }
 
     private suspend fun fetchUserName() {
-        runCatching {
+        suspendRunCatching {
             val (_, body) = call("GET", "/users/settings")
             JSONObject(body).optJSONObject("user")?.optString("name")
-        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { AppPreferences.simklUser = it }
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { AppPreferences.simkl.simklUser = it }
     }
 }

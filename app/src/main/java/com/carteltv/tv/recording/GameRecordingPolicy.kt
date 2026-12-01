@@ -36,9 +36,6 @@ object GameRecordingPolicy {
         return start to end - start
     }
 
-    /** One capture runs at a time, so any shared moment is a clash. */
-    fun overlaps(startA: Long, endA: Long, startB: Long, endB: Long): Boolean = startA < endB && startB < endA
-
     /** Two start times that belong to one meeting, not the next one between the same sides. */
     fun sameGame(a: Long, b: Long): Boolean = abs(a - b) < SAME_GAME_MS
 

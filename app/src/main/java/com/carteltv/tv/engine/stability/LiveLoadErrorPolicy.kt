@@ -1,8 +1,9 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.engine.stability
 
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 
@@ -23,7 +24,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
  * 3. Everything else (manifests, DRM, ads) keeps the stock behaviour.
  *
  * Non-retriable errors (ParserException and friends) are still refused outright by the stock policy
- * this extends, and VOD keeps the stock policy entirely: its failures have no ladder to catch them.
+ * this extends. A film or episode has [TitleLoadErrorPolicy] instead.
  */
 class LiveLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
 

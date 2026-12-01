@@ -1,12 +1,6 @@
 # Keep kotlinx.serialization models reflective metadata
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class com.carteltv.tv.data.model.** {
-    *** Companion;
-}
--keepclasseswithmembers class com.carteltv.tv.data.model.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
 
 # JNI entry points are resolved by symbol name (Java_com_carteltv_tv_engine_*).
 -keepclasseswithmembers,includedescriptorclasses class com.carteltv.tv.engine.** {

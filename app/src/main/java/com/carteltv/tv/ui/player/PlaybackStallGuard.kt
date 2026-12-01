@@ -9,12 +9,16 @@ import com.carteltv.tv.engine.stability.ChannelTuneRecoveryPolicy
  * and one that sits in BUFFERING for [stallMs] while it should be playing. Each costs a bounded
  * number of automatic retries; once those are spent the surface is told to give up instead of
  * spinning forever. Time the player spends paused or in the background does not count.
+ *
+ * A surface may also hand it a player error that is worth another go ([failed]). That draws on the
+ * same retries, [retryDelayMs] after the error.
  */
 internal class PlaybackStallGuard(
     private val maxRetries: Int = 2,
     private val startupMs: Long = ChannelTuneRecoveryPolicy.STARTUP_MS,
     private val stallMs: Long = STALL_MS,
     private val sustainedMs: Long = ChannelTuneRecoveryPolicy.SUSTAINED_MS,
+    private val retryDelayMs: Long = 1_000L,
 ) {
     enum class Kind { STARTUP, STALL }
 
@@ -35,13 +39,22 @@ internal class PlaybackStallGuard(
     private var stalledSinceMs: Long? = null
     private var lastCheckMs = 0L
     private var givenUp = false
+    private var failedAtMs: Long? = null
+    private var failedKind = Kind.STARTUP
 
     /** A (re)prepare begins, so the startup clock restarts. */
     fun attemptStarted(nowMs: Long) {
         attemptStartedMs = nowMs
         readySinceMs = null
         stalledSinceMs = null
+        failedAtMs = null
         givenUp = false
+    }
+
+    /** The player stopped on an error that may clear. [check] answers for it once [retryDelayMs] has passed. */
+    fun failed(nowMs: Long) {
+        failedKind = if (readySinceMs != null) Kind.STALL else Kind.STARTUP
+        failedAtMs = nowMs
     }
 
     /** A fresh start for the same player: the retry budget comes back. */
@@ -58,7 +71,10 @@ internal class PlaybackStallGuard(
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
             readySinceMs = null
             stalledSinceMs = null
-            return Outcome.None
+            val failedAt = failedAtMs
+            if (failedAt == null || playbackState == Player.STATE_ENDED || nowMs - failedAt < retryDelayMs) return Outcome.None
+            failedAtMs = null
+            return runOut(failedKind, nowMs)
         }
         if (!playing) {
             // Stand still while the viewer or the system has the player paused.

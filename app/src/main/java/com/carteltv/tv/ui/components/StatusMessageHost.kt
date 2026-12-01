@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,13 +17,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.Modifier
 import androidx.tv.material3.Text
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.floatingPane
 import kotlinx.coroutines.delay
 
 /**
@@ -63,16 +63,18 @@ fun StatusMessageHost() {
         }
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(ThemeSpec.Motion.tweenMid()) +
-                slideInVertically(ThemeSpec.Motion.tweenMid()) { it / 2 },
-            exit = fadeOut(ThemeSpec.Motion.tweenMid()) +
-                slideOutVertically(ThemeSpec.Motion.tweenMid()) { it / 2 },
+            enter =
+                fadeIn(ThemeSpec.Motion.tweenMid()) +
+                    slideInVertically(ThemeSpec.Motion.tweenMid()) { it / 2 },
+            exit =
+                fadeOut(ThemeSpec.Motion.tweenMid()) +
+                    slideOutVertically(ThemeSpec.Motion.tweenMid()) { it / 2 },
         ) {
             TransientStatus.message?.let { msg ->
                 Row(
                     Modifier
                         .semantics { liveRegion = LiveRegionMode.Polite }
-                        .background(ThemeSemantics.surfaceFloat, RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                        .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                         .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

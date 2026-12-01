@@ -1,409 +1,668 @@
 package com.carteltv.tv.ui.youtube
-import androidx.compose.foundation.ExperimentalFoundationApi
+
+import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.carteltv.tv.R
-import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.youtube.YouTubeApiClient
+import com.carteltv.tv.data.youtube.YouTubeChannel
+import com.carteltv.tv.data.youtube.YouTubeChannelPage
+import com.carteltv.tv.data.youtube.YouTubeChannelTab
+import com.carteltv.tv.data.youtube.YouTubeItem
 import com.carteltv.tv.data.youtube.YouTubeLibrary
+import com.carteltv.tv.data.youtube.YouTubePlaylist
 import com.carteltv.tv.data.youtube.YouTubeSession
+import com.carteltv.tv.data.youtube.YouTubeShelf
+import com.carteltv.tv.data.youtube.YouTubeShort
+import com.carteltv.tv.data.youtube.YouTubeSortOrder
 import com.carteltv.tv.data.youtube.YouTubeSubscriptions
-import com.carteltv.tv.ui.catalog.CatalogGridLoading
+import com.carteltv.tv.data.youtube.YouTubeTopic
+import com.carteltv.tv.data.youtube.YouTubeVideo
+import com.carteltv.tv.ui.components.ActionButton
 import com.carteltv.tv.ui.components.CardArtwork
-import com.carteltv.tv.ui.components.DeckButton
-import com.carteltv.tv.ui.components.DeckCard
-import com.carteltv.tv.ui.components.DeckEyebrow
-import com.carteltv.tv.ui.components.DeckLead
-import com.carteltv.tv.ui.components.DeckRail
-import com.carteltv.tv.ui.components.DeckShape
-import com.carteltv.tv.ui.components.DeckStage
-import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.FilterChip
-import com.carteltv.tv.ui.components.SectionTitle
-import com.carteltv.tv.ui.components.TvTextField
-import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.combinedClickableNoIndication
-import com.carteltv.tv.ui.components.restoreRowFocus
-import com.carteltv.tv.ui.components.shimmer
-import com.carteltv.tv.ui.nav.ShellStart
-import com.carteltv.tv.ui.nav.ShellTop
-import com.carteltv.tv.ui.player.PlayerGlyph
-import com.carteltv.tv.ui.player.PlayerGlyphIcon
-import com.carteltv.tv.ui.sports.DialogButton
-import com.carteltv.tv.ui.sports.DialogFrame
+import com.carteltv.tv.ui.components.SubNavTab
+import com.carteltv.tv.ui.nav.PageChipRow
+import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusLift
-import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.glassSurface
-import kotlinx.coroutines.delay
-
-private typealias Video = YouTubeApiClient.YouTubeVideo
 
 /**
- * Every YouTube page on the shared deck stage, the way Movies and Library are laid out: a hero for the picked video
- * over glass shelves. Search keeps its own field and result rows.
+ * CARTEL · YOUTUBE's pages, in YouTube's own arrangement: a header where the page has one, then runs of 16:9 clips
+ * with the channel's face, the title and the clip's numbers under each frame (see [YouTubePage]).
+ *
+ * The pages used to ride the catalogue deck — one picked title's art behind a hero, poster shelves under it — which
+ * made YouTube read like a streaming service. YouTube is a crate of clips, so the pages are a grid; the player, the
+ * search list and the Shorts feed keep their own shape.
  */
+
+/** What the YouTube pages ask of the screen that holds them. */
+internal class YouTubeActions(
+    val play: (YouTubeVideo, List<YouTubeVideo>) -> Unit,
+    /** Plays these Shorts from the first on. */
+    val playShorts: (List<YouTubeShort>) -> Unit,
+    /** Opens a page on top of the one shown. */
+    val open: (YouTubeView) -> Unit,
+    /** Shows another page of the same kind in this one's place, such as the next Explore topic. */
+    val swap: (YouTubeView) -> Unit,
+    val menu: (YouTubeVideo) -> Unit,
+    val toggleSaved: (YouTubeVideo) -> Unit,
+    val toggleSub: (YouTubeSubscriptions.Sub) -> Unit,
+    val reloadSubs: () -> Unit,
+    val clearHistory: () -> Unit,
+)
+
+/** Every YouTube page. Search keeps its own field and result rows. */
 @Composable
 internal fun YouTubeStage(
-    view: String,
+    view: YouTubeView,
+    browse: YouTubeBrowseState,
+    libTick: Int,
     entry: FocusRequester,
     resetTick: Int,
-    shelves: List<YouTubeApiClient.YouTubeShelf>,
-    extraShelves: List<YouTubeApiClient.YouTubeShelf>,
-    results: List<Video>,
-    query: String,
-    busy: Boolean,
-    notice: String?,
-    libTick: Int,
-    subs: List<YouTubeSubscriptions.Sub>,
-    subFeed: List<Video>,
-    subBusy: Boolean,
-    channel: YouTubeApiClient.YouTubeChannel?,
-    channelBusy: Boolean,
-    channelNotice: String?,
-    onQuery: (String) -> Unit,
-    onSearch: () -> Unit,
-    onRecentSearch: (String) -> Unit,
-    onRetryFeed: () -> Unit,
-    onClearHistory: () -> Unit,
-    onPlay: (Video, List<Video>) -> Unit,
-    onMenu: (Video) -> Unit,
-    onToggleSaved: (Video) -> Unit,
-    onOpenChannel: (String, String) -> Unit,
-    onToggleSub: (YouTubeSubscriptions.Sub) -> Unit,
-    onRefreshSubs: () -> Unit,
+    actions: YouTubeActions,
 ) {
-    val savedIds = remember(libTick) { YouTubeLibrary.saved().map { it.videoId }.toSet() }
-    val context = LocalContext.current
-
-    @Composable
-    fun rail(
-        title: String,
-        videos: List<Video>,
-        secondary: String? = null,
-        onSecondary: (() -> Unit)? = null,
-    ): DeckRail {
-        val list = videos.distinctBy { it.videoId }
-        val shape = if (title.contains("short", ignoreCase = true)) DeckShape.POSTER else DeckShape.WIDE
-        return DeckRail(
-            title,
-            title,
-            shape,
-            list.map { v ->
-                DeckCard(
-                    key = v.videoId,
-                    title = v.title,
-                    onClick = { onPlay(v, list) },
-                    subtitle = byline(v),
-                    art = v.thumb,
-                    progress = resumeFraction(v),
-                    badge = if (v.isLive) stringResource(R.string.youtube_live_badge) else v.duration,
-                    menu = { onMenu(v) },
-                    primaryLabel = stringResource(R.string.youtube_play),
-                    secondaryLabel =
-                        secondary ?: stringResource(
-                            if (v.videoId in savedIds) R.string.youtube_remove_from_saved else R.string.youtube_save_for_later,
-                        ),
-                    onSecondary = onSecondary ?: { onToggleSaved(v) },
-                )
-            },
-        )
-    }
-
-    @Composable
-    fun deck(
-        rails: List<DeckRail>,
-        empty: String,
-        loading: Boolean = false,
-        onRetry: (() -> Unit)? = null,
-    ) {
-        when {
-            rails.any { it.cards.isNotEmpty() } -> {
-                key(view) { DeckStage(rails, youTubeZone(view), entry, resetTick = resetTick) }
-            }
-
-            loading -> {
-                CatalogGridLoading()
-            }
-
-            else -> {
-                EmptyState(
-                    empty,
-                    modifier = Modifier.padding(top = ShellTop),
-                    actionLabel = if (onRetry != null) stringResource(R.string.catalog_retry) else null,
-                    onAction = onRetry,
-                )
-            }
-        }
-    }
-
+    val resources = LocalResources.current
+    val labels = remember(resources) { YouTubeLabels(resources) }
     when (view) {
-        "SEARCH" -> {
-            SearchStage(query, results, busy, notice, libTick, savedIds, onQuery, onSearch, onRecentSearch, onPlay, onMenu)
+        YouTubeView.Home -> HomePage(view, browse, libTick, entry, resetTick, labels, actions)
+        // Only the result rows mark what is already saved, so only that page reads the saved list.
+        YouTubeView.Search -> {
+            val saved = remember(libTick) { YouTubeLibrary.saved().mapTo(HashSet()) { it.videoId } }
+            YouTubeSearch(browse, saved, libTick, entry, actions)
         }
+        is YouTubeView.Explore -> ExplorePage(view, browse.explore, entry, resetTick, labels, actions)
+        YouTubeView.Subscriptions -> SubscriptionsPage(browse, entry, resetTick, labels, actions)
+        YouTubeView.Library -> LibraryPage(browse, libTick, entry, resetTick, labels, actions)
+        YouTubeView.History -> HistoryPage(libTick, entry, resetTick, labels, actions)
+        is YouTubeView.Channel -> ChannelPage(view, browse, libTick, entry, resetTick, labels, actions)
+        is YouTubeView.Playlist -> PlaylistPage(view, browse, entry, resetTick, labels, actions)
+    }
+}
 
-        "CHANNEL" -> {
-            ChannelStage(
-                channel = channel,
-                subscribed = remember(libTick, channel?.id) { YouTubeSubscriptions.isSubscribed(channel?.id) },
-                rails = listOf(rail(stringResource(R.string.youtube_recent_videos_rail), channel?.videos.orEmpty())),
-                entry = entry,
-                busy = channelBusy,
-                notice = channelNotice,
-                onToggleSub = onToggleSub,
-            )
+// ── Pages ──
+
+@Composable
+private fun HomePage(
+    view: YouTubeView,
+    browse: YouTubeBrowseState,
+    libTick: Int,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val subFeed = browse.subFeed.items
+    val local = remember(libTick, subFeed) { localShelves(resources, subFeed) }
+    val feed = browse.home
+    val sections =
+        remember(local, feed.items, labels, actions) {
+            (local + feed.items).flatMapIndexed { at, shelf -> shelf.section("shelf:$at", labels, actions) }.distinctClips()
         }
+    YouTubePage(
+        zone = view.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state = pageState(resources, feed, failed = R.string.youtube_feed_failed),
+        onNearLast = feed::loadMore,
+    )
+}
 
-        "HISTORY" -> {
-            val history = remember(libTick) { YouTubeLibrary.history() }
-            deck(
-                listOf(
-                    rail(
-                        stringResource(R.string.youtube_history),
-                        history,
-                        stringResource(R.string.youtube_clear_history),
-                        onClearHistory,
-                    ),
-                ),
-                stringResource(R.string.youtube_history_empty),
-            )
+@Composable
+private fun ExplorePage(
+    view: YouTubeView.Explore,
+    feed: YouTubeFeed<YouTubeShelf>,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val sections =
+        remember(feed.items, labels, actions) {
+            feed.items.flatMapIndexed { at, shelf -> shelf.section("explore:$at", labels, actions) }.distinctClips()
         }
+    YouTubePage(
+        zone = view.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state = pageState(resources, feed),
+        header = {
+            PageChipRow(gutter = 0.dp) {
+                items(YouTubeTopic.entries) { topic ->
+                    FilterChip(stringResource(topic.labelRes), topic == view.topic) { actions.swap(YouTubeView.Explore(topic)) }
+                }
+            }
+        },
+        onNearLast = feed::loadMore,
+    )
+}
 
-        "LIBRARY" -> {
-            val saved = remember(libTick) { YouTubeLibrary.saved() }
-            val history = remember(libTick) { YouTubeLibrary.history() }
-            deck(
-                listOf(
-                    rail(stringResource(R.string.youtube_watch_later), saved),
-                    rail(stringResource(R.string.youtube_history), history),
-                ),
-                stringResource(R.string.youtube_library_empty),
-            )
+@Composable
+private fun SubscriptionsPage(
+    browse: YouTubeBrowseState,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val feed = browse.subFeed
+    val sections =
+        remember(feed.items, browse.subs, labels, actions) {
+            buildList {
+                if (feed.items.isNotEmpty()) {
+                    addAll(sectionOf("uploads", resources.getString(R.string.youtube_latest_uploads), feed.items, labels, actions))
+                }
+                if (browse.subs.isNotEmpty()) {
+                    add(
+                        YouTubeRun(
+                            "channels",
+                            resources.getString(R.string.youtube_channels),
+                            browse.subs.map { channelTile(YouTubeChannel(it.id, it.name, it.avatar), actions) },
+                            SectionLayout.RAIL,
+                        ),
+                    )
+                }
+            }.distinctClips()
         }
+    // The feed never fails outright: a signed-in account with nothing to show is one whose feed did not load.
+    val status =
+        when {
+            feed.status == FeedStatus.IDLE || feed.status == FeedStatus.LOADING -> FeedStatus.LOADING
+            YouTubeSession.signedIn() -> FeedStatus.FAILED
+            else -> FeedStatus.READY
+        }
+    YouTubePage(
+        zone = YouTubeView.Subscriptions.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state = pageState(resources, status, R.string.youtube_subs_failed, R.string.youtube_subs_empty, actions.reloadSubs),
+        header = {
+            FilterChip(labels.refresh, selected = false) { actions.reloadSubs() }
+        },
+    )
+}
 
-        "SUBS" -> {
-            val signedIn = YouTubeSession.signedIn()
-            val channels =
-                DeckRail(
-                    "channels",
-                    stringResource(R.string.youtube_channels),
-                    DeckShape.TILE,
-                    subs.map { s ->
-                        DeckCard(
-                            key = s.id,
-                            title = s.name,
-                            onClick = { onOpenChannel(s.id, s.name) },
-                            art = s.avatar,
-                            primaryLabel = stringResource(R.string.youtube_open_channel),
-                            secondaryLabel = stringResource(R.string.youtube_refresh),
-                            onSecondary = onRefreshSubs,
-                        )
-                    },
+@Composable
+private fun LibraryPage(
+    browse: YouTubeBrowseState,
+    libTick: Int,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val saved = remember(libTick) { YouTubeLibrary.saved() }
+    val history = remember(libTick) { YouTubeLibrary.history() }
+    // Saved is built first, so a clip kept in both Saved and History stays in Saved and leaves History.
+    val sections =
+        remember(saved, history, browse.liked.items, browse.watchLater.items, browse.playlists.items, labels, actions) {
+            buildList {
+                addAll(sectionOf("saved", resources.getString(R.string.youtube_saved_for_later), saved, labels, actions))
+                addAll(sectionOf("liked", resources.getString(R.string.youtube_liked_videos), browse.liked.items, labels, actions))
+                addAll(sectionOf("watchLater", resources.getString(R.string.youtube_watch_later_rail), browse.watchLater.items, labels, actions))
+                addAll(sectionOf("playlists", resources.getString(R.string.youtube_your_playlists), browse.playlists.items, labels, actions))
+                addAll(sectionOf("history", resources.getString(R.string.youtube_history), history, labels, actions))
+            }.distinctClips()
+        }
+    val loading = listOf(browse.liked, browse.watchLater, browse.playlists).any { it.status == FeedStatus.LOADING }
+    YouTubePage(
+        zone = YouTubeView.Library.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state = YouTubePageState(if (loading) FeedStatus.LOADING else FeedStatus.READY, resources.getString(R.string.youtube_library_empty)),
+    )
+}
+
+@Composable
+private fun HistoryPage(
+    libTick: Int,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val history = remember(libTick) { YouTubeLibrary.history() }
+    val sections = remember(history, labels, actions) { sectionOf("history", null, history, labels, actions) }
+    YouTubePage(
+        zone = YouTubeView.History.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state = YouTubePageState(FeedStatus.READY, resources.getString(R.string.youtube_history_empty)),
+        header = {
+            FilterChip(labels.clearHistory, selected = false) { actions.clearHistory() }
+        },
+    )
+}
+
+@Composable
+private fun ChannelPage(
+    view: YouTubeView.Channel,
+    browse: YouTubeBrowseState,
+    libTick: Int,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val feed = browse.tab
+    val page = browse.channel?.takeIf { it.channel.id == view.id }
+    // A feed can repeat a clip across its pages; one copy, as on every other page.
+    val sections = remember(feed.items, labels, actions) { sectionOf("tab", null, feed.items, labels, actions).distinctClips() }
+    YouTubePage(
+        zone = view.zone,
+        entry = entry,
+        sections = if (page == null) emptyList() else sections,
+        resetTick = resetTick,
+        state = pageState(resources, feed),
+        header =
+            if (page == null) {
+                null
+            } else {
+                {
+                    val subscribed = remember(libTick, page.channel.id) { YouTubeSubscriptions.isSubscribed(page.channel.id) }
+                    ChannelHeader(page, subscribed, labels, browse, actions)
+                }
+            },
+        onNearLast = feed::loadMore,
+    )
+}
+
+@Composable
+private fun PlaylistPage(
+    view: YouTubeView.Playlist,
+    browse: YouTubeBrowseState,
+    entry: FocusRequester,
+    resetTick: Int,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+) {
+    val resources = LocalResources.current
+    val feed = browse.playlist
+    val head = browse.playlistHead?.takeIf { feed.key == view.id }
+    val sections = remember(feed.items, labels, actions) { sectionOf("videos", null, feed.items, labels, actions).distinctClips() }
+    YouTubePage(
+        zone = view.zone,
+        entry = entry,
+        sections = sections,
+        resetTick = resetTick,
+        state =
+            YouTubePageState(
+                feed.status,
+                resources.getString(R.string.youtube_page_failed),
+                resources.getString(R.string.youtube_playlist_empty),
+                feed::retry,
+            ),
+        header = if (head == null) null else { { PlaylistHeader(head, feed.items, labels, actions) } },
+        onNearLast = feed::loadMore,
+    )
+}
+
+// ── Page headers ──
+
+/** A channel as YouTube opens it: its banner, its face and numbers, Subscribe, then its tabs. */
+@Composable
+private fun ChannelHeader(
+    page: YouTubeChannelPage,
+    subscribed: Boolean,
+    labels: YouTubeLabels,
+    browse: YouTubeBrowseState,
+    actions: YouTubeActions,
+) {
+    val channel = page.channel
+    Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(BannerHeight)
+                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
+                .background(ThemeSemantics.surfaceRaised),
+        ) {
+            CardArtwork(page.banner, channel.name, Modifier.fillMaxSize())
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.lg)) {
+            Box(
+                Modifier.size(ChannelFace).clip(CircleShape).background(ThemeSemantics.surfaceRaised),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (channel.avatar.isNullOrBlank()) {
+                    PhosphorIcon(R.drawable.ph_user, ThemeSemantics.textSecondary, ChannelGlyph)
+                } else {
+                    CardArtwork(channel.avatar, channel.name, Modifier.fillMaxSize())
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
+                Text(
+                    channel.name,
+                    fontSize = ThemeSpec.Type.title,
+                    fontFamily = ThemeSpec.Font.display,
+                    fontWeight = FontWeight.Bold,
+                    color = ThemeSemantics.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            deck(
-                listOf(rail(stringResource(R.string.youtube_latest_uploads), subFeed), channels),
-                empty =
-                    when {
-                        subBusy -> stringResource(R.string.youtube_subs_loading)
-                        signedIn -> stringResource(R.string.youtube_subs_failed)
-                        else -> stringResource(R.string.youtube_subs_empty)
-                    },
-                loading = subBusy,
-                onRetry = if (signedIn) onRefreshSubs else null,
-            )
+                Text(
+                    listOfNotNull(channel.handle, channel.subscribers, page.videoCount).joinToString(META_SEPARATOR),
+                    fontSize = ThemeSpec.Type.micro,
+                    color = ThemeSemantics.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ActionButton(
+                if (subscribed) labels.unsubscribe else labels.subscribe,
+                filled = !subscribed,
+            ) { actions.toggleSub(YouTubeSubscriptions.Sub(channel.id, channel.name, channel.avatar)) }
         }
-
-        "TRENDING" -> {
-            val trending =
-                shelves.firstOrNull { it.title.contains("Trending", true) }?.videos
-                    ?: shelves.flatMap { it.videos }.distinctBy { it.videoId }.take(24)
-            deck(
-                listOf(rail(stringResource(R.string.youtube_trending_now), trending)),
-                empty = notice ?: stringResource(R.string.youtube_trending_empty),
-                loading = busy,
-                onRetry = onRetryFeed,
-            )
+        PageChipRow(gutter = 0.dp) {
+            items(page.tabs) { pick ->
+                SubNavTab(stringResource(pick.labelRes), pick == browse.channelTab) { browse.pickTab(pick) }
+            }
         }
-
-        else -> {
-            deck(
-                homeShelves(context, shelves, extraShelves).map { rail(it.title, it.videos) },
-                empty = notice ?: stringResource(R.string.youtube_nothing_yet),
-                loading = busy,
-                onRetry = onRetryFeed,
-            )
+        if (browse.sorts.isNotEmpty()) {
+            PageChipRow(gutter = 0.dp) {
+                items(browse.sorts) { choice ->
+                    FilterChip(stringResource(choice.order.labelRes), choice.selected) { browse.pickSort(choice) }
+                }
+            }
         }
     }
 }
 
+/** A playlist as YouTube opens it: its frame, its name and numbers, then Play all. */
 @Composable
-private fun ChannelStage(
-    channel: YouTubeApiClient.YouTubeChannel?,
-    subscribed: Boolean,
-    rails: List<DeckRail>,
-    entry: FocusRequester,
-    busy: Boolean,
-    notice: String?,
-    onToggleSub: (YouTubeSubscriptions.Sub) -> Unit,
+private fun PlaylistHeader(
+    head: YouTubePlaylist,
+    videos: List<YouTubeVideo>,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
 ) {
-    if (channel == null) {
-        if (busy) {
-            CatalogGridLoading()
-        } else {
-            EmptyState(notice ?: stringResource(R.string.youtube_channel_empty), modifier = Modifier.padding(top = ShellTop))
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(PlaylistArtWidth)
+                .height(PlaylistArtHeight)
+                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
+                .background(ThemeSemantics.surfaceRaised),
+        ) {
+            CardArtwork(head.thumb, head.title, Modifier.fillMaxSize())
         }
-        return
-    }
-    val count = stringResource(R.string.youtube_recent_videos, channel.videos.size)
-    val lead =
-        DeckLead(channel.videos.firstOrNull()?.thumb) { primary, _ ->
-            DeckEyebrow(stringResource(R.string.youtube_channel))
+        Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
             Text(
-                channel.name,
-                fontSize = ThemeSpec.Type.display,
+                head.title,
+                fontSize = ThemeSpec.Type.title,
                 fontFamily = ThemeSpec.Font.display,
                 fontWeight = FontWeight.Bold,
-                color = ThemeSemantics.onMedia,
-                maxLines = 1,
+                color = ThemeSemantics.textPrimary,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                count,
-                fontSize = ThemeSpec.Type.label,
-                fontFamily = ThemeSpec.Font.broadcast,
-                color = ThemeSemantics.onMediaMuted,
+                listOfNotNull(head.owner, head.videoCount).joinToString(META_SEPARATOR),
+                fontSize = ThemeSpec.Type.micro,
+                color = ThemeSemantics.textSecondary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(ThemeSpec.Space.md))
-            DeckButton(
-                stringResource(if (subscribed) R.string.youtube_unsubscribe else R.string.youtube_subscribe),
-                primary = true,
-                modifier = primary,
-            ) {
-                onToggleSub(YouTubeSubscriptions.Sub(channel.id, channel.name, channel.avatar))
+            if (videos.isNotEmpty()) {
+                ActionButton(labels.playAll, filled = true) { actions.play(videos.first(), videos) }
             }
         }
-    key(channel.id) { DeckStage(rails, youTubeZone("CHANNEL:${channel.id}"), entry, lead = lead) }
+    }
 }
 
-internal fun youTubeZone(view: String): String = "youtube:$view"
+// ── Tiles ──
 
-/** Home's shelves in the order a viewer looks for them, under the house names, one shelf per name. */
-private fun homeShelves(
-    context: android.content.Context,
-    youtubeShelves: List<YouTubeApiClient.YouTubeShelf>,
-    extraShelves: List<YouTubeApiClient.YouTubeShelf>,
-): List<YouTubeApiClient.YouTubeShelf> {
-    val merged = (extraShelves + youtubeShelves).filter { it.videos.isNotEmpty() }
-    val byTitle = merged.associateBy { it.title.lowercase() }
-    val ordered =
-        buildList {
-            byTitle["trending now"]?.let(::add) ?: byTitle["trending"]?.let(::add)
-            byTitle["from your subscriptions"]?.let(::add)
-            byTitle["continue watching"]?.let(::add)
-            byTitle["recommended for you"]?.let(::add) ?: byTitle["recommended"]?.let(::add)
-            byTitle["shorts"]?.let(::add)
-            byTitle["playlists"]?.let(::add)
-            byTitle["watch later"]?.let(::add) ?: byTitle["saved for later"]?.let(::add)
-            merged.forEach { s -> if (none { it.title == s.title }) add(s) }
+/** The words a page's tiles share, read once per page rather than once per tile. */
+private class YouTubeLabels(
+    resources: Resources,
+) {
+    val live: String = resources.getString(R.string.common_live)
+    val shorts: String = resources.getString(R.string.youtube_kind_shorts)
+    val subscribe: String = resources.getString(R.string.youtube_subscribe)
+    val unsubscribe: String = resources.getString(R.string.youtube_unsubscribe)
+    val playAll: String = resources.getString(R.string.youtube_play_all)
+    val refresh: String = resources.getString(R.string.youtube_refresh)
+    val clearHistory: String = resources.getString(R.string.youtube_clear_history)
+}
+
+/**
+ * Each item once, in the order the runs were put on the page: the run that holds it first keeps it, the later copy
+ * goes, and a run left with nothing goes with it. Tiles match by key — a clip's video id, a playlist's or channel's
+ * id — so the same clip is caught across two runs whatever put it there. Callers list their most personal run first.
+ *
+ * The set lives for one assembly by design. A feed publishes each new page as a new list, so an appended page
+ * reassembles the page and is walked against everything already on screen; a set kept across assemblies would go on
+ * hiding a clip after it had become the only copy left.
+ */
+private fun List<YouTubeRun>.distinctClips(): List<YouTubeRun> {
+    // A clip's tile key is its video id, so the same clip matches across a local shelf and a YouTube one.
+    val seen = HashSet<String>()
+    return mapNotNull { run ->
+        val kept = run.tiles.filter { seen.add(it.key) }
+        when {
+            kept.isEmpty() -> null
+            kept.size == run.tiles.size -> run
+            else -> YouTubeRun(run.key, run.title, kept, run.layout)
         }
-    return ordered
-        .map { shelf ->
-            val t = shelf.title.lowercase()
-            val renamed =
-                when {
-                    t == "continue watching" -> context.getString(R.string.youtube_shelf_continue)
-                    t == "saved for later" -> context.getString(R.string.youtube_watch_later)
-                    t.contains("recommend") -> context.getString(R.string.youtube_shelf_recommended)
-                    t.contains("trending") -> context.getString(R.string.youtube_trending_now)
-                    else -> shelf.title
-                }
-            if (renamed == shelf.title) shelf else YouTubeApiClient.YouTubeShelf(renamed, shelf.videos)
-        }.distinctBy { it.title }
+    }
 }
 
-/** How far through a half-watched video is; 0 when it has not been started. */
-private fun resumeFraction(v: Video): Float {
-    val resumeMs = AppPreferences.titleResumeMs("yt:${v.videoId}")
-    val total = durationSecs(v.duration) * 1000L
-    return if (resumeMs > 5_000L && total > 0) (resumeMs.toFloat() / total).coerceIn(0.02f, 1f) else 0f
+/** A paged page's blank state: its failure line, its empty line and its retry. */
+private fun pageState(
+    resources: Resources,
+    feed: YouTubeFeed<*>,
+    @StringRes failed: Int = R.string.youtube_page_failed,
+    @StringRes empty: Int = R.string.youtube_nothing_yet,
+): YouTubePageState = YouTubePageState(feed.status, resources.getString(empty), resources.getString(failed), feed::retry)
+
+/** The same for a page that decides its own status. */
+private fun pageState(
+    resources: Resources,
+    status: FeedStatus,
+    @StringRes failed: Int,
+    @StringRes empty: Int,
+    onRetry: () -> Unit,
+): YouTubePageState = YouTubePageState(status, resources.getString(empty), resources.getString(failed), onRetry)
+
+/**
+ * A section of a page: [items] in YouTube's own frames, under [title] where the page names the run. YouTube shelves
+ * Shorts apart from clips and so does this: a run that mixes them becomes a grid of clips with the Shorts in a rail
+ * under it, because a 9:16 tile in a column of 16:9 frames drops that row's captions off the grid's baseline.
+ */
+private fun sectionOf(
+    key: String,
+    title: String?,
+    items: List<YouTubeItem>,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+): List<YouTubeRun> {
+    val clips = items.filterNot { it is YouTubeShort }
+    val shorts = items.filterIsInstance<YouTubeShort>()
+    return when {
+        items.isEmpty() -> emptyList()
+        shorts.isEmpty() -> listOf(YouTubeRun(key, title, clips.tiles(labels, actions), SectionLayout.GRID))
+        clips.isEmpty() -> listOf(YouTubeRun(key, title, shorts.tiles(labels, actions), SectionLayout.RAIL))
+        else ->
+            listOf(
+                YouTubeRun(key, title, clips.tiles(labels, actions), SectionLayout.GRID),
+                // No heading of its own: the run's heading already names the section the Shorts came from.
+                YouTubeRun("$key:shorts", null, shorts.tiles(labels, actions), SectionLayout.RAIL),
+            )
+    }
 }
 
-/** "1:02:03" / "12:34" → seconds; 0 when absent or unparsable (e.g. LIVE). */
-private fun durationSecs(d: String?): Long =
-    d?.split(":")?.map { it.toLongOrNull() ?: return 0L }?.fold(0L) { acc, p -> acc * 60 + p } ?: 0L
+private fun YouTubeShelf.section(
+    key: String,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+): List<YouTubeRun> = sectionOf(key, title, items, labels, actions)
+
+/** Every item of a run in its YouTube frame. */
+private fun List<YouTubeItem>.tiles(
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+): List<YouTubeTileSpec> {
+    val videos = filterIsInstance<YouTubeVideo>()
+    val shorts = filterIsInstance<YouTubeShort>()
+    return map { item ->
+        when (item) {
+            is YouTubeVideo -> videoTile(item, videos, labels, actions)
+            is YouTubeShort -> shortTile(item, shorts, labels, actions)
+            is YouTubePlaylist -> playlistTile(item, actions)
+            is YouTubeChannel -> channelTile(item, actions)
+        }
+    }
+}
+
+/** A clip: its frame, its channel's face, and views · age under the title, as YouTube sets it. */
+private fun videoTile(
+    v: YouTubeVideo,
+    list: List<YouTubeVideo>,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+): YouTubeTileSpec =
+    YouTubeTileSpec(
+        key = v.key,
+        title = v.title,
+        play = { actions.play(v, list.ifEmpty { listOf(v) }) },
+        menu = { actions.menu(v) },
+        art = v.thumb,
+        badge = if (v.isLive) labels.live else v.duration,
+        live = v.isLive,
+        progress = resumeFraction(v),
+        avatar = v.channelAvatar,
+        channel = v.channel,
+        verified = v.verified,
+        meta = uploadLine(v),
+    )
+
+/** A Short: portrait art, and the views YouTube prints under it. */
+private fun shortTile(
+    s: YouTubeShort,
+    list: List<YouTubeShort>,
+    labels: YouTubeLabels,
+    actions: YouTubeActions,
+): YouTubeTileSpec =
+    YouTubeTileSpec(
+        key = s.key,
+        title = s.title?.takeIf { it.isNotBlank() } ?: labels.shorts,
+        play = { actions.playShorts(list.dropWhile { it.videoId != s.videoId }) },
+        face = TileFace.PORTRAIT,
+        art = s.thumb,
+        channel = s.channel,
+        meta = s.viewsText,
+    )
+
+/** A playlist: a clip's frame with the playlist's own count, and the stack glyph where a channel's face goes. */
+private fun playlistTile(
+    p: YouTubePlaylist,
+    actions: YouTubeActions,
+): YouTubeTileSpec =
+    YouTubeTileSpec(
+        key = p.key,
+        title = p.title,
+        play = { actions.open(YouTubeView.Playlist(p.id, p.title)) },
+        art = p.thumb,
+        badge = p.videoCount,
+        icon = R.drawable.ph_stack,
+        meta = p.owner,
+    )
+
+/** A channel: its face, its name and its handle · subscribers. */
+private fun channelTile(
+    c: YouTubeChannel,
+    actions: YouTubeActions,
+): YouTubeTileSpec =
+    YouTubeTileSpec(
+        key = c.key,
+        title = c.name,
+        play = { actions.open(YouTubeView.Channel(c.id, c.name)) },
+        face = TileFace.AVATAR,
+        art = c.avatar,
+        meta = listOfNotNull(c.handle, c.subscribers).joinToString(META_SEPARATOR).ifEmpty { null },
+    )
+
+/** Shelves built from the viewer's own activity, shown above YouTube's. */
+private fun localShelves(
+    resources: Resources,
+    subFeed: List<YouTubeVideo>,
+): List<YouTubeShelf> =
+    buildList {
+        val resumable = YouTubeLibrary.history().filter { resumeMs(it) > RESUME_MIN_MS }.take(LOCAL_SHELF_CAP)
+        if (resumable.isNotEmpty()) add(YouTubeShelf(resources.getString(R.string.youtube_shelf_continue), resumable))
+        if (subFeed.isNotEmpty()) add(YouTubeShelf(resources.getString(R.string.youtube_from_subs), subFeed.take(SUBS_SHELF_CAP)))
+        val saved = YouTubeLibrary.saved().take(LOCAL_SHELF_CAP)
+        if (saved.isNotEmpty()) add(YouTubeShelf(resources.getString(R.string.youtube_saved_for_later), saved))
+    }
+
+// ── Shared lines ──
 
 /** "Channel · 1.2M views · 3 days ago": the metadata line under a dialog title. */
-private fun byline(v: Video): String? =
+internal fun byline(v: YouTubeVideo): String? =
     listOfNotNull(
         v.channel,
         v.viewsText,
         uploadedLabel(v).takeIf { it.isNotEmpty() },
-    ).joinToString("  \u00b7  ").ifEmpty { null }
-
-/** The tile's metadata: views and the upload age, never the channel (that is its own line). */
-private fun uploadLine(v: Video): String = listOfNotNull(v.viewsText, uploadedLabel(v).takeIf { it.isNotEmpty() }).joinToString(" \u00b7 ")
+    ).joinToString(META_SEPARATOR).ifEmpty { null }
 
 /** YouTube's relative age straight from the renderer, or a relative age derived from an RSS timestamp. */
-private fun uploadedLabel(v: Video): String = v.publishedText?.takeIf { it.isNotBlank() } ?: YouTubeSubscriptions.uploadAge(v.publishedMs)
+internal fun uploadedLabel(v: YouTubeVideo): String =
+    v.publishedText?.takeIf { it.isNotBlank() } ?: YouTubeSubscriptions.uploadAge(v.publishedMs)
 
-/** YouTube's live red — a live clip wears this, not a duration, regardless of the house theme. */
-private val YouTubeLiveRed = Color(0xFFE62117)
+/** "1.2M views · 3 days ago", the two facts YouTube prints under a clip's title. */
+internal fun uploadLine(v: YouTubeVideo): String? =
+    listOfNotNull(v.viewsText, uploadedLabel(v).takeIf { it.isNotEmpty() }).joinToString(META_SEPARATOR).ifEmpty { null }
 
 /**
  * The channel face YouTube puts on a clip: a small circular avatar, the channel name and, when the
  * renderer flags it, the verified check. Kept as one composable so cards and search rows read the same.
  */
 @Composable
-private fun ChannelByline(
-    v: Video,
+internal fun ChannelByline(
+    v: YouTubeVideo,
     color: Color,
     fontSize: TextUnit = ThemeSpec.Type.label,
 ) {
@@ -440,285 +699,72 @@ private fun ChannelByline(
                     .background(color.copy(alpha = 0.35f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    "\u2713",
-                    fontSize = ThemeSpec.Type.micro,
-                    color = color,
-                    fontWeight = FontWeight.Bold,
+                PhosphorIcon(
+                    R.drawable.ph_check,
+                    tint = color,
+                    size = 9.dp,
+                    label = stringResource(R.string.youtube_verified),
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ResultRow(
-    v: Video,
-    saved: Boolean,
-    onClick: () -> Unit,
-    onMenu: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
-    // The card surface, spelled out so the OK-press dip can ride the same lift.
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-            .glassSurface(focused, shape)
-            .combinedClickableNoIndication(interactionSource = interaction, onClick = onClick, onLongClick = onMenu)
-            .padding(ThemeSpec.Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-    ) {
-        Box(Modifier.width(220.dp).aspectRatio(16f / 9f).clip(shape)) {
-            CardArtwork(v.thumb, v.title, Modifier.fillMaxSize())
-            if (v.isLive) {
-                Text(
-                    stringResource(R.string.youtube_live_badge),
-                    fontSize = ThemeSpec.Type.label,
-                    fontWeight = FontWeight.Bold,
-                    color = ThemeSemantics.textEmphatic,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(ThemeSpec.Space.sm)
-                            .background(YouTubeLiveRed, RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                            .padding(horizontal = ThemeSpec.Space.xs, vertical = 1.dp),
-                    maxLines = 1,
-                )
-            } else if (v.duration != null) {
-                Text(
-                    v.duration,
-                    fontSize = ThemeSpec.Type.label,
-                    color = ThemeSemantics.textEmphatic,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(ThemeSpec.Space.sm)
-                            .background(
-                                ThemeSemantics.scrimChip,
-                                RoundedCornerShape(ThemeSpec.Card.cornerSm),
-                            ).padding(horizontal = ThemeSpec.Space.xs, vertical = 1.dp),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                v.title,
-                fontSize = ThemeSpec.Type.body,
-                color = ThemeSemantics.textEmphatic,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium,
-            )
-            ChannelByline(v, YouTubeDim, ThemeSpec.Type.meta)
-            val meta = remember(v.publishedMs, v.publishedText, v.viewsText) { uploadLine(v) }
-            if (meta.isNotEmpty()) {
-                Text(
-                    meta,
-                    fontSize = ThemeSpec.Type.micro,
-                    color = YouTubeDim,
-                    maxLines = 1,
-                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
-                )
-            }
-        }
-        if (saved) PlayerGlyphIcon(PlayerGlyph.BOOKMARK_ON, YouTubeBrass, 22.dp)
-    }
+internal const val META_SEPARATOR = " · "
+
+private fun resumeMs(v: YouTubeVideo): Long = AppPreferences.playback.titleResumeMs("yt:${v.videoId}")
+
+/** How far through a half-watched video is; 0 when it has not been started. */
+internal fun resumeFraction(v: YouTubeVideo): Float {
+    val resume = resumeMs(v)
+    val total = durationSecs(v.duration) * 1000L
+    return if (resume > RESUME_MIN_MS && total > 0) (resume.toFloat() / total).coerceIn(MIN_PROGRESS, 1f) else 0f
 }
 
-/** Search results while they load: rows in the shape the results arrive in, under one shared sweep. */
-@Composable
-private fun SkeletonResults() {
-    Column(Modifier.shimmer(), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-        repeat(4) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(
-                        RoundedCornerShape(ThemeSpec.Card.corner),
-                    ).background(YouTubeCardIdle)
-                    .padding(ThemeSpec.Space.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-            ) {
-                Box(
-                    Modifier
-                        .width(
-                            220.dp,
-                        ).aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                        .background(ThemeSemantics.surfaceRaised),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(
-                                0.6f,
-                            ).height(18.dp)
-                            .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                            .background(ThemeSemantics.surfaceRaised),
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxWidth(
-                                0.35f,
-                            ).height(14.dp)
-                            .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-                            .background(ThemeSemantics.surfaceRaised),
-                    )
-                }
-            }
-        }
-    }
-}
+/** "1:02:03" / "12:34" → seconds; 0 when absent or unparsable (e.g. LIVE). */
+private fun durationSecs(d: String?): Long =
+    d?.split(":")?.map { it.toLongOrNull() ?: return 0L }?.fold(0L) { acc, p -> acc * 60 + p } ?: 0L
 
-@Composable
-private fun SearchStage(
-    query: String,
-    results: List<Video>,
-    busy: Boolean,
-    notice: String?,
-    libTick: Int,
-    savedIds: Set<String>,
-    onQuery: (String) -> Unit,
-    onSearch: () -> Unit,
-    onRecent: (String) -> Unit,
-    onPlay: (Video, List<Video>) -> Unit,
-    onMenu: (Video) -> Unit,
-) {
-    val recents = remember(libTick, results.size) { YouTubeLibrary.searches() }
-    var typed by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
-    // Results follow the typing, as on the house Search page. The stage asks for them
-    // after a pause so a word is not fetched once per key.
-    LaunchedEffect(typed.text) {
-        if (typed.text.trim().length < 2) return@LaunchedEffect
-        delay(450)
-        onSearch()
-    }
-    LaunchedEffect(query) {
-        if (typed.text != query) typed = TextFieldValue(query, TextRange(query.length))
-    }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding =
-            PaddingValues(
-                top = ShellTop + ThemeSpec.Space.sm,
-                bottom = 90.dp,
-                start = ShellStart,
-                end = ThemeSpec.Safe.horizontal,
-            ),
-        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
-    ) {
-        item(key = "field") {
-            val focus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { suspendRunCatching { focus.awaitFocus() } }
-            TvTextField(
-                value = typed,
-                onValueChange = { value ->
-                    typed = value
-                    onQuery(value.text)
-                },
-                hint = stringResource(R.string.youtube_search_hint),
-                phoneLabel = stringResource(R.string.youtube_search_phone),
-                requester = focus,
-                keyboardActions = KeyboardActions(onDone = { onSearch() }),
-            )
+@get:StringRes
+private val YouTubeTopic.labelRes: Int
+    get() =
+        when (this) {
+            YouTubeTopic.MUSIC -> R.string.youtube_topic_music
+            YouTubeTopic.LIVE -> R.string.youtube_topic_live
+            YouTubeTopic.GAMING -> R.string.youtube_topic_gaming
+            YouTubeTopic.NEWS -> R.string.youtube_topic_news
+            YouTubeTopic.SPORTS -> R.string.youtube_topic_sports
         }
-        if (recents.isNotEmpty() && typed.text.isBlank()) {
-            item(key = "recents") {
-                Column {
-                    Text(
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.youtube_recent_searches),
-                        fontSize = ThemeSpec.Type.meta,
-                        color = YouTubeDim,
-                        modifier = Modifier.padding(bottom = ThemeSpec.Space.sm),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    LazyRow(Modifier.restoreRowFocus(), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
-                        items(recents, key = { it }) { r ->
-                            FilterChip(r, false, onClick = {
-                                typed = TextFieldValue(r, TextRange(r.length))
-                                onQuery(r)
-                                onRecent(r)
-                            })
-                        }
-                    }
-                }
-            }
-        }
-        if (results.isNotEmpty()) {
-            item(key = "count") {
-                SectionTitle(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.youtube_results_count, results.size),
-                    note = null,
-                )
-            }
-        }
-        items(results.distinctBy { it.videoId }, key = { it.videoId }) { v ->
-            ResultRow(v, v.videoId in savedIds, onClick = { onPlay(v, results) }, onMenu = { onMenu(v) })
-        }
-        if (busy && results.isEmpty() && typed.text.isNotBlank()) item(key = "loading") { SkeletonResults() }
-        if (results.isEmpty() && !busy) {
-            item(key = "empty") {
-                EmptyState(
-                    notice ?: if (typed.text.isBlank()) {
-                        stringResource(R.string.youtube_search_prompt)
-                    } else {
-                        stringResource(R.string.youtube_no_results, typed.text)
-                    },
-                    hint =
-                        if (typed.text.isBlank()) {
-                            stringResource(R.string.youtube_search_type_hint)
-                        } else {
-                            stringResource(R.string.youtube_search_try_fewer)
-                        },
-                )
-            }
-        }
-    }
-}
 
-@Composable
-internal fun YouTubeMenu(
-    v: Video,
-    view: String,
-    subscribed: Boolean,
-    onDismiss: () -> Unit,
-    onPlay: () -> Unit,
-    onToggleSaved: () -> Unit,
-    onRemoveHistory: () -> Unit,
-    onChannel: (() -> Unit)?,
-    onToggleSub: (() -> Unit)?,
-) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { suspendRunCatching { first.awaitFocus() } }
-    val saved = remember(v.videoId) { YouTubeLibrary.isSaved(v.videoId) }
-    DialogFrame(v.title, byline(v), onDismiss) {
-        DialogButton(stringResource(R.string.youtube_play), null, Modifier.focusRequester(first)) { onPlay() }
-        DialogButton(
-            stringResource(if (saved) R.string.youtube_remove_from_saved else R.string.youtube_save_for_later),
-        ) { onToggleSaved() }
-        if (onChannel != null) {
-            DialogButton(stringResource(R.string.youtube_go_to_channel), v.channel) { onChannel() }
+@get:StringRes
+private val YouTubeChannelTab.labelRes: Int
+    get() =
+        when (this) {
+            YouTubeChannelTab.VIDEOS -> R.string.youtube_kind_videos
+            YouTubeChannelTab.SHORTS -> R.string.youtube_kind_shorts
+            YouTubeChannelTab.LIVE -> R.string.youtube_kind_live
+            YouTubeChannelTab.PLAYLISTS -> R.string.youtube_kind_playlists
         }
-        if (onToggleSub != null) {
-            DialogButton(
-                stringResource(if (subscribed) R.string.youtube_unsubscribe else R.string.youtube_subscribe),
-                v.channel,
-            ) { onToggleSub() }
+
+@get:StringRes
+private val YouTubeSortOrder.labelRes: Int
+    get() =
+        when (this) {
+            YouTubeSortOrder.LATEST -> R.string.youtube_order_latest
+            YouTubeSortOrder.POPULAR -> R.string.youtube_order_popular
+            YouTubeSortOrder.OLDEST -> R.string.youtube_order_oldest
         }
-        if (view == "HISTORY") {
-            DialogButton(stringResource(R.string.youtube_remove_from_history)) { onRemoveHistory() }
-        }
-    }
-}
+
+/** A video counts as started once this much of it has played. */
+private const val RESUME_MIN_MS = 5_000L
+
+/** A just-started video still shows a sliver of progress. */
+private const val MIN_PROGRESS = 0.02f
+private const val LOCAL_SHELF_CAP = 12
+private const val SUBS_SHELF_CAP = 16
+
+private val BannerHeight = 120.dp
+private val ChannelFace = 72.dp
+private val ChannelGlyph = 28.dp
+private val PlaylistArtWidth = 200.dp
+private val PlaylistArtHeight = 112.dp

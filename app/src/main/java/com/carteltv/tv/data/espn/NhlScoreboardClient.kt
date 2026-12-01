@@ -1,14 +1,17 @@
 package com.carteltv.tv.data.espn
 
 import com.carteltv.tv.data.network.HttpSupport
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
 
 /**
  * The NHL's own scoreboard (api-web.nhle.com), a second opinion next to ESPN for `hockey/nhl`. It lists every
@@ -31,7 +34,7 @@ class NhlScoreboardClient : ScoreboardSource {
         return try {
             val day = date?.takeIf { it.length == 8 }?.let { "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6)}" } ?: "now"
             parse(HttpSupport.get("https://api-web.nhle.com/v1/score/$day"))
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
@@ -41,8 +44,8 @@ class NhlScoreboardClient : ScoreboardSource {
     companion object {
         const val PATH = "hockey/nhl"
 
-        /** Pure parse of the `score/{date}` document, for tests. */
-        fun parse(json: String): List<EspnScoreboardClient.Score> {
+        /** Games in the `score/{date}` document. */
+        private fun parse(json: String): List<EspnScoreboardClient.Score> {
             val games =
                 HttpSupport.lenientJson
                     .parseToJsonElement(json)
@@ -58,19 +61,24 @@ class NhlScoreboardClient : ScoreboardSource {
 
         private fun teamName(t: JsonObject?): String? = (t?.get("name") as? JsonObject)?.let { str(it, "default") }
 
+        /** A game the league called off: it keeps its scheduled start, but it is never played. */
+        private val CALLED_OFF = setOf("PPD", "SUSP")
+
+        /**
+         * The league's game states. "PPD" is a postponed game, not a scheduled one: reading it as upcoming puts
+         * a fixture that will not happen in "Starting soon" and arms a start alert for it.
+         */
         private fun state(raw: String?): String =
             when (raw?.uppercase()) {
                 "LIVE", "CRIT" -> "in"
-                "OFF", "FINAL" -> "post"
+                "OFF", "FINAL", "PPD", "SUSP" -> "post"
                 else -> "pre"
             }
 
         private fun startMs(raw: String?): Long {
             if (raw.isNullOrBlank()) return 0L
             return runCatching {
-                java.time.Instant
-                    .parse(raw)
-                    .toEpochMilli()
+                Instant.parse(raw).toEpochMilli()
             }.getOrDefault(0L)
         }
 
@@ -80,11 +88,12 @@ class NhlScoreboardClient : ScoreboardSource {
         ): String =
             when (state) {
                 "in" -> {
+                    if ((g["clock"] as? JsonObject)?.get("inIntermission")?.jsonPrimitive?.booleanOrNull == true) return "Intermission"
                     val period =
                         ((g["periodDescriptor"] as? JsonObject)?.get("number")?.jsonPrimitive?.intOrNull)
                             ?: g["period"]?.jsonPrimitive?.intOrNull
-                    val left = str(g["clock"] as? JsonObject, "timeRemaining")
-                    listOfNotNull(period?.let { "P$it" }, left).joinToString(" ")
+                    val left = clock(g)?.let { " " + it }
+                    listOfNotNull(period?.let { "P$it" }, left).joinToString("")
                 }
 
                 "post" -> {
@@ -95,6 +104,13 @@ class NhlScoreboardClient : ScoreboardSource {
                     ""
                 }
             }
+
+        /** The clock while play is running; between periods the feed repeats the full length, which is not time left. */
+        private fun clock(g: JsonObject): String? {
+            val c = g["clock"] as? JsonObject ?: return null
+            if (c["inIntermission"]?.jsonPrimitive?.booleanOrNull == true) return null
+            return str(c, "timeRemaining")?.takeIf { it.isNotBlank() }
+        }
 
         /** National broadcasters first, then regional; each name once. */
         private fun networks(g: JsonObject): List<String> =
@@ -111,7 +127,8 @@ class NhlScoreboardClient : ScoreboardSource {
             val away = g["awayTeam"] as? JsonObject ?: return null
             val homeName = teamName(home) ?: return null
             val awayName = teamName(away) ?: return null
-            val st = state(str(g, "gameState"))
+            val rawState = str(g, "gameState")
+            val st = state(rawState)
             val nets = networks(g)
             return EspnScoreboardClient.Score(
                 name = "$awayName at $homeName",
@@ -133,9 +150,20 @@ class NhlScoreboardClient : ScoreboardSource {
                 period =
                     ((g["periodDescriptor"] as? JsonObject)?.get("number")?.jsonPrimitive?.intOrNull)
                         ?: g["period"]?.jsonPrimitive?.intOrNull ?: 0,
-                clock = str(g["clock"] as? JsonObject, "timeRemaining")?.takeIf { it.isNotBlank() },
+                clock = clock(g),
                 shortDetail = detail(g, st).ifBlank { null },
+                leaguePath = PATH,
+                situation = if (st == "in") situation(g) else null,
+                calledOff = rawState?.uppercase() in CALLED_OFF,
             )
+        }
+
+        private fun situation(g: JsonObject): EspnScoreboardClient.Situation? {
+            val s = g["situation"] as? JsonObject ?: return null
+            val homeStrength = (s["homeTeam"] as? JsonObject)?.get("strength")?.jsonPrimitive?.intOrNull
+            val awayStrength = (s["awayTeam"] as? JsonObject)?.get("strength")?.jsonPrimitive?.intOrNull
+            val isPowerPlay = homeStrength != null && awayStrength != null && homeStrength != awayStrength
+            return if (isPowerPlay) EspnScoreboardClient.Situation(isPowerPlay = true) else null
         }
     }
 }

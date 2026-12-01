@@ -1,14 +1,18 @@
 package com.carteltv.tv.data.preferences
 
+import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.carteltv.tv.AppScope
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.launch
 import com.carteltv.tv.data.network.HttpSupport
+import java.util.Calendar
 
 /**
  * HOUSEHOLD PROFILES + PARENTAL (/
@@ -51,11 +55,11 @@ object Profiles {
     private val json get() = HttpSupport.json
 
     fun load() {
-        state.value = AppPreferences.profilesJson.takeIf { it.isNotBlank() }
+        state.value = AppPreferences.general.profilesJson.takeIf { it.isNotBlank() }
             ?.let { runCatching { json.decodeFromString<List<Profile>>(it) }.getOrNull() }
             ?: emptyList()
-        activeId = AppPreferences.activeProfileId
-        usage = AppPreferences.usageJson.takeIf { it.isNotBlank() }
+        activeId = AppPreferences.general.activeProfileId
+        usage = AppPreferences.general.usageJson.takeIf { it.isNotBlank() }
             ?.let { runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull() }
             ?: emptyMap()
         if (activeId !in state.value.map { it.id }) {
@@ -64,9 +68,9 @@ object Profiles {
     }
 
     fun persist() {
-        AppPreferences.profilesJson = json.encodeToString(state.value)
-        AppPreferences.activeProfileId = activeId
-        AppPreferences.usageJson = json.encodeToString(usage)
+        AppPreferences.general.profilesJson = json.encodeToString(state.value)
+        AppPreferences.general.activeProfileId = activeId
+        AppPreferences.general.usageJson = json.encodeToString(usage)
     }
 
     fun add(name: String, emoji: String, kids: Boolean): Profile {
@@ -97,7 +101,7 @@ object Profiles {
 
     fun byId(id: String): Profile? = state.value.firstOrNull { it.id == id }
 
-    /* ── switch-in PIN (profile gate) — same digest scheme as app pins ── */
+    // Switch-in PIN (profile gate): the same digest scheme as app pins.
     fun pinDigest(profileId: String, pin: String): String =
         HttpSupport.sha256Hex("$profileId:$pin:cartelprof")
 
@@ -114,10 +118,10 @@ object Profiles {
 
     sealed interface Block { data object Limit : Block; data object Bedtime : Block }
 
-    fun usedToday(pid: String, now: java.util.Calendar): Int =
+    fun usedToday(pid: String, now: Calendar): Int =
         usage[dayKey(now, pid)] ?: 0
 
-    fun minutesLeft(p: Profile, now: java.util.Calendar): Int? =
+    fun minutesLeft(p: Profile, now: Calendar): Int? =
         if (p.kids && p.dailyMinutes > 0)
             (p.dailyMinutes - usedToday(p.id, now)).coerceAtLeast(0) else null
 
@@ -130,11 +134,11 @@ object Profiles {
     }
 
     /** the one gate query: WHY is this profile blocked right now? */
-    fun evaluate(p: Profile?, now: java.util.Calendar): Block? {
+    fun evaluate(p: Profile?, now: Calendar): Block? {
         p ?: return null
         if (!p.kids) return null
-        if (bedtimeBlocked(p, now.get(java.util.Calendar.HOUR_OF_DAY) * 60 +
-                    now.get(java.util.Calendar.MINUTE))) return Block.Bedtime
+        if (bedtimeBlocked(p, now.get(Calendar.HOUR_OF_DAY) * 60 +
+                    now.get(Calendar.MINUTE))) return Block.Bedtime
         val left = minutesLeft(p, now)
         if (left != null && left <= 0) return Block.Limit
         return null
@@ -142,33 +146,33 @@ object Profiles {
 
     fun grantMore(minutes: Int = 15) {
         val p = active() ?: return
-        val k = dayKey(java.util.Calendar.getInstance(), p.id)
+        val k = dayKey(Calendar.getInstance(), p.id)
         // granting = subtracting from today's usage (floor 0)
         usage = usage + (k to ((usage[k] ?: 0) - minutes).coerceAtLeast(0))
         persist()
     }
 
-    fun dayKey(c: java.util.Calendar, pid: String): String =
+    fun dayKey(c: Calendar, pid: String): String =
         "%04d-%02d-%02d:%s".format(
-            c.get(java.util.Calendar.YEAR),
-            c.get(java.util.Calendar.MONTH) + 1,
-            c.get(java.util.Calendar.DAY_OF_MONTH),
+            c.get(Calendar.YEAR),
+            c.get(Calendar.MONTH) + 1,
+            c.get(Calendar.DAY_OF_MONTH),
             pid,
         )
 
-    /* ── usage ticker: counts foreground minutes per active profile ── */
+    // Usage ticker: counts foreground minutes per active profile.
     private var resumed = 0
 
     fun attach(app: Application) {
         app.registerActivityLifecycleCallbacks(object :
-            android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: android.app.Activity) { resumed++; ensureTicker() }
-            override fun onActivityPaused(a: android.app.Activity) { resumed = (resumed - 1).coerceAtLeast(0) }
-            override fun onActivityCreated(a: android.app.Activity, b: Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) {}
-            override fun onActivityStopped(a: android.app.Activity) {}
-            override fun onActivitySaveInstanceState(a: android.app.Activity, b: Bundle) {}
-            override fun onActivityDestroyed(a: android.app.Activity) {}
+            Application.ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: Activity) { resumed++; ensureTicker() }
+            override fun onActivityPaused(a: Activity) { resumed = (resumed - 1).coerceAtLeast(0) }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityStopped(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
         })
     }
 
@@ -177,16 +181,16 @@ object Profiles {
     private fun ensureTicker() {
         if (ticking) return
         ticking = true
-        com.carteltv.tv.AppScope.io.launch {
+        AppScope.io.launch {
             while (true) {
-                kotlinx.coroutines.delay(60_000)
+                delay(60_000)
                 if (resumed > 0) {
                     val p = active()
                     if (p != null) {
-                        val k = dayKey(java.util.Calendar.getInstance(), p.id)
+                        val k = dayKey(Calendar.getInstance(), p.id)
                         usage = usage + (k to (usage[k] ?: 0) + 1)
                         val cutoffPrefix = dayKey(
-                            java.util.Calendar.getInstance().apply { add(java.util.Calendar.DATE, -3) }, "")
+                            Calendar.getInstance().apply { add(Calendar.DATE, -3) }, "")
                         usage = usage.filterKeys { it >= cutoffPrefix }
                         persist()
                     }

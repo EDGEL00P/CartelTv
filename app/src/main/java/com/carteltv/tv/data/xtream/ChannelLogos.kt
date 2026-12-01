@@ -1,19 +1,24 @@
 package com.carteltv.tv.data.xtream
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import com.carteltv.tv.util.TextRegex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.FileInputStream
+import java.nio.ByteBuffer
 import java.text.Normalizer
 
 /**
@@ -87,8 +92,8 @@ object ChannelLogos {
         return out
     }
 
-    /** Pure lookup for tests and callers that hold their own index. */
-    internal fun pick(
+    /** The logo for [country] among one name's [candidates], or the only logo when every country shares it. */
+    private fun pick(
         candidates: Map<String, String>?,
         country: String?,
     ): String? {
@@ -98,7 +103,7 @@ object ChannelLogos {
     }
 
     private class Pack(
-        val fd: android.content.res.AssetFileDescriptor,
+        val fd: AssetFileDescriptor,
         val base: Long,
         val offsets: IntArray,
     )
@@ -111,12 +116,12 @@ object ChannelLogos {
             pack ?: runCatching {
                 val fd = ctx.applicationContext.assets.openFd(PACK_ASSET)
                 val ch = FileInputStream(fd.fileDescriptor).channel
-                val head = java.nio.ByteBuffer.allocate(8)
+                val head = ByteBuffer.allocate(8)
                 ch.read(head, fd.startOffset)
                 head.flip()
                 require(head.int == PACK_MAGIC) { "bad logo pack" }
                 val count = head.int
-                val table = java.nio.ByteBuffer.allocate((count + 1) * 4)
+                val table = ByteBuffer.allocate((count + 1) * 4)
                 ch.read(table, fd.startOffset + 8)
                 table.flip()
                 Pack(fd, fd.startOffset + 8 + (count + 1) * 4L, IntArray(count + 1) { table.int })
@@ -132,12 +137,54 @@ object ChannelLogos {
         val p = openPack(ctx) ?: return null
         if (id < 0 || id >= p.offsets.size - 1) return null
         val len = p.offsets[id + 1] - p.offsets[id]
-        val buf = java.nio.ByteBuffer.allocate(len)
+        val buf = ByteBuffer.allocate(len)
         FileInputStream(p.fd.fileDescriptor).channel.read(buf, p.base + p.offsets[id])
         val bmp = BitmapFactory.decodeByteArray(buf.array(), 0, len)?.asImageBitmap() ?: return null
         synchronized(decoded) { decoded.put(id, bmp) }
         return bmp
     }
+
+    /**
+     * Whether a logo needs [plateLuminance] behind it instead of [groundLuminance]: more than [SUNK_INK_SHARE] of its ink
+     * sinks into the ground, and less of it sinks into the plate. The second test keeps a two-tone mark (a dark word
+     * beside a light one) off a plate that would only swap which half disappears.
+     */
+    fun needsPlate(
+        logo: ImageBitmap,
+        groundLuminance: Float,
+        plateLuminance: Float,
+    ): Boolean {
+        val onGround = sunkShare(logo, groundLuminance)
+        return onGround > SUNK_INK_SHARE && sunkShare(logo, plateLuminance) < onGround
+    }
+
+    /**
+     * The alpha-weighted share of a logo's visible ink, over a sample grid, under WCAG's 3:1 non-text contrast against a
+     * ground of [groundLuminance]. A share rather than a mean, so a black wordmark under a bright emblem (NBC) counts.
+     */
+    private fun sunkShare(
+        logo: ImageBitmap,
+        groundLuminance: Float,
+    ): Float {
+        val bmp = logo.asAndroidBitmap()
+        val step = maxOf(1, maxOf(bmp.width, bmp.height) / INK_SAMPLES)
+        var sunk = 0f
+        var ink = 0f
+        for (y in 0 until bmp.height step step) {
+            for (x in 0 until bmp.width step step) {
+                val c = Color(bmp.getPixel(x, y))
+                val l = c.luminance()
+                val contrast = (maxOf(l, groundLuminance) + 0.05f) / (minOf(l, groundLuminance) + 0.05f)
+                if (contrast < MIN_INK_CONTRAST) sunk += c.alpha
+                ink += c.alpha
+            }
+        }
+        return if (ink == 0f) 0f else sunk / ink
+    }
+
+    private const val INK_SAMPLES = 32
+    private const val MIN_INK_CONTRAST = 3f
+    private const val SUNK_INK_SHARE = 0.4f
 
     /** The catalogue logo for [name] as the provider spells it (`CA| TSN 1 HD`): a URL, `#<packed id>`, or null. */
     fun urlFor(name: String): String? {
@@ -156,10 +203,4 @@ object ChannelLogos {
         object : LinkedHashMap<String, String?>(128, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>?): Boolean = size > 2048
         }
-
-    internal fun installForTest(entries: Map<String, Map<String, String>>) {
-        index = entries
-        loaded = true
-        synchronized(urlCache) { urlCache.clear() }
-    }
 }

@@ -1,5 +1,6 @@
 package com.carteltv.tv.engine.dolbyvision
 
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.ParsableByteArray
@@ -10,6 +11,9 @@ import com.carteltv.tv.engine.matroska.MatroskaExtractor
 import java.io.ByteArrayOutputStream
 import com.carteltv.tv.engine.hdr.Hdr10SeiInjector
 import com.carteltv.tv.engine.hdr.HevcHdr10PlusRemover
+import com.carteltv.tv.engine.hdr.hevcLayerId
+import com.carteltv.tv.engine.hdr.hevcNalType
+import com.carteltv.tv.engine.hdr.readLengthField
 
 /**
  * App-level (AAR mode) implementation of the vendored Matroska extractor's
@@ -74,13 +78,13 @@ internal class DolbyVisionMatroskaTransformer(
         )
         if (detected) {
             dv5StripDecision = true
-            android.util.Log.i("DVStrip", "DV5_STRIP_DECISION: hdr10StaticSeiPresent=true -> STRIP")
+            Log.i("DVStrip", "DV5_STRIP_DECISION: hdr10StaticSeiPresent=true -> STRIP")
             return true
         }
         dv5DetectionSamplesChecked++
         if (dv5DetectionSamplesChecked >= DV5_DETECTION_SAMPLE_LIMIT) {
             dv5StripDecision = false
-            android.util.Log.i("DVStrip", "DV5_STRIP_DECISION: hdr10StaticSeiPresent=false after $dv5DetectionSamplesChecked samples -> SKIP")
+            Log.i("DVStrip", "DV5_STRIP_DECISION: hdr10StaticSeiPresent=false after $dv5DetectionSamplesChecked samples -> SKIP")
             return false
         }
         return false
@@ -128,7 +132,7 @@ internal class DolbyVisionMatroskaTransformer(
             metadataProbed = true
             val meta = DolbyVisionBridge.getRpuStaticMetadata(sample, rpu.first, rpu.second)
             config.stats.recordRpuMetadata(meta)
-            android.util.Log.i(
+            Log.i(
                 "DVMetaProbe",
                 "hookA mkv rpuLen=${rpu.second} meta=${meta?.toDiagnosticLine() ?: "null"}"
             )
@@ -176,7 +180,7 @@ internal class DolbyVisionMatroskaTransformer(
         droppedRpuCount++
         config.stats.recordRpuDrop()
         if (consecutiveRpuFailures == 1 || consecutiveRpuFailures % 100 == 0) {
-            android.util.Log.w(
+            Log.w(
                 TAG,
                 "DV7_MKV: RPU conversion failed; dropping RPU " +
                     "(consecutive=$consecutiveRpuFailures dropped=$droppedRpuCount)"
@@ -184,7 +188,7 @@ internal class DolbyVisionMatroskaTransformer(
         }
         if (!rpuConversionAbandoned && consecutiveRpuFailures >= RPU_FAILURE_ABANDON_THRESHOLD) {
             rpuConversionAbandoned = true
-            android.util.Log.e(
+            Log.e(
                 TAG,
                 "DV7_MKV: $RPU_FAILURE_ABANDON_THRESHOLD consecutive RPU conversion " +
                     "failures; abandoning conversion for this stream " +
@@ -215,7 +219,7 @@ internal class DolbyVisionMatroskaTransformer(
             format, sampleLengthDelimitedData, sampleLength, nalUnitLengthFieldLength
         ) ?: return null
         config.stats.recordSourceProfile(5)
-        android.util.Log.i(TAG, "Unlabelled Dolby Vision Profile 5 track, playing as ${relabelled.codecs}")
+        Log.i(TAG, "Unlabelled Dolby Vision Profile 5 track, playing as ${relabelled.codecs}")
         return relabelled
     }
 
@@ -424,7 +428,7 @@ internal class DolbyVisionMatroskaTransformer(
     private fun logInjectOutcomeOnce(msg: String) {
         if (!injectOutcomeLogged) {
             injectOutcomeLogged = true
-            android.util.Log.i("DVInject", "MKV strip: $msg")
+            Log.i("DVInject", "MKV strip: $msg")
         }
     }
 
@@ -460,8 +464,8 @@ internal class DolbyVisionMatroskaTransformer(
             if (nalSize < 0) return false
             offset += nalUnitLengthFieldLength
             if (offset + nalSize > sampleLength) return false
-            val nalType = if (nalSize >= 1) nalUnitTypeAt(sample, offset) else -1
-            val layerId = nuhLayerIdAt(sample, offset, nalSize)
+            val nalType = if (nalSize >= 1) hevcNalType(sample, offset) else -1
+            val layerId = hevcLayerId(sample, offset, offset + nalSize)
             when {
                 // Enhancement-layer NAL that isn't the RPU: drop it.
                 layerId > 0 && nalType != NAL_TYPE_UNSPEC62 -> changed = true
@@ -558,24 +562,6 @@ internal class DolbyVisionMatroskaTransformer(
         val prefix = parts[0].lowercase()
         if (prefix != "dvhe" && prefix != "dvh1") return null
         return parts[1].toIntOrNull()
-    }
-
-    private fun nalUnitTypeAt(sample: ByteArray, offset: Int): Int =
-        (sample[offset].toInt() ushr 1) and 0x3F
-
-    private fun nuhLayerIdAt(sample: ByteArray, offset: Int, nalSize: Int): Int {
-        if (nalSize < 2) return 0
-        val b0 = sample[offset].toInt() and 0x01
-        val b1 = sample[offset + 1].toInt() and 0xF8
-        return (b0 shl 5) or (b1 ushr 3)
-    }
-
-    private fun readLengthField(data: ByteArray, offset: Int, lengthBytes: Int): Int {
-        var value = 0
-        for (i in 0 until lengthBytes) {
-            value = (value shl 8) or (data[offset + i].toInt() and 0xFF)
-        }
-        return value
     }
 
     private fun writeLengthField(out: ByteArrayOutputStream, value: Int, lengthBytes: Int): Boolean {

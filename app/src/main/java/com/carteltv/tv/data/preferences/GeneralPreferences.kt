@@ -1,36 +1,47 @@
 package com.carteltv.tv.data.preferences
 
 import android.content.SharedPreferences
+import com.carteltv.tv.data.remap.KeyRemap
 import com.carteltv.tv.engine.stability.SecretVault
 
 private const val DEFAULT_UPDATE_FEED = "https://github.com/EDGEL00P/CartelTv/releases/latest/download/update.json"
+private val ALLOWED_UPDATE_HOSTS = setOf("github.com", "raw.githubusercontent.com", "objects.githubusercontent.com")
 
 /**
  * General / miscellaneous preferences: clock, updater feed, sleep timer, key remap,
  * profiles, status bar, launcher authority, stream badges, history.
- *
- * Extracted from [AppPreferences] — remaining cross-cutting settings have their own responsibility.
  */
-class GeneralPreferences(private val sp: SharedPreferences) {
-
+class GeneralPreferences(
+    private val sp: SharedPreferences,
+    /** Called once the active profile has actually changed, so what is scoped to a person can be re-scoped. */
+    private val onProfileChanged: () -> Unit = {},
+) {
     /** Epoch-ms of the last completed search query (online results cache / invalidation). */
     var lastQuery: Long
         get() = sp.getLong("last_query_ms", 0L)
         set(v) = sp.edit().putLong("last_query_ms", v).apply()
 
+    /** Newline-separated recent search queries, newest first; the Search page caps the list. */
+    var recentSearchesRaw: String
+        get() = sp.getString("search_recent_raw", "").orEmpty()
+        set(v) = sp.edit().putString("search_recent_raw", v).apply()
+
     var clock24: Boolean
         get() = sp.getBoolean("clock24", false)
         set(v) = sp.edit().putBoolean("clock24", v).apply()
 
-    /** clock size in sp */
-    var clockSizeSp: Int
-        get() = sp.getInt("clock_sz", 14)
-        set(v) = sp.edit().putInt("clock_sz", v.coerceIn(8, 24)).apply()
-
     // epg-latest is published with --latest=false, so "latest" always resolves to the newest app release.
     var updaterFeedUrl: String
-        get() = sp.getString("updater_feed", "").orEmpty().ifBlank { DEFAULT_UPDATE_FEED }
-        set(v) = sp.edit().putString("updater_feed", v).apply()
+        get() = sanitizeUpdaterFeed(sp.getString("updater_feed", "").orEmpty())
+        set(v) = sp.edit().putString("updater_feed", sanitizeUpdaterFeed(v)).apply()
+
+    private fun sanitizeUpdaterFeed(raw: String): String {
+        val value = raw.trim()
+        if (value.isBlank()) return DEFAULT_UPDATE_FEED
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return DEFAULT_UPDATE_FEED
+        val host = uri.host?.lowercase() ?: return DEFAULT_UPDATE_FEED
+        return if (uri.scheme == "https" && host in ALLOWED_UPDATE_HOSTS) value else DEFAULT_UPDATE_FEED
+    }
 
     var focusSounds: Boolean
         get() = sp.getBoolean("focus_sounds", true)
@@ -46,54 +57,49 @@ class GeneralPreferences(private val sp: SharedPreferences) {
         get() = sp.getBoolean("notice_pop", true)
         set(v) = sp.edit().putBoolean("notice_pop", v).apply()
 
-    /** "flavor:keycode=action" lines ── */
-    fun remapRaw(): String = sp.getString("remap_map", "") ?: ""
-    fun setRemapRaw(v: String) = sp.edit().putString("remap_map", v).apply()
+    /** score-change alerts from the followed-game monitor */
+    var gameAlerts: Boolean
+        get() = sp.getBoolean("game_alerts", true)
+        set(v) = sp.edit().putBoolean("game_alerts", v).apply()
 
-    fun remapBindings(): List<com.carteltv.tv.data.remap.KeyRemap.Bind> =
-        com.carteltv.tv.data.remap.KeyRemap.parse(remapRaw())
+    /** severe-weather alerts for the device's own place */
+    var weatherAlerts: Boolean
+        get() = sp.getBoolean("weather_alerts", true)
+        set(v) = sp.edit().putBoolean("weather_alerts", v).apply()
 
-    fun addRemapBinding(b: com.carteltv.tv.data.remap.KeyRemap.Bind) {
+    /** Key remaps as "flavor:keycode=action" lines. */
+    private fun remapRaw(): String = sp.getString("remap_map", "") ?: ""
+
+    private fun setRemapRaw(v: String) = sp.edit().putString("remap_map", v).apply()
+
+    fun remapBindings(): List<KeyRemap.Bind> = KeyRemap.parse(remapRaw())
+
+    fun addRemapBinding(b: KeyRemap.Bind) {
         val cur = remapBindings().filterNot { it.flavor == b.flavor && it.keyCode == b.keyCode }
-        setRemapRaw(com.carteltv.tv.data.remap.KeyRemap.serialize(cur + b))
+        setRemapRaw(KeyRemap.serialize(cur + b))
     }
 
-    fun clearRemapBinding(b: com.carteltv.tv.data.remap.KeyRemap.Bind) =
-        setRemapRaw(com.carteltv.tv.data.remap.KeyRemap.serialize(
-            remapBindings().filterNot { it == b }))
+    fun clearRemapBinding(b: KeyRemap.Bind) =
+        setRemapRaw(
+            KeyRemap.serialize(remapBindings().filterNot { it == b }),
+        )
 
     var profilesJson: String
         get() = sp.getString("prof_json", "") ?: ""
         set(v) = sp.edit().putString("prof_json", v).apply()
     var activeProfileId: String
         get() = sp.getString("prof_active", "") ?: ""
-        set(v) = sp.edit().putString("prof_active", v).apply()
+        set(v) {
+            val was = sp.getString("prof_active", "") ?: ""
+            sp.edit().putString("prof_active", v).apply()
+            if (v != was) onProfileChanged()
+        }
     var usageJson: String
         get() = sp.getString("prof_usage", "") ?: ""
         set(v) = sp.edit().putString("prof_usage", v).apply()
     var askProfileOnBoot: Boolean
         get() = sp.getBoolean("prof_boot", true)
         set(v) = sp.edit().putBoolean("prof_boot", v).apply()
-
-    /** bits: time,date,weather,profile,apps,media,network,bt,gear,alerts,sleep,sports,voice */
-    var barClusters: String
-        get() = sp.getString("bar_clusters", "1111111011111") ?: "1111111011111"
-        set(v) = sp.edit().putString("bar_clusters", v).apply()
-
-    /** settings_top_bar_position: "top" | "bottom" */
-    var barPosition: String
-        get() = sp.getString("bar_pos", "top") ?: "top"
-        set(v) = sp.edit().putString("bar_pos", v).apply()
-
-    /** settings_top_bar_hide_until_focused — focus-visibility, no timer */
-    var barHideUntilFocused: Boolean
-        get() = sp.getBoolean("bar_huf", false)
-        set(v) = sp.edit().putBoolean("bar_huf", v).apply()
-
-    /** user-ordered dock tabs ("HOME,LIVE,…" subset); empty = default order */
-    var barTabs: String
-        get() = sp.getString("bar_tabs", "") ?: ""
-        set(v) = sp.edit().putString("bar_tabs", v).apply()
 
     /** Redirect stock TV launcher windows back to CartelTV via KeyRemapService. */
     var overrideHomeButton: Boolean
@@ -130,24 +136,18 @@ class GeneralPreferences(private val sp: SharedPreferences) {
         get() = sp.getBoolean("notif_prompt_done", false)
         set(v) = sp.edit().putBoolean("notif_prompt_done", v).apply()
 
-    /** URL to fetch badge definitions from. */
-    var streamBadgesUrl: String
-        get() = sp.getString("stream_badges_url", "") ?: ""
-        set(v) = sp.edit().putString("stream_badges_url", v.trim()).apply()
-
-    /** Whether stream badges are displayed. */
-    var streamBadgesOn: Boolean
-        get() = sp.getBoolean("stream_badges_on", true)
-        set(v) = sp.edit().putBoolean("stream_badges_on", v).apply()
-
-    /** Epoch-ms of last badge fetch. */
-    var streamBadgesFetched: Long
-        get() = sp.getLong("stream_badges_fetched", 0L)
-        set(v) = sp.edit().putLong("stream_badges_fetched", v).apply()
-
+    /** The home-screen channel whose browsable ask has already gone out; the ask is not repeated for it. */
+    var homeChannelAskedId: Long
+        get() = sp.getLong("home_channel_asked_id", 0L)
+        set(v) = sp.edit().putLong("home_channel_asked_id", v).apply()
     var historyOn: Boolean
         get() = sp.getBoolean("history_on", true)
         set(v) = sp.edit().putBoolean("history_on", v).apply()
+
+    /** Google AI Studio key for the assistant's answers; blank falls back to the keyless providers. */
+    var aiKey: String
+        get() = SecretVault.decrypt(sp.getString("ai_key", null), "ai_key") ?: ""
+        set(v) = sp.edit().putString("ai_key", SecretVault.encrypt(v.trim(), "ai_key")).apply()
 
     /** scheduled DVR jobs, SecretVault-encrypted JSON list */
     var scheduledJobsRaw: String
@@ -167,4 +167,9 @@ class GeneralPreferences(private val sp: SharedPreferences) {
     var builtInSources: Boolean
         get() = sp.getBoolean("builtin_sources", true)
         set(v) = sp.edit().putBoolean("builtin_sources", v).apply()
+
+    /** Hide hardcoded + provider genre chips and TMDB genre rails. The data stays; only the UI is hidden. */
+    var hideGenres: Boolean
+        get() = sp.getBoolean("hide_genres", false)
+        set(v) = sp.edit().putBoolean("hide_genres", v).apply()
 }

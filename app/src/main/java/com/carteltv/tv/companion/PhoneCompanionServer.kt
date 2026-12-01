@@ -1,28 +1,44 @@
 package com.carteltv.tv.companion
 
-import com.carteltv.tv.data.network.isHttpUrl
-
 import android.content.Context
-import android.net.ConnectivityManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
+import android.util.Log
 import com.carteltv.tv.AppScope
+import com.carteltv.tv.R
+import com.carteltv.tv.data.network.Connectivity
+import com.carteltv.tv.data.network.isHttpUrl
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.Credentials
+import com.carteltv.tv.data.provider.Provider
+import com.carteltv.tv.data.provider.ProviderType
 import com.carteltv.tv.data.setup.SetupCodec
+import com.carteltv.tv.data.xtream.ProviderSession
+import com.carteltv.tv.ui.components.PhoneTyping
+import com.carteltv.tv.voice.VoicePipeline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONArray
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLServerSocketFactory
 
 /**
  * Zero-dependency LAN Phone Companion web server.
@@ -31,9 +47,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * 9090–9099, authenticates every request with a constant-time one-time token (`?t=...`),
  * keeps secrets strictly write-only (never echoed back), and lets the operator paste API keys
  * (TMDB, Real-Debrid, TorBox, Simkl), add Stremio addons, or export/restore config codes from a phone.
+ *
+ * Speaks TLS only. The listener carries API keys and provider passwords, so a plain socket handed them to
+ * anything sharing the Wi-Fi; see [tlsFactory] for why the bundled certificate is enough for that.
  */
 object PhoneCompanionServer {
-
+    private const val TAG = "PhoneCompanion"
     private const val PORT_START = 9090
     private const val PORT_END = 9099
     private const val MAX_CONCURRENT = 6
@@ -41,6 +60,9 @@ object PhoneCompanionServer {
     private const val MAX_HEADERS = 64
     private const val READ_DEADLINE_MS = 10_000L
     private const val REQUEST_DEADLINE_MS = 45_000L
+
+    /** Guards the bundled PKCS#12, not a credential: the APK is public and the key is not an authentication secret. */
+    private val P12_PASSWORD = "carteltv".toCharArray()
 
     /** At most 30 requests a second per phone, as the phone remote's held-key repeat expects. */
     internal const val RATE_LIMIT = 30
@@ -51,10 +73,18 @@ object PhoneCompanionServer {
     /** A session the TV started lives this long; after it, the phone must be re-invited. */
     internal const val SESSION_TTL_MS = 4 * 60 * 60 * 1000L
 
+    /** How recently the phone must have talked for the TV to treat it as present (no QR pill). */
+    private const val PHONE_LIVE_MS = 2 * 60_000L
+
+    /** SSE heartbeat: state is re-sent this often even when nothing changed. */
+    private const val EVENT_HEARTBEAT_MS = 15_000L
+
     @Volatile var running: Boolean = false
         private set
+
     @Volatile var activePort: Int = 0
         private set
+
     @Volatile var sessionToken: String = ""
         private set
 
@@ -64,12 +94,18 @@ object PhoneCompanionServer {
     private val rng = SecureRandom()
     private val guard = ClientGuard(RATE_LIMIT, RATE_WINDOW_MS, MAX_TOKEN_FAILS, LOCKOUT_MS)
 
+    /** The last time an authorized phone request arrived; a live phone needs no QR pill on the TV. */
+    @Volatile var lastPhoneSeenMs: Long = 0L
+        private set
+
+    /** True while a phone has talked to the server within the last two minutes. */
+    fun phoneSeenRecently(nowMs: Long = System.currentTimeMillis()): Boolean = running && nowMs - lastPhoneSeenMs < PHONE_LIVE_MS
+
     // start/stop share one lock: two concurrent starts would each bind a socket and
     // each launch an accept loop, clobbering the token the first one handed out.
     private val lifecycleLock = Any()
 
-    internal fun isSessionExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
-        running && nowMs >= expiresAtMs
+    internal fun isSessionExpired(nowMs: Long = System.currentTimeMillis()): Boolean = running && nowMs >= expiresAtMs
 
     fun generateToken(): String {
         val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -77,7 +113,10 @@ object PhoneCompanionServer {
     }
 
     /** Constant-time query token comparison. */
-    fun isAuthorized(provided: String, expected: String): Boolean {
+    fun isAuthorized(
+        provided: String,
+        expected: String,
+    ): Boolean {
         if (provided.isBlank() || expected.isBlank()) return false
         return MessageDigest.isEqual(
             provided.toByteArray(Charsets.UTF_8),
@@ -89,50 +128,74 @@ object PhoneCompanionServer {
      * A request is served only if its Host header names this TV (its LAN address or loopback). A page on another
      * origin that rebinds its DNS name to the TV's address still sends its own name, so it is turned away.
      */
-    internal fun isAllowedHost(hostHeader: String, localIp: String): Boolean {
+    internal fun isAllowedHost(
+        hostHeader: String,
+        localIp: String,
+    ): Boolean {
         val raw = hostHeader.trim()
         if (raw.isEmpty()) return false
         val host = if (raw.startsWith("[")) raw.substringBefore(']').removePrefix("[") else raw.substringBefore(':')
         return host.equals("localhost", true) || host == "127.0.0.1" || (localIp.isNotBlank() && host == localIp)
     }
 
-    fun localIpv4(ctx: Context): String = runCatching {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        cm?.getLinkProperties(cm.activeNetwork)?.linkAddresses
-            ?.map { it.address }
-            ?.firstOrNull { it is Inet4Address }
-            ?.hostAddress
-    }.getOrNull().orEmpty()
-
-    fun activeUrl(ctx: Context): String? {
+    fun activeUrl(): String? {
         if (!running || activePort == 0 || sessionToken.isBlank()) return null
-        val ip = localIpv4(ctx).ifBlank { return null }
-        return "http://$ip:$activePort/?t=$sessionToken"
+        val ip = Connectivity.lanAddress.value.ifBlank { return null }
+        return "https://$ip:$activePort/?t=$sessionToken"
     }
 
-    fun start(ctx: Context): Int? = synchronized(lifecycleLock) {
-        if (running) return activePort
-        // Listen on the LAN address only, so a VPN or hotspot interface on the same box is not exposed.
-        val ip = localIpv4(ctx).ifBlank { return null }
-        val token = generateToken()
-        for (port in PORT_START..PORT_END) {
-            val s = runCatching {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(InetAddress.getByName(ip), port), 8)
-                }
-            }.getOrNull() ?: continue
-            serverSocket = s
-            activePort = port
-            sessionToken = token
-            expiresAtMs = System.currentTimeMillis() + SESSION_TTL_MS
-            running = true
-            val appCtx = ctx.applicationContext
-            AppScope.io.launch { acceptLoop(appCtx, s, token) }
-            return port
-        }
-        return null
+    /**
+     * TLS material for the listener. The certificate is self-signed and its key ships in the APK, which is not an
+     * authentication secret and does not need to be: every suite Android negotiates is ECDHE, so session keys are
+     * ephemeral and a passive observer on the same Wi-Fi cannot read a request even holding this key. That is
+     * exactly the exposure a plain listener had (API keys and provider passwords in a request body). It buys
+     * nothing against an active man in the middle, so the phone shows the usual local-certificate warning once.
+     */
+    @Volatile private var factory: SSLServerSocketFactory? = null
+
+    private fun tlsFactory(ctx: Context): SSLServerSocketFactory? {
+        factory?.let { return it }
+        val made =
+            runCatching {
+                val store = KeyStore.getInstance("PKCS12")
+                ctx.resources.openRawResource(R.raw.companion_tls).use { store.load(it, P12_PASSWORD) }
+                val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+                kmf.init(store, P12_PASSWORD)
+                SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }.serverSocketFactory
+            }.onFailure { Log.w(TAG, "companion TLS unavailable: ${it.javaClass.simpleName}") }
+                .getOrNull()
+        factory = made
+        return made
     }
+
+    fun start(ctx: Context): Int? =
+        synchronized(lifecycleLock) {
+            if (running) return activePort
+            // Listen on the LAN address only, so a VPN or hotspot interface on the same box is not exposed.
+            val ip = Connectivity.lanAddress.value.ifBlank { return null }
+            // No cleartext fallback: without TLS the listener would carry credentials in the open again.
+            val tls = tlsFactory(ctx) ?: return null
+            val token = generateToken()
+            for (port in PORT_START..PORT_END) {
+                val s =
+                    runCatching {
+                        (tls.createServerSocket() as SSLServerSocket).apply {
+                            needClientAuth = false
+                            reuseAddress = true
+                            bind(InetSocketAddress(InetAddress.getByName(ip), port), 8)
+                        }
+                    }.getOrNull() ?: continue
+                serverSocket = s
+                activePort = port
+                sessionToken = token
+                expiresAtMs = System.currentTimeMillis() + SESSION_TTL_MS
+                running = true
+                val appCtx = ctx.applicationContext
+                AppScope.io.launch { acceptLoop(appCtx, s, token) }
+                return port
+            }
+            return null
+        }
 
     fun stop() {
         synchronized(lifecycleLock) {
@@ -144,7 +207,11 @@ object PhoneCompanionServer {
         }
     }
 
-    private fun acceptLoop(ctx: Context, socket: ServerSocket, token: String) {
+    private fun acceptLoop(
+        ctx: Context,
+        socket: ServerSocket,
+        token: String,
+    ) {
         while (running) {
             val client = runCatching { socket.accept() }.getOrNull() ?: break
             if (inFlight.incrementAndGet() > MAX_CONCURRENT) {
@@ -154,16 +221,18 @@ object PhoneCompanionServer {
             }
             AppScope.io.launch {
                 // soTimeout only bounds a single read; this caps the whole exchange so trickled bytes cannot hold a slot.
-                val watchdog = AppScope.io.launch {
-                    delay(REQUEST_DEADLINE_MS)
-                    runCatching { client.close() }
-                }
+                val watchdog =
+                    AppScope.io.launch {
+                        delay(REQUEST_DEADLINE_MS)
+                        runCatching { client.close() }
+                    }
                 try {
                     client.soTimeout = 15_000
                     handle(ctx, client, token)
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "request failed: ${e.javaClass.simpleName}: ${e.message}")
                 } finally {
                     watchdog.cancel()
                     runCatching { client.close() }
@@ -173,7 +242,10 @@ object PhoneCompanionServer {
         }
     }
 
-    private fun readLine(inp: InputStream, deadline: Long): String? {
+    private fun readLine(
+        inp: InputStream,
+        deadline: Long,
+    ): String? {
         val out = ByteArrayOutputStream()
         while (out.size() < 8192) {
             if (System.currentTimeMillis() > deadline) return null
@@ -185,14 +257,22 @@ object PhoneCompanionServer {
         return null
     }
 
-    private fun queryParam(query: String, key: String): String =
-        query.split('&')
+    private fun queryParam(
+        query: String,
+        key: String,
+    ): String =
+        query
+            .split('&')
             .firstOrNull { it.startsWith("$key=") }
             ?.substringAfter('=')
             ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
             .orEmpty()
 
-    private fun handle(ctx: Context, client: Socket, token: String) {
+    private fun handle(
+        ctx: Context,
+        client: Socket,
+        token: String,
+    ) {
         val clientId = client.inetAddress?.hostAddress ?: "unknown"
         if (!guard.allow(clientId)) {
             respond(client, 429, "text/plain", "Too many requests")
@@ -224,7 +304,7 @@ object PhoneCompanionServer {
                 hostHeader = line.substring(colon + 1).trim()
             }
         }
-        if (!isAllowedHost(hostHeader, localIpv4(ctx))) {
+        if (!isAllowedHost(hostHeader, Connectivity.lanAddress.value)) {
             respond(client, 403, "text/plain", "Forbidden")
             return
         }
@@ -241,16 +321,36 @@ object PhoneCompanionServer {
             respond(client, 403, "text/plain", "Forbidden")
             return
         }
+        lastPhoneSeenMs = System.currentTimeMillis()
 
         if (method == "GET") {
             when (path) {
-                "/" -> respond(client, 200, "text/html; charset=utf-8", COMPANION_HTML, securePageHeaders)
-                "/api/state" -> respond(client, 200, "application/json", stateJson().toString())
+                "/" -> {
+                    respond(client, 200, "text/html; charset=utf-8", companionHtml, securePageHeaders)
+                }
+
+                "/api/state" -> {
+                    respond(client, 200, "application/json", stateJson().toString())
+                }
+
+                "/api/events" -> {
+                    serveEvents(client)
+                    return
+                }
+
                 "/api/export" -> {
                     val code = SetupCodec.encode(SetupCodec.capture())
                     respond(client, 200, "application/json", JSONObject().put("code", code).toString())
                 }
-                else -> respond(client, 404, "text/plain", "Not found")
+
+                // The home-screen web-app icon iOS asks for when the page is added.
+                "/apple-touch-icon.png" -> {
+                    respond(client, 200, "image/png", appIconPng(ctx))
+                }
+
+                else -> {
+                    respond(client, 404, "text/plain", "Not found")
+                }
             }
             return
         }
@@ -269,125 +369,207 @@ object PhoneCompanionServer {
         }
         val json = runCatching { JSONObject(String(buf, 0, read, Charsets.UTF_8)) }.getOrDefault(JSONObject())
         val result = runCatching { handlePost(ctx, path, json) }
-        val payload = result.fold(
-            onSuccess = { msg -> JSONObject().put("ok", true).put("message", msg).toString() },
-            onFailure = { err -> JSONObject().put("ok", false).put("error", err.message ?: "Failed").toString() },
-        )
+        val payload =
+            result.fold(
+                onSuccess = { msg -> JSONObject().put("ok", true).put("message", msg).toString() },
+                onFailure = { err ->
+                    // Validation text is written for the phone; anything else is an internal detail.
+                    val msg = if (err is IllegalArgumentException) err.message ?: "Invalid request" else "Request failed"
+                    JSONObject().put("ok", false).put("error", msg).toString()
+                },
+            )
         respond(client, 200, "application/json", payload)
     }
 
-    private fun stateJson(): JSONObject = JSONObject()
-        .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
-        .put("tmdbSet", AppPreferences.tmdbKey.isNotBlank())
-        .put("debridSet", AppPreferences.debridToken.isNotBlank())
-        .put("torboxSet", AppPreferences.torboxToken.isNotBlank())
-        .put("simklSet", AppPreferences.simklClientId.isNotBlank())
-        .put("traktSet", AppPreferences.traktClientId.isNotBlank())
-        .put("xtreamSet", AppPreferences.credentials != null)
-        .put("addons", JSONArray(AppPreferences.addons()))
-        .put("watchCountry", AppPreferences.watchCountry)
-
-    private fun handlePost(ctx: Context, path: String, j: JSONObject): String = when (path) {
-        "/api/keys" -> {
-            var count = 0
-            j.optString("tmdb").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.tmdbKey = it; count++ }
-            j.optString("debrid").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.debridToken = it; count++ }
-            j.optString("torbox").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.torboxToken = it; count++ }
-            j.optString("simklClientId").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.simklClientId = it; count++ }
-            j.optString("traktClientId").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.traktClientId = it; count++ }
-            j.optString("traktClientSecret").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.traktClientSecret = it; count++ }
-            require(count > 0) { "No keys provided" }
-            "Saved $count vaulted key(s)"
-        }
-        "/api/xtream" -> {
-            val host = j.optString("host").trim()
-            val user = j.optString("user").trim()
-            val pass = j.optString("pass").trim()
-            require(host.isNotBlank() && user.isNotBlank() && pass.isNotBlank()) { "Host, user, and password are required" }
-            com.carteltv.tv.data.preferences.AppPreferences.saveCredentials(com.carteltv.tv.data.preferences.Credentials(host, user, pass))
-            "Xtream credentials saved"
-        }
-        "/api/provider" -> {
-            val typeRaw = j.optString("type").trim().ifBlank { "xtream" }
-            val type = com.carteltv.tv.data.provider.ProviderType.of(typeRaw)
-            val host = j.optString("host").trim()
-            require(host.isNotBlank()) { "Host/URL is required" }
-            val user = j.optString("user").trim()
-            val pass = j.optString("pass").trim()
-            when (type) {
-                com.carteltv.tv.data.provider.ProviderType.XTREAM -> {
-                    require(user.isNotBlank() && pass.isNotBlank()) { "User and password are required" }
-                }
-                com.carteltv.tv.data.provider.ProviderType.STALKER -> {
-                    require(user.isNotBlank()) { "MAC address is required" }
-                }
-                com.carteltv.tv.data.provider.ProviderType.M3U -> { /* host only */ }
-            }
-            // Build a provider directly preserving the kind (not via saveCredentials which forces XTREAM for new).
-            val cleanHost = if (type == com.carteltv.tv.data.provider.ProviderType.XTREAM)
-                com.carteltv.tv.data.xtream.ProviderSession.normalizeHost(host) else host.trim()
-            val provider = com.carteltv.tv.data.provider.Provider(
-                id = com.carteltv.tv.data.provider.Provider.newId(),
-                name = com.carteltv.tv.data.provider.Provider.hostLabel(cleanHost),
-                host = cleanHost,
-                user = if (type == com.carteltv.tv.data.provider.ProviderType.M3U) "" else (if (type == com.carteltv.tv.data.provider.ProviderType.STALKER) user.uppercase() else user),
-                pass = if (type == com.carteltv.tv.data.provider.ProviderType.XTREAM) pass else "",
-                type = type.name,
+    private fun stateJson(): JSONObject =
+        JSONObject()
+            .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("tmdbSet", AppPreferences.debrid.tmdbKey.isNotBlank())
+            .put("debridSet", AppPreferences.debrid.debridToken.isNotBlank())
+            .put("torboxSet", AppPreferences.debrid.torboxToken.isNotBlank())
+            .put("simklSet", AppPreferences.simkl.simklClientId.isNotBlank())
+            .put("traktSet", AppPreferences.trakt.traktClientId.isNotBlank())
+            .put("xtreamSet", AppPreferences.provider.credentials != null)
+            .put("watchCountry", AppPreferences.launcher.watchCountry)
+            // Live typing mirror: what the focused TV field holds right now, so both screens show the same words.
+            .putOpt(
+                "typing",
+                PhoneTyping.label?.let { label ->
+                    JSONObject().put("label", label).put("text", PhoneTyping.text)
+                },
             )
-            com.carteltv.tv.data.preferences.AppPreferences.upsertProvider(provider)
-            com.carteltv.tv.data.preferences.AppPreferences.activeProviderId = provider.id
-            com.carteltv.tv.data.xtream.ProviderSession.reload()
-            "${type.label} provider saved"
-        }
-        "/api/trakt" -> {
-            var count = 0
-            j.optString("clientId").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.traktClientId = it; count++ }
-            j.optString("clientSecret").trim().takeIf { it.isNotBlank() }?.let { AppPreferences.traktClientSecret = it; count++ }
-            require(count > 0) { "No Trakt credentials provided" }
-            "Saved $count Trakt credential(s)"
-        }
-        "/api/addon/add" -> {
-            val url = j.optString("url").trim()
-            require(url.isHttpUrl()) { "Addon URL must start with http" }
-            if (AppPreferences.addAddon(url)) "Addon added" else "Addon already installed"
-        }
-        "/api/import" -> {
-            val code = j.optString("code").trim()
-            require(code.isNotBlank()) { "Configuration code is empty" }
-            SetupCodec.apply(SetupCodec.decode(code))
-            "Configuration imported"
-        }
-        "/api/type" -> {
-            val n = PhoneKeys.type(j.optString("text"), j.optInt("del", 0))
-            "Typed $n"
-        }
-        "/api/key" -> {
-            PhoneKeys.key(j.optString("key"), j.optString("action", "press"))
-            "OK"
-        }
-        "/api/voice" -> {
-            val text = j.optString("text").trim().take(300)
-            require(text.isNotBlank()) { "Say or type a command" }
-            // This runs on a dedicated IO worker; the timeout stops a hung recognizer from holding one of the few slots.
-            kotlinx.coroutines.runBlocking { // bughunt:ignore kt-run-blocking
-                kotlinx.coroutines.withTimeout(20_000) { com.carteltv.tv.voice.VoicePipeline.submit(ctx, text) }
+            // A sign-in waiting on the phone: open the link, approve, and the TV flips on its own.
+            .putOpt(
+                "signin",
+                SigninRelay.pending()?.let { p ->
+                    JSONObject()
+                        .put("provider", p.provider)
+                        .put("code", p.userCode)
+                        .put("url", p.verifyUrl)
+                        .put("expiresAt", p.expiresAtMs)
+                },
+            ).putOpt(
+                "signinDone",
+                SigninRelay.last()?.let { r ->
+                    JSONObject().put("provider", r.provider).put("linked", r.linked).put("at", r.atMs)
+                },
+            )
+
+    private fun handlePost(
+        ctx: Context,
+        path: String,
+        j: JSONObject,
+    ): String =
+        when (path) {
+            "/api/signin/dismiss" -> {
+                SigninRelay.clear()
+                "Dismissed"
+            }
+
+            "/api/keys" -> {
+                var count = 0
+                j.optString("tmdb").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.debrid.tmdbKey = it
+                    count++
+                }
+                j.optString("debrid").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.debrid.debridToken = it
+                    count++
+                }
+                j.optString("torbox").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.debrid.torboxToken = it
+                    count++
+                }
+                j.optString("simklClientId").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.simkl.simklClientId = it
+                    count++
+                }
+                j.optString("traktClientId").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.trakt.traktClientId = it
+                    count++
+                }
+                j.optString("traktClientSecret").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.trakt.traktClientSecret = it
+                    count++
+                }
+                require(count > 0) { "No keys provided" }
+                "Saved $count vaulted key(s)"
+            }
+
+            "/api/xtream" -> {
+                val host = j.optString("host").trim()
+                val user = j.optString("user").trim()
+                val pass = j.optString("pass").trim()
+                require(host.isNotBlank() && user.isNotBlank() && pass.isNotBlank()) { "Host, user, and password are required" }
+                AppPreferences.provider.saveCredentials(Credentials(host, user, pass))
+                "Xtream credentials saved"
+            }
+
+            "/api/provider" -> {
+                val typeRaw = j.optString("type").trim().ifBlank { "xtream" }
+                val type = ProviderType.of(typeRaw)
+                val host = j.optString("host").trim()
+                require(host.isNotBlank()) { "Host/URL is required" }
+                val user = j.optString("user").trim()
+                val pass = j.optString("pass").trim()
+                when (type) {
+                    ProviderType.XTREAM -> {
+                        require(user.isNotBlank() && pass.isNotBlank()) { "User and password are required" }
+                    }
+
+                    ProviderType.STALKER -> {
+                        require(user.isNotBlank()) { "MAC address is required" }
+                    }
+
+                    ProviderType.M3U -> { /* host only */ }
+                }
+                // Build a provider directly preserving the kind (not via saveCredentials which forces XTREAM for new).
+                val cleanHost =
+                    if (type == ProviderType.XTREAM) {
+                        ProviderSession.normalizeHost(host)
+                    } else {
+                        host.trim()
+                    }
+                val provider =
+                    Provider(
+                        id = Provider.newId(),
+                        name = Provider.hostLabel(cleanHost),
+                        host = cleanHost,
+                        user = if (type == ProviderType.M3U) "" else (if (type == ProviderType.STALKER) user.uppercase() else user),
+                        pass = if (type == ProviderType.XTREAM) pass else "",
+                        type = type.name,
+                    )
+                AppPreferences.provider.upsertProvider(provider)
+                AppPreferences.provider.activeProviderId = provider.id
+                ProviderSession.reload()
+                "${type.label} provider saved"
+            }
+
+            "/api/trakt" -> {
+                var count = 0
+                j.optString("clientId").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.trakt.traktClientId = it
+                    count++
+                }
+                j.optString("clientSecret").trim().takeIf { it.isNotBlank() }?.let {
+                    AppPreferences.trakt.traktClientSecret = it
+                    count++
+                }
+                require(count > 0) { "No Trakt credentials provided" }
+                "Saved $count Trakt credential(s)"
+            }
+
+            "/api/addon/add" -> {
+                val url = j.optString("url").trim()
+                require(url.isHttpUrl()) { "Addon URL must start with http" }
+                if (AppPreferences.addons.add(url)) "Addon added" else "Addon already installed"
+            }
+
+            "/api/import" -> {
+                val code = j.optString("code").trim()
+                require(code.isNotBlank()) { "Configuration code is empty" }
+                SetupCodec.apply(SetupCodec.decode(code))
+                "Configuration imported"
+            }
+
+            "/api/type" -> {
+                val n = PhoneKeys.type(j.optString("text"), j.optInt("del", 0))
+                "Typed $n"
+            }
+
+            "/api/key" -> {
+                PhoneKeys.key(j.optString("key"), PhoneKeys.Action.of(j.optString("action")))
+                "OK"
+            }
+
+            "/api/voice" -> {
+                val text = j.optString("text").trim().take(300)
+                require(text.isNotBlank()) { "Say or type a command" }
+                // This runs on a dedicated IO worker; the timeout stops a hung recognizer from holding one of the few slots.
+                runBlocking {
+                    withTimeout(20_000) { VoicePipeline.submit(ctx, text) }
+                }
+            }
+
+            "/api/prefs" -> {
+                if (j.has("watchCountry")) AppPreferences.launcher.watchCountry = j.optString("watchCountry")
+                "Preferences updated"
+            }
+
+            else -> {
+                error("Unknown endpoint")
             }
         }
-        "/api/prefs" -> {
-            if (j.has("watchCountry")) AppPreferences.watchCountry = j.optString("watchCountry")
-            "Preferences updated"
-        }
-        else -> error("Unknown endpoint")
-    }
 
-    private fun reason(status: Int) = when (status) {
-        200 -> "OK"
-        400 -> "Bad Request"
-        403 -> "Forbidden"
-        404 -> "Not Found"
-        429 -> "Too Many Requests"
-        else -> "Error"
-    }
+    private fun reason(status: Int) =
+        when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            429 -> "Too Many Requests"
+            else -> "Error"
+        }
 
     /**
      * The page may run its own inline script and styles and talk to this server, and nothing
@@ -398,16 +580,30 @@ object PhoneCompanionServer {
             "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n" +
             "X-Frame-Options: DENY\r\n"
 
-    private fun respond(client: Socket, status: Int, contentType: String, body: String, extraHeaders: String = "") {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val header = "HTTP/1.1 $status ${reason(status)}\r\n" +
-            "Content-Type: $contentType\r\n" +
-            "Content-Length: ${bytes.size}\r\n" +
-            "Cache-Control: no-store\r\n" +
-            "Referrer-Policy: no-referrer\r\n" +
-            "X-Content-Type-Options: nosniff\r\n" +
-            extraHeaders +
-            "Connection: close\r\n\r\n"
+    private fun respond(
+        client: Socket,
+        status: Int,
+        contentType: String,
+        body: String,
+        extraHeaders: String = "",
+    ) = respond(client, status, contentType, body.toByteArray(Charsets.UTF_8), extraHeaders)
+
+    private fun respond(
+        client: Socket,
+        status: Int,
+        contentType: String,
+        bytes: ByteArray,
+        extraHeaders: String = "",
+    ) {
+        val header =
+            "HTTP/1.1 $status ${reason(status)}\r\n" +
+                "Content-Type: $contentType\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Referrer-Policy: no-referrer\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                extraHeaders +
+                "Connection: close\r\n\r\n"
         client.getOutputStream().apply {
             write(header.toByteArray(Charsets.US_ASCII))
             write(bytes)
@@ -415,4 +611,57 @@ object PhoneCompanionServer {
         }
     }
 
+    /** The launcher icon as a 180×180 PNG, cached for the session: iOS's home-screen icon. */
+    private fun appIconPng(ctx: Context): ByteArray {
+        cachedIcon?.let { return it }
+        val d = ctx.getDrawable(R.mipmap.ic_launcher) ?: return ByteArray(0)
+        val size = 180
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        d.setBounds(0, 0, size, size)
+        d.draw(c)
+        val bytes =
+            ByteArrayOutputStream().use { bos ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 90, bos)
+                bos.toByteArray()
+            }
+        bmp.recycle()
+        cachedIcon = bytes
+        return bytes
+    }
+
+    @Volatile private var cachedIcon: ByteArray? = null
+
+    /**
+     * Server-sent events: the live state the moment it changes, then a heartbeat every [EVENT_HEARTBEAT_MS]
+     * so a silent LAN or a dead socket is noticed. Ends when the client hangs up, the session expires, or
+     * [REQUEST_DEADLINE_MS] passes; the page reconnects on its own (EventSource does that natively).
+     */
+    private fun serveEvents(client: Socket) {
+        val out = client.getOutputStream().buffered()
+        val head =
+            "HTTP/1.1 200 ${reason(200)}\r\n" +
+                "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Connection: close\r\n\r\n"
+        var seen = -1L
+        var wrote = System.currentTimeMillis()
+        try {
+            out.write(head.toByteArray(Charsets.US_ASCII))
+            out.flush()
+            while (running && !isSessionExpired() && System.currentTimeMillis() - wrote < REQUEST_DEADLINE_MS) {
+                val now = CompanionBus.waitAfter(seen, EVENT_HEARTBEAT_MS)
+                val payload = stateJson().toString()
+                out.write("data: $payload\n\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+                seen = now
+                wrote = System.currentTimeMillis()
+            }
+        } catch (_: IOException) {
+            // The phone closed the page or dropped off Wi-Fi; the socket is done.
+        } finally {
+            runCatching { client.close() }
+        }
+    }
 }

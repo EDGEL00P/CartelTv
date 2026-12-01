@@ -1,15 +1,17 @@
 package com.carteltv.tv.data.xtream
 
+import com.carteltv.tv.data.network.str
 import com.carteltv.tv.util.trimTrailingSlash
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** Reads Stalker/Ministra portal replies. Pure, so the shapes can be tested without a portal. */
 object StalkerParser {
+    @Serializable
     data class Channel(
         val id: String,
         val name: String,
@@ -23,23 +25,21 @@ object StalkerParser {
         val longId: Long get() = id.toLongOrNull()?.takeIf { it >= 0 } ?: M3uParser.idOf(id)
     }
 
-    private fun JsonElement?.str(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
-
-    private fun JsonElement?.flag(): Boolean = str().let { it == "1" || it.equals("true", true) }
+    private fun JsonObject.flag(key: String): Boolean = str(key).let { it == "1" || it.equals("true", true) }
 
     /** Portals reply `{"js": ...}`; null when the body is not JSON (their auth failures are plain text). */
     fun js(
         body: String,
-        json: kotlinx.serialization.json.Json,
+        json: Json,
     ): JsonElement? = runCatching { json.parseToJsonElement(body).jsonObject["js"] }.getOrNull()
 
-    fun token(js: JsonElement?): String? = (js as? JsonObject)?.get("token").str().ifBlank { null }
+    fun token(js: JsonElement?): String? = (js as? JsonObject).str("token")
 
     /** `js.status` 1 means the portal refused the device; 2 asks for a login this client does not do. */
     fun profileError(js: JsonElement?): String? {
         val o = js as? JsonObject ?: return "The portal did not return a profile"
-        return when (o["status"].str()) {
-            "1" -> (o["msg"].str().ifBlank { o["block_msg"].str() }).ifBlank { "The portal refused this device" }
+        return when (o.str("status")) {
+            "1" -> o.str("msg") ?: o.str("block_msg") ?: "The portal refused this device"
             "2" -> "This portal also asks for a username and password, which is not supported yet"
             else -> null
         }
@@ -48,8 +48,8 @@ object StalkerParser {
     fun genres(js: JsonElement?): List<XtreamClient.Category> =
         (js as? JsonArray).orEmpty().mapNotNull { g ->
             val o = g as? JsonObject ?: return@mapNotNull null
-            val id = o["id"].str()
-            val title = o["title"].str().ifBlank { o["name"].str() }
+            val id = o.str("id").orEmpty()
+            val title = (o.str("title") ?: o.str("name")).orEmpty()
             if (id.isBlank() || id == "*" || title.isBlank()) null else XtreamClient.Category(id, title)
         }
 
@@ -57,18 +57,18 @@ object StalkerParser {
         val data = ((js as? JsonObject)?.get("data") ?: js) as? JsonArray ?: return emptyList()
         return data.mapNotNull { c ->
             val o = c as? JsonObject ?: return@mapNotNull null
-            val id = o["id"].str()
-            val cmd = o["cmd"].str()
+            val id = o.str("id").orEmpty()
+            val cmd = o.str("cmd").orEmpty()
             if (id.isBlank() || cmd.isBlank()) return@mapNotNull null
             Channel(
                 id = id,
-                name = o["name"].str().ifBlank { "Channel $id" },
-                number = o["number"].str().toIntOrNull() ?: 0,
-                logo = o["logo"].str(),
+                name = o.str("name") ?: "Channel $id",
+                number = o.str("number")?.toIntOrNull() ?: 0,
+                logo = o.str("logo").orEmpty(),
                 cmd = cmd,
-                genreId = o["tv_genre_id"].str(),
-                xmltvId = o["xmltv_id"].str(),
-                needsLink = o["use_http_tmp_link"].flag() || o["use_load_balancing"].flag(),
+                genreId = o.str("tv_genre_id").orEmpty(),
+                xmltvId = o.str("xmltv_id").orEmpty(),
+                needsLink = o.flag("use_http_tmp_link") || o.flag("use_load_balancing"),
             )
         }
     }
@@ -90,8 +90,8 @@ object StalkerParser {
 
     fun linkFrom(js: JsonElement?): String? =
         (js as? JsonObject)
-            ?.get("cmd")
-            .str()
+            .str("cmd")
+            .orEmpty()
             .let(::playable)
             .takeIf { it.contains("://") }
 
@@ -111,16 +111,16 @@ object StalkerParser {
         val data = ((js as? JsonObject)?.get("data") ?: js) as? JsonArray ?: return emptyList()
         return data.mapNotNull { m ->
             val o = m as? JsonObject ?: return@mapNotNull null
-            val id = o["id"].str()
-            val cmd = o["cmd"].str().ifBlank { o["video_url"].str() }
+            val id = o.str("id").orEmpty()
+            val cmd = (o.str("cmd") ?: o.str("video_url")).orEmpty()
             if (id.isBlank()) return@mapNotNull null
             Movie(
                 id = id,
-                name = o["name"].str().ifBlank { "Movie $id" },
-                poster = o["poster_url"].str().ifBlank { o["screenshot_preview"].str() },
+                name = o.str("name") ?: "Movie $id",
+                poster = (o.str("poster_url") ?: o.str("screenshot_preview")).orEmpty(),
                 cmd = cmd,
-                rating = o["rating_imdb"].str().ifBlank { null },
-                categoryId = o["category_id"].str(),
+                rating = o.str("rating_imdb"),
+                categoryId = o.str("category_id").orEmpty(),
             )
         }
     }
@@ -141,14 +141,14 @@ object StalkerParser {
         val data = ((js as? JsonObject)?.get("data") ?: js) as? JsonArray ?: return emptyList()
         return data.mapNotNull { s ->
             val o = s as? JsonObject ?: return@mapNotNull null
-            val id = o["id"].str()
+            val id = o.str("id").orEmpty()
             if (id.isBlank()) return@mapNotNull null
             SeriesItem(
                 id = id,
-                name = o["name"].str().ifBlank { "Series $id" },
-                poster = o["poster_url"].str().ifBlank { o["screenshot_preview"].str() },
-                plot = o["description"].str(),
-                categoryId = o["category_id"].str(),
+                name = o.str("name") ?: "Series $id",
+                poster = (o.str("poster_url") ?: o.str("screenshot_preview")).orEmpty(),
+                plot = o.str("description").orEmpty(),
+                categoryId = o.str("category_id").orEmpty(),
             )
         }
     }
@@ -171,19 +171,19 @@ object StalkerParser {
         val out = ArrayList<Episode>()
         seasons.forEachIndexed { i, s ->
             val so = s as? JsonObject ?: return@forEachIndexed
-            val seasonNum = so["number"].str().toIntOrNull() ?: (i + 1)
+            val seasonNum = so.str("number")?.toIntOrNull() ?: (i + 1)
             val eps = so["episodes"] as? JsonArray ?: return@forEachIndexed
             eps.forEach { e ->
                 val o = e as? JsonObject ?: return@forEach
-                val id = o["id"].str()
-                val cmd = o["cmd"].str().ifBlank { o["video_url"].str() }
+                val id = o.str("id").orEmpty()
+                val cmd = (o.str("cmd") ?: o.str("video_url")).orEmpty()
                 if (id.isBlank() || cmd.isBlank()) return@forEach
                 out.add(
                     Episode(
                         id = id,
-                        seriesId = so["id"].str(),
-                        name = o["name"].str().ifBlank { "Episode ${o["number"].str()}" },
-                        num = o["number"].str().toIntOrNull() ?: 0,
+                        seriesId = so.str("id").orEmpty(),
+                        name = o.str("name") ?: "Episode ${o.str("number").orEmpty()}",
+                        num = o.str("number")?.toIntOrNull() ?: 0,
                         season = seasonNum,
                         cmd = cmd,
                     ),

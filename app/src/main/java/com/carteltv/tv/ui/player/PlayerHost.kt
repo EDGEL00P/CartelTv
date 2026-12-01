@@ -19,17 +19,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.media3.common.C
 import androidx.media3.common.Player
-import com.carteltv.tv.engine.playback.SeekAccumulator
-import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.engine.playback.LiveWindow
+import com.carteltv.tv.engine.playback.SeekAccumulator
+import com.carteltv.tv.engine.playback.StreamLiveWindow
+import com.carteltv.tv.ui.components.FocusAudit
+import com.carteltv.tv.ui.components.awaitFocus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -52,7 +54,10 @@ class PlayerControlState {
 }
 
 /** What a rebuilt player picks up from the one it replaces. Renderers are fixed when a player is built. */
-data class PlayerHandover(val positionMs: Long, val playing: Boolean)
+data class PlayerHandover(
+    val positionMs: Long,
+    val playing: Boolean,
+)
 
 /** The optional half of the remote's contract. A host sets only what its surface has. */
 @Stable
@@ -98,26 +103,30 @@ class PlayerHost {
     var sheetUp: () -> Boolean = { false }
 
     /**
-     * Live TV only. Set, they make the idle D-pad a TV remote: up/down change channel, OK opens the
-     * channel list, left the guide and right the deck. True when the panel opened.
+     * Live TV only. Set, they make the idle D-pad a TV remote: OK opens the channel list, left the guide and right
+     * the deck. True when the panel opened.
      */
     var onChannels: (() -> Boolean)? = null
     var onGuide: (() -> Boolean)? = null
+
+    /** Live only: what left and right move through. Null uses the window the stream publishes. */
+    var liveWindow: LiveWindow? = null
 }
 
-private fun digitOf(key: Key): Int? = when (key) {
-    Key.Zero, Key.NumPad0 -> 0
-    Key.One, Key.NumPad1 -> 1
-    Key.Two, Key.NumPad2 -> 2
-    Key.Three, Key.NumPad3 -> 3
-    Key.Four, Key.NumPad4 -> 4
-    Key.Five, Key.NumPad5 -> 5
-    Key.Six, Key.NumPad6 -> 6
-    Key.Seven, Key.NumPad7 -> 7
-    Key.Eight, Key.NumPad8 -> 8
-    Key.Nine, Key.NumPad9 -> 9
-    else -> null
-}
+private fun digitOf(key: Key): Int? =
+    when (key) {
+        Key.Zero, Key.NumPad0 -> 0
+        Key.One, Key.NumPad1 -> 1
+        Key.Two, Key.NumPad2 -> 2
+        Key.Three, Key.NumPad3 -> 3
+        Key.Four, Key.NumPad4 -> 4
+        Key.Five, Key.NumPad5 -> 5
+        Key.Six, Key.NumPad6 -> 6
+        Key.Seven, Key.NumPad7 -> 7
+        Key.Eight, Key.NumPad8 -> 8
+        Key.Nine, Key.NumPad9 -> 9
+        else -> null
+    }
 
 /** What the deck can do; [PlayerOverlay] registers it with the remote for as long as it is up. */
 interface PlayerControl {
@@ -129,8 +138,6 @@ interface PlayerControl {
 
     /** C to B, B to hidden, hidden closes the player. */
     fun back()
-    fun up()
-    fun down()
 
     /** Shown hides, hidden shows. */
     fun toggle()
@@ -149,8 +156,8 @@ interface PlayerControl {
  *
  * Deck hidden: play/pause keys act at once; FF/RW and left/right take the seek rule; channel keys
  * change item on live and seek on VOD; next/previous change item through the host; OK, up and down
- * show the deck; Back closes. Live TV with a channel list instead zaps on up/down, opens the list
- * on OK and the guide on left; rewind stays on the media keys. Deck shown: the focused chip takes the D-pad and OK, Back steps the
+ * show the deck; Back closes. Live TV with a channel list instead opens the list on OK and the guide on
+ * left; channel and media keys zap, so up/down never leave the channel. Deck shown: the focused chip takes the D-pad and OK, Back steps the
  * deck back, the media keys keep working, and up/down that no chip used move between bar and tiles.
  * While the Up Next card is up, OK and the vertical keys belong to its buttons and Back cancels it.
  */
@@ -181,8 +188,14 @@ class PlayerRemote internal constructor(
     var liveOffset by mutableStateOf<Long?>(null)
         private set
 
+    /** Counts the presses that showed [liveOffset], so each one restarts the pill's timer. */
+    internal var liveOffsetTick by mutableIntStateOf(0)
+        private set
+
     /** The surface takes focus back, for after a card that held it went away. */
-    fun focusSurface() { surfaceFocusTick++ }
+    fun focusSurface() {
+        surfaceFocusTick++
+    }
 
     /** Ends a finished run of seek keys. */
     internal fun commitSeek() {
@@ -191,7 +204,9 @@ class PlayerRemote internal constructor(
     }
 
     /** The live offset pill goes away on its own. */
-    internal fun clearLiveOffset() { liveOffset = null }
+    internal fun clearLiveOffset() {
+        liveOffset = null
+    }
 
     internal fun preview(ev: KeyEvent): Boolean {
         if (ev.type != KeyEventType.KeyDown) return false
@@ -206,65 +221,198 @@ class PlayerRemote internal constructor(
         control?.touch()
         val idle = deck.value == PlayerControlState.HIDDEN
         val card = idle && host.upNextVisible()
-        // Live TV with a channel list: the idle D-pad zaps and opens the list and guide, as a TV remote does.
+        // Live TV with a channel list: OK and left open the list and the guide, as a TV remote does.
         val tv = idle && !card && live() && host.onChannels != null
-        val used = when (ev.key) {
-            Key.Back -> if (card) { host.onCancelUpNext(); true } else { control?.back(); true }
-            // With the Up Next card up, OK and the vertical keys belong to its buttons.
-            Key.DirectionUp -> when {
-                card -> false
-                tv -> { changeItem(1); true }
-                idle -> { host.onVolume(1) || run { control?.show(); true } }
-                else -> false
+        val used =
+            when (ev.key) {
+                Key.Back -> {
+                    if (card) {
+                        host.onCancelUpNext()
+                        true
+                    } else {
+                        control?.back()
+                        true
+                    }
+                }
+
+                // With the Up Next card up, OK and the vertical keys belong to its buttons.
+                Key.DirectionUp -> {
+                    FocusAudit.log("player UP deck=${deck.value} idle=$idle card=$card tv=$tv")
+                    when {
+                        card -> {
+                            false
+                        }
+
+                        idle -> {
+                            val volume = host.onVolume(1)
+                            FocusAudit.log("player UP idle, volume=$volume")
+                            volume ||
+                                run {
+                                    control?.show()
+                                    true
+                                }
+                        }
+
+                        else -> {
+                            FocusAudit.log("player UP with the deck up, left to the focus search")
+                            false
+                        }
+                    }
+                }
+
+                Key.DirectionDown -> {
+                    when {
+                        card -> {
+                            false
+                        }
+
+                        idle -> {
+                            host.onVolume(-1) ||
+                                run {
+                                    control?.show()
+                                    true
+                                }
+                        }
+
+                        else -> {
+                            false
+                        }
+                    }
+                }
+
+                Key.DirectionLeft -> {
+                    when {
+                        tv && host.onGuide?.invoke() == true -> {
+                            true
+                        }
+
+                        idle -> {
+                            seek(-1)
+                            true
+                        }
+
+                        else -> {
+                            false
+                        }
+                    }
+                }
+
+                Key.DirectionRight -> {
+                    when {
+                        tv -> {
+                            control?.show()
+                            true
+                        }
+
+                        idle -> {
+                            seek(1)
+                            true
+                        }
+
+                        else -> {
+                            false
+                        }
+                    }
+                }
+
+                Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
+                    when {
+                        !idle || card -> {
+                            false
+                        }
+
+                        // OK jumps past the intro, otherwise it brings the compact deck up.
+                        host.onOk() -> {
+                            true
+                        }
+
+                        tv && host.onChannels?.invoke() == true -> {
+                            true
+                        }
+
+                        else -> {
+                            control?.show()
+                            true
+                        }
+                    }
+                }
+
+                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                    playPauseKey(player, ev.key)
+                }
+
+                Key.MediaFastForward -> {
+                    seek(1)
+                    true
+                }
+
+                Key.MediaRewind -> {
+                    seek(-1)
+                    true
+                }
+
+                Key.ChannelUp -> {
+                    channel(1)
+                    true
+                }
+
+                Key.ChannelDown -> {
+                    channel(-1)
+                    true
+                }
+
+                Key.MediaNext -> {
+                    changeItem(1)
+                    true
+                }
+
+                Key.MediaPrevious -> {
+                    changeItem(-1)
+                    true
+                }
+
+                Key.M -> {
+                    host.onMute()
+                }
+
+                Key.S -> {
+                    host.onSettings()
+                }
+
+                Key.I -> {
+                    host.onInfo()
+                }
+
+                Key(android.view.KeyEvent.KEYCODE_LAST_CHANNEL) -> {
+                    host.onLast?.invoke() ?: false
+                }
+
+                else -> {
+                    digitOf(ev.key)?.let { host.onDigit?.invoke(it) } ?: false
+                }
             }
-            Key.DirectionDown -> when {
-                card -> false
-                tv -> { changeItem(-1); true }
-                idle -> { host.onVolume(-1) || run { control?.show(); true } }
-                else -> false
-            }
-            Key.DirectionLeft -> when {
-                tv && host.onGuide?.invoke() == true -> true
-                idle -> { seek(-1); true }
-                else -> false
-            }
-            Key.DirectionRight -> when {
-                tv -> { control?.show(); true }
-                idle -> { seek(1); true }
-                else -> false
-            }
-            Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> when {
-                !idle || card -> false
-                // OK jumps past the intro, otherwise it brings the compact deck up.
-                host.onOk() -> true
-                tv && host.onChannels?.invoke() == true -> true
-                else -> { control?.show(); true }
-            }
-            Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> playPauseKey(player, ev.key)
-            Key.MediaFastForward -> { seek(1); true }
-            Key.MediaRewind -> { seek(-1); true }
-            Key.ChannelUp -> { channel(1); true }
-            Key.ChannelDown -> { channel(-1); true }
-            Key.MediaNext -> { changeItem(1); true }
-            Key.MediaPrevious -> { changeItem(-1); true }
-            Key.M -> host.onMute()
-            Key.S -> host.onSettings()
-            Key.I -> host.onInfo()
-            Key(android.view.KeyEvent.KEYCODE_LAST_CHANNEL) -> host.onLast?.invoke() ?: false
-            else -> digitOf(ev.key)?.let { host.onDigit?.invoke(it) } ?: false
-        }
         // The host hides its Up Next card while a seek is pending; the card's focused button leaves with it.
         if (card && used && seekTarget != null) focusSurface()
         return used
     }
 
-    /** The keys that come back up from the focused chip, having found no control that used them. */
+    /**
+     * The keys that come back up from a focused card over bare video, having found no control that used them: up and
+     * down show the deck. In a shown deck they go on to the focus search, which moves between bar and tiles.
+     */
     internal fun bubble(ev: KeyEvent): Boolean {
-        if (ev.type != KeyEventType.KeyDown || host.errorUp() || control?.modal == true || host.sheetUp()) return false
+        if (ev.type != KeyEventType.KeyDown || deck.value != PlayerControlState.HIDDEN) return false
+        if (host.errorUp() || control?.modal == true || host.sheetUp()) return false
         return when (ev.key) {
-            Key.DirectionUp -> { control?.up(); true }
-            Key.DirectionDown -> { control?.down(); true }
-            else -> false
+            Key.DirectionUp, Key.DirectionDown -> {
+                FocusAudit.log("player bubble ${ev.key} deck=${deck.value}")
+                control?.show()
+                true
+            }
+
+            else -> {
+                false
+            }
         }
     }
 
@@ -277,18 +425,19 @@ class PlayerRemote internal constructor(
             seekTarget = seeker.press(direction, SystemClock.elapsedRealtime(), player.currentPosition, player.duration)
             return
         }
+        val window = host.liveWindow ?: StreamLiveWindow(player)
+        // Each press answers on its own: the pill's timer starts again with it.
+        liveOffsetTick++
         if (direction < 0) {
-            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-            liveOffset = runCatching { player.currentLiveOffset }.getOrDefault(C.TIME_UNSET)
-            if (liveOffset == C.TIME_UNSET || (liveOffset ?: 0L) <= LIVE_EDGE_MS) liveOffset = AT_LIVE_EDGE
+            window.back(LIVE_STEP_MS)
+            liveOffset = window.behindMs()?.takeIf { it > LIVE_EDGE_MS } ?: AT_LIVE_EDGE
             return
         }
-        val offset = runCatching { player.currentLiveOffset }.getOrDefault(C.TIME_UNSET)
-        if (offset != C.TIME_UNSET && offset > LIVE_EDGE_MS) {
-            player.seekToDefaultPosition()
+        if ((window.behindMs() ?: 0L) > LIVE_EDGE_MS) {
+            window.toLive()
             liveOffset = null
         } else {
-            liveOffset = if (offset == C.TIME_UNSET || offset <= LIVE_EDGE_MS) AT_LIVE_EDGE else offset
+            liveOffset = AT_LIVE_EDGE
         }
     }
 
@@ -304,6 +453,9 @@ class PlayerRemote internal constructor(
     companion object {
         /** Closer than this to the live edge counts as watching live. */
         private const val LIVE_EDGE_MS = 5_000L
+
+        /** How far one live left press goes back. */
+        private const val LIVE_STEP_MS = 10_000L
 
         /** [liveOffset] while at the live edge. */
         const val AT_LIVE_EDGE = -1L
@@ -329,24 +481,29 @@ class PlayerRemote internal constructor(
 }
 
 /** Play/pause keys act on intent rather than on isPlaying, so Pause also sticks while the picture buffers. */
-internal fun playPauseKey(player: Player, key: Key): Boolean {
-    val play = when (key) {
-        Key.MediaPlayPause -> !player.playWhenReady
-        Key.MediaPlay -> true
-        Key.MediaPause -> false
-        else -> return false
-    }
+internal fun playPauseKey(
+    player: Player,
+    key: Key,
+): Boolean {
+    val play =
+        when (key) {
+            Key.MediaPlayPause -> !player.playWhenReady
+            Key.MediaPlay -> true
+            Key.MediaPause -> false
+            else -> return false
+        }
     if (play) player.play() else player.pause()
     return true
 }
 
 /** The focusable root of a player surface: every key its focused control does not use goes through [remote]. */
-internal fun Modifier.playerSurface(remote: PlayerRemote): Modifier = this
-    .onFocusChanged { remote.hasFocus = it.hasFocus }
-    .focusRequester(remote.surface)
-    .onPreviewKeyEvent(remote::preview)
-    .onKeyEvent(remote::bubble)
-    .focusable()
+internal fun Modifier.playerSurface(remote: PlayerRemote): Modifier =
+    this
+        .onFocusChanged { remote.hasFocus = it.hasFocus }
+        .focusRequester(remote.surface)
+        .onPreviewKeyEvent(remote::preview)
+        .onKeyEvent(remote::bubble)
+        .focusable()
 
 @Composable
 fun rememberPlayerRemote(
@@ -374,7 +531,7 @@ fun rememberPlayerRemote(
     }
 
     // The live offset pill answers one press and then goes away.
-    LaunchedEffect(remote, remote.liveOffset != null) {
+    LaunchedEffect(remote, remote.liveOffsetTick) {
         if (remote.liveOffset != null) {
             delay(PlayerRemote.OFFSET_PILL_MS)
             remote.clearLiveOffset()
@@ -399,8 +556,11 @@ fun rememberPlayerRemote(
         val held = remote.hasFocus
         withFrameNanos { }
         if (held && !remote.hasFocus) {
-            if (shown) remote.control?.refocus()
-            else suspendRunCatching { remote.surface.awaitFocus() }
+            if (shown) {
+                remote.control?.refocus()
+            } else {
+                suspendRunCatching { remote.surface.awaitFocus() }
+            }
         }
     }
 

@@ -34,18 +34,26 @@ object OnlineSubtitles {
     private const val MAX_BYTES = 4 * 1024 * 1024
     private const val KEPT_FILES = 24
 
+    /** A source that fails is left out of the answer; only every source failing throws. */
     suspend fun find(ref: IntroSkipDatabase.SkipRef): List<Entry> {
         val episode = ref.season != null && ref.episode != null
         val type = if (episode) "series" else "movie"
         val id = if (episode) "${ref.imdbId}:${ref.season}:${ref.episode}" else ref.imdbId
-        val installed = StremioAddons.serving("subtitles", type, id, StremioAddons.refresh()).map { it.manifest.name to it.client }
+        val installed = AddonLibrary.serving("subtitles", type, id, AddonLibrary.refresh()).map { it.manifest.name to it.client }
         val sources = installed.ifEmpty { listOf(OPENSUBTITLES_NAME to StremioClient(OPENSUBTITLES)) }
-        return coroutineScope {
-            sources
-                .map { (name, client) ->
-                    async { client.subtitles(type, id).map { Entry(it.url, it.lang, it.subtitleFileName?.takeIf(String::isNotBlank), name) } }
-                }.awaitAll()
-        }.flatten().distinctBy { it.url }
+        val answers =
+            coroutineScope {
+                sources
+                    .map { (name, client) ->
+                        async {
+                            suspendRunCatching {
+                                client.subtitles(type, id).map { Entry(it.url, it.lang, it.subtitleFileName?.takeIf(String::isNotBlank), name) }
+                            }
+                        }
+                    }.awaitAll()
+            }
+        if (answers.all { it.isFailure }) answers.first().getOrThrow()
+        return answers.flatMap { it.getOrDefault(emptyList()) }.distinctBy { it.url }
     }
 
     /**

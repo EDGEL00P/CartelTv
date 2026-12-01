@@ -6,7 +6,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -60,11 +63,11 @@ private fun DrawScope.highlight(x: Float) {
 internal fun GameCardSkeleton(width: Dp = 300.dp) {
     val shape = RoundedCornerShape(ThemeSpec.Card.corner)
     Box(Modifier.width(width).clip(shape).background(ThemeSemantics.surfaceRest).shimmer()) {
-        androidx.compose.foundation.layout.Column {
+        Column {
             Box(Modifier.fillMaxWidth().height(116.dp).background(ThemeSemantics.surfaceRaised))
-            androidx.compose.foundation.layout.Column(
+            Column(
                 Modifier.padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.cozy),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ThemeSpec.Space.sm),
+                verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
             ) {
                 Box(Modifier.fillMaxWidth(0.6f).height(14.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised))
                 Box(Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised))
@@ -76,18 +79,18 @@ internal fun GameCardSkeleton(width: Dp = 300.dp) {
 /** Channel-list rows while the list loads: a logo block and two lines each, one shared sweep across all of them. */
 @Composable
 internal fun RowsSkeleton(rows: Int = 6, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.layout.Column(
+    Column(
         modifier.padding(start = ThemeSpec.Space.margin, end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.sm).shimmer(),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ThemeSpec.Space.sm),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
     ) {
         repeat(rows) {
-            androidx.compose.foundation.layout.Row(
+            Row(
                 Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(ThemeSpec.Card.corner)).background(ThemeSemantics.surfaceRest).padding(ThemeSpec.Space.cozy),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ThemeSpec.Space.md),
+                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised))
-                androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ThemeSpec.Space.sm)) {
+                Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                     Box(Modifier.width(260.dp).height(14.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised))
                     Box(Modifier.width(420.dp).height(11.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(ThemeSemantics.surfaceRaised))
                 }

@@ -5,8 +5,7 @@ import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 
 /**
- * Pure decision logic for dual-mode Home interception.
- * Kept free of Android runtime side effects so every branch is unit-testable.
+ * Pure decision logic for dual-mode Home interception, free of Android runtime side effects.
  */
 object HomeOverride {
 

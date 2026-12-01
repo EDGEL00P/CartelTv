@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.engine.playback
 
@@ -8,6 +8,7 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.os.Build
 import android.view.Display
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import com.carteltv.tv.engine.dolbyvision.DolbyVisionConversionConfig
 

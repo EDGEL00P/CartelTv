@@ -8,13 +8,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
+import com.carteltv.tv.core.QrEncoder
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlin.math.floor
@@ -30,13 +33,12 @@ fun QrCode(
     text: String,
     modifier: Modifier = Modifier,
     cellSize: Dp = 6.dp,
-    dark: Color = Color.Black,
-    light: Color = Color.White,
+    dark: Color = ThemeSemantics.onMediaInk,
+    light: Color = ThemeSemantics.qrPaper,
 ) {
     val matrix =
         remember(text) {
-            com.carteltv.tv.core.QrEncoder
-                .encode(text)
+            QrEncoder.encode(text)
         }
     if (matrix == null) {
         Text(
@@ -44,16 +46,21 @@ fun QrCode(
             fontSize = ThemeSpec.Type.label,
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         return
     }
     val n = matrix.size
     val quiet = 4
     val total = n + 2 * quiet
-    val qrCtx = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
-    Canvas(modifier = modifier.size(cellSize * total).semantics { contentDescription = resources.getString(R.string.settings_qr_code_for_pairing) }) {
+    val resources = LocalResources.current
+    Canvas(
+        modifier =
+            modifier.size(cellSize * total).semantics {
+                contentDescription =
+                    resources.getString(R.string.settings_qr_code_for_pairing)
+            },
+    ) {
         // Whole-pixel modules, centred: fractional cells smear modules together
         // and phone cameras cannot read the code off the screen.
         val cs = floor(size.width / total).coerceAtLeast(1f)

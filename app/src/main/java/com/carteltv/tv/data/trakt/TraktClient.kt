@@ -1,33 +1,35 @@
 package com.carteltv.tv.data.trakt
 
+import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
+import java.time.Instant
+import java.time.LocalDate
+import kotlin.coroutines.cancellation.CancellationException
 
 class TraktHttpException(
     val code: Int,
 ) : IllegalStateException("Trakt HTTP $code")
 
 /**
- * trakt.tvPlaceholderNever — OAuth 2.0 DEVICE flow (TV-first, no browser needed on device:
- * user visits trakt.tv/activate on their phone, enters the code we display).
+ * trakt.tv over the OAuth 2.0 device flow: the TV shows a code and the viewer approves it on a phone.
  *
- * Needs only a client_id (public identifier) from https://trakt.tv/oauth/applications
- * — no secret required for the device grant. Stored in AppPreferences via Settings paste-in.
+ * App-private storage supplies the client ID of the app's Trakt API application. OAuth calls go to
+ * auth.trakt.tv and carry no client secret, which Trakt has retired for apps; the rest is api.trakt.tv.
  */
 class TraktClient(
-    private val clientId: String,
-    private var accessToken: String? = null,
-    private val clientSecret: String = "",
+    private val accessToken: String? = null,
 ) {
     @Serializable data class DeviceCode(
-        @kotlinx.serialization.SerialName("device_code") val deviceCode: String,
-        @kotlinx.serialization.SerialName("user_code") val userCode: String,
-        @SerialName("verification_url") val verificationUrl: String = "https://trakt.tv/activate",
+        @SerialName("device_code") val deviceCode: String,
+        @SerialName("user_code") val userCode: String,
+        @SerialName("verification_url") val verificationUrl: String,
         @SerialName("expires_in") val expiresIn: Int = 600,
         @SerialName("interval") val intervalSec: Int = 5,
     )
@@ -35,27 +37,27 @@ class TraktClient(
     @Serializable data class Tokens(
         @SerialName("access_token") val access: String,
         @SerialName("refresh_token") val refresh: String,
-        @SerialName("expires_in") val expiresIn: Long = 7776000,
+        @SerialName("expires_in") val expiresIn: Long,
     )
 
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.json
+    private val json get() = HttpSupport.json
 
     private fun headers(auth: Boolean): Map<String, String> =
         buildMap {
             put("trakt-api-version", "2")
-            put("trakt-api-key", clientId)
+            put("trakt-api-key", CLIENT_ID)
             if (auth) accessToken?.let { put("Authorization", "Bearer $it") }
         }
 
     private suspend fun post(
-        path: String,
+        url: String,
         body: String,
         auth: Boolean,
     ): String =
         withContext(Dispatchers.IO) {
             val (code, text) =
-                com.carteltv.tv.data.network.HttpSupport.request(
-                    url = "https://api.trakt.tv$path",
+                HttpSupport.request(
+                    url = url,
                     method = "POST",
                     headers = headers(auth),
                     body = body,
@@ -66,43 +68,35 @@ class TraktClient(
             if (code in 200..299) text else throw TraktHttpException(code)
         }
 
-    private suspend fun get(path: String): String =
-        com.carteltv.tv.data.network.HttpSupport
-            .get("https://api.trakt.tv$path", headers(auth = true), connectMs = 10_000, readMs = 20_000)
+    private suspend fun get(path: String): String = HttpSupport.get("$API$path", headers(auth = true), connectMs = 10_000, readMs = 20_000)
 
     /**
      * Fetches every page of a Trakt list endpoint. Trakt paginates sync lists (page/limit, default
      * limit 100) and caps limit at 1000; without this a user with more than one page of watchlist
      * or watched items only ever saw page 1. Stops when a page returns fewer than [limit] items.
+     * Each page is decoded once and reduced to its items before the next is fetched, so the raw
+     * pages never sit in memory together.
      */
-    private suspend fun getPaged(
+    private suspend fun <T> getPaged(
         path: String,
+        parse: (List<JsonElement>) -> List<T>,
         limit: Int = 1000,
-    ): List<String> {
+    ): List<T> {
         val sep = if ('?' in path) '&' else '?'
-        val pages = ArrayList<String>()
+        val items = ArrayList<T>()
         var page = 1
         while (true) {
-            val raw = get("$path${sep}limit=$limit&page=$page")
-            pages += raw
-            val count = runCatching { json.parseToJsonElement(raw).jsonArray.size }.getOrDefault(0)
-            if (count < limit) break
+            val elements = json.decodeFromString<List<JsonElement>>(get("$path${sep}limit=$limit&page=$page"))
+            items += parse(elements)
+            if (elements.size < limit) break
             page++
         }
-        return pages
+        return items
     }
 
-    fun getBlocking(path: String): String =
-        com.carteltv.tv.data.network.HttpSupport.getBlocking(
-            "https://api.trakt.tv$path",
-            headers(auth = true),
-            connectMs = 10_000,
-            readMs = 20_000,
-        )
-
     suspend fun beginPairing(): DeviceCode {
-        val raw = post("/oauth/device/code", """{"client_id":"$clientId"}""", auth = false)
-        return json.decodeFromString<DeviceCode>(raw)
+        val body = buildJsonObject { put("client_id", CLIENT_ID) }.toString()
+        return json.decodeFromString<DeviceCode>(post("$AUTH/oauth/device/code", body, auth = false))
     }
 
     /**
@@ -111,16 +105,14 @@ class TraktClient(
      */
     suspend fun pollToken(device: DeviceCode): Tokens? =
         try {
-            val sec = if (clientSecret.isNotBlank()) ""","client_secret":"$clientSecret"""" else ""
-            val raw =
-                post(
-                    "/oauth/device/token",
-                    """{"code":"${device.deviceCode}","client_id":"$clientId"$sec}""",
-                    auth = false,
-                )
-            json.decodeFromString<Tokens>(raw)
+            val body =
+                buildJsonObject {
+                    put("code", device.deviceCode)
+                    put("client_id", CLIENT_ID)
+                }.toString()
+            json.decodeFromString<Tokens>(post("$AUTH/oauth/device/token", body, auth = false))
         } catch (
-            e: kotlin.coroutines.cancellation.CancellationException,
+            e: CancellationException,
         ) {
             throw e
         } catch (e: TraktHttpException) {
@@ -134,12 +126,21 @@ class TraktClient(
         val body =
             buildJsonObject {
                 put("refresh_token", refreshToken)
-                put("client_id", clientId)
-                put("client_secret", clientSecret)
+                put("client_id", CLIENT_ID)
                 put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
                 put("grant_type", "refresh_token")
             }.toString()
-        return json.decodeFromString<Tokens>(post("/oauth/token", body, auth = false))
+        return json.decodeFromString<Tokens>(post("$AUTH/oauth/token", body, auth = false))
+    }
+
+    /** Ends the grant behind an access token on Trakt's side. Throws when Trakt refuses or is unreachable. */
+    suspend fun revoke(token: String) {
+        val body =
+            buildJsonObject {
+                put("token", token)
+                put("client_id", CLIENT_ID)
+            }.toString()
+        post("$AUTH/oauth/revoke", body, auth = false)
     }
 
     @Serializable data class Me(
@@ -147,16 +148,20 @@ class TraktClient(
         val name: String? = null,
     )
 
-    suspend fun me(): Me =
-        runCatching {
-            json.decodeFromString<Me>(get("/users/me"))
-        }.getOrDefault(Me("(unknown)"))
+    suspend fun me(): Me = json.decodeFromString<Me>(get("/users/me"))
 
     companion object {
+        private val CLIENT_ID: String get() = AppPreferences.trakt.traktClientId
+        private const val API = "https://api.trakt.tv"
+        private const val AUTH = "https://auth.trakt.tv"
+
+        /** False without a Trakt client ID: nothing can be linked from it. */
+        val isConfigured: Boolean get() = CLIENT_ID.isNotBlank()
+
         internal val POLL_STOP_CODES = setOf(404, 409, 410, 418, 429)
     }
 
-    // ── watched surfaces: lowercase-title keyed caches ──
+    // Watched surfaces: caches keyed by lowercase title.
     @Serializable data class WatchedMovie(
         val title: String = "",
         val year: Int? = null,
@@ -238,102 +243,74 @@ class TraktClient(
     )
 
     internal fun parseCalendar(raw: String): List<CalendarEpisode> =
-        runCatching {
-            json.decodeFromString<List<CalendarEnvelope>>(raw).mapNotNull { env ->
-                val show = env.show?.takeIf { it.title.isNotBlank() } ?: return@mapNotNull null
-                val episode = env.episode ?: return@mapNotNull null
-                CalendarEpisode(
-                    show = show.title,
-                    season = episode.season ?: return@mapNotNull null,
-                    episode = episode.number ?: return@mapNotNull null,
-                    title = episode.title.orEmpty(),
-                    airedMs = env.firstAired?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
-                    imdb = show.ids?.imdb,
-                    tmdb = show.ids?.tmdb,
-                )
-            }
-        }.getOrDefault(emptyList())
+        json.decodeFromString<List<CalendarEnvelope>>(raw).mapNotNull { env ->
+            val show = env.show?.takeIf { it.title.isNotBlank() } ?: return@mapNotNull null
+            val episode = env.episode ?: return@mapNotNull null
+            CalendarEpisode(
+                show = show.title,
+                season = episode.season ?: return@mapNotNull null,
+                episode = episode.number ?: return@mapNotNull null,
+                title = episode.title.orEmpty(),
+                airedMs = env.firstAired?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
+                imdb = show.ids?.imdb,
+                tmdb = show.ids?.tmdb,
+            )
+        }
 
     /** The account's shows airing in the [days] from [from]. Throws when Trakt cannot be reached. */
     suspend fun myEpisodes(
-        from: java.time.LocalDate,
+        from: LocalDate,
         days: Int,
     ): List<CalendarEpisode> = parseCalendar(get("/calendars/my/shows/$from/$days"))
 
-    internal fun parseWatchlist(raw: String): List<WatchlistItem> =
-        runCatching {
-            json.decodeFromString<List<WatchlistEnvelope>>(raw).mapNotNull { env ->
-                val stub = env.movie ?: env.show ?: return@mapNotNull null
-                val title = stub.title.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                WatchlistItem(title, stub.year, stub.ids?.imdb, stub.ids?.tmdb, series = env.show != null)
-            }
-        }.getOrDefault(emptyList())
+    internal fun parseWatchlist(page: List<JsonElement>): List<WatchlistItem> =
+        page.mapNotNull { json.decodeFromJsonElement(WatchlistEnvelope.serializer(), it) }.mapNotNull { env ->
+            val stub = env.movie ?: env.show ?: return@mapNotNull null
+            val title = stub.title.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            WatchlistItem(title, stub.year, stub.ids?.imdb, stub.ids?.tmdb, series = env.show != null)
+        }
 
+    /** Throws when Trakt cannot be reached or answers with something other than the list. */
     suspend fun watchlist(): List<WatchlistItem> =
-        runCatching {
-            getPaged("/sync/watchlist/movies").flatMap { parseWatchlist(it) } +
-                getPaged("/sync/watchlist/shows").flatMap { parseWatchlist(it) }
-        }.getOrDefault(emptyList())
+        getPaged("/sync/watchlist/movies", ::parseWatchlist) + getPaged("/sync/watchlist/shows", ::parseWatchlist)
 
-    internal fun parseWatchedMovies(raw: String): List<WatchedMovie> =
-        runCatching {
-            json.decodeFromString<List<WatchedMovieEnvelope>>(raw).mapNotNull { env ->
-                val t = env.movie?.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                WatchedMovie(title = t, year = env.movie.year, plays = env.plays)
-            }
-        }.getOrDefault(emptyList())
+    internal fun parseWatchedMovies(page: List<JsonElement>): List<WatchedMovie> =
+        page.mapNotNull { json.decodeFromJsonElement(WatchedMovieEnvelope.serializer(), it) }.mapNotNull { env ->
+            val t = env.movie?.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            WatchedMovie(title = t, year = env.movie.year, plays = env.plays)
+        }
 
-    internal fun parseWatchedShows(raw: String): List<WatchedShow> =
-        runCatching {
-            json.decodeFromString<List<WatchedShowEnvelope>>(raw).mapNotNull { env ->
-                val t = env.show?.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                WatchedShow(title = t, seasons = env.seasons)
-            }
-        }.getOrDefault(emptyList())
+    internal fun parseWatchedShows(page: List<JsonElement>): List<WatchedShow> =
+        page.mapNotNull { json.decodeFromJsonElement(WatchedShowEnvelope.serializer(), it) }.mapNotNull { env ->
+            val t = env.show?.title?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            WatchedShow(title = t, seasons = env.seasons)
+        }
 
-    suspend fun watchedMovies(): List<WatchedMovie> =
-        runCatching {
-            getPaged("/sync/watched/movies").flatMap { parseWatchedMovies(it) }
-        }.getOrDefault(emptyList())
+    suspend fun watchedMovies(): List<WatchedMovie> = getPaged("/sync/watched/movies", ::parseWatchedMovies)
 
-    suspend fun watchedShows(): List<WatchedShow> =
-        runCatching {
-            getPaged("/sync/watched/shows").flatMap { parseWatchedShows(it) }
-        }.getOrDefault(emptyList())
+    suspend fun watchedShows(): List<WatchedShow> = getPaged("/sync/watched/shows", ::parseWatchedShows)
 
-    /** Mark a movie as watched (fuzzy-matched by title/year on Trakt's side). */
+    /** Mark a movie as watched (fuzzy-matched by title/year on Trakt's side). Throws when Trakt refuses or is unreachable. */
     suspend fun markMovieWatched(
         title: String,
         year: Int?,
-    ): Boolean =
-        try {
-            val yr = year?.let { "\"year\":$it," } ?: ""
-            val body = """{"movies":[{$yr"title":"${title.replace("\"", "'")}","watched_at":"${java.time.Instant.now()}"}]}"""
-            post("/sync/history", body, auth = true).isNotBlank()
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+    ) {
+        val yr = year?.let { "\"year\":$it," } ?: ""
+        val body = """{"movies":[{$yr"title":"${title.replace("\"", "'")}","watched_at":"${Instant.now()}"}]}"""
+        post("$API/sync/history", body, auth = true)
+    }
 
-    /** Mark an episode watched. */
+    /** Mark an episode watched. Throws when Trakt refuses or is unreachable. */
     suspend fun markEpisodeWatched(
         showTitle: String,
         season: Int,
         episode: Int,
-    ): Boolean =
-        try {
-            post(
-                "/sync/history",
-                """{"shows":[{"title":"${showTitle.replace(
-                    "\"",
-                    "'",
-                )}","seasons":[{"number":$season,"episodes":[{"number":$episode,"watched_at":"${java.time.Instant.now()}"}]}]}]}""",
-                auth = true,
-            ).isNotBlank()
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+    ) {
+        val show = showTitle.replace("\"", "'")
+        post(
+            "$API/sync/history",
+            """{"shows":[{"title":"$show","seasons":[{"number":$season,"episodes":[{"number":$episode,"watched_at":"${Instant.now()}"}]}]}]}""",
+            auth = true,
+        )
+    }
 }

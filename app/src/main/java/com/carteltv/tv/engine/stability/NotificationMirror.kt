@@ -1,5 +1,6 @@
 package com.carteltv.tv.engine.stability
 
+import android.app.Notification
 import android.service.notification.StatusBarNotification
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -29,8 +30,8 @@ object NotificationMirror {
     @Synchronized
     fun upsert(sbn: StatusBarNotification) {
         val extras = sbn.notification.extras
-        val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
-        val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() ?: ""
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
         if (title.isBlank() && text.isBlank()) return
         val n = Notice(
             key = sbn.key ?: return,

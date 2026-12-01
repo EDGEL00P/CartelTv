@@ -8,6 +8,8 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -24,9 +26,13 @@ object SunMoonTimes {
 
     data class Pos(val altDeg: Double, val azDeg: Double)
 
+    /**
+     * Times are clock minutes of the local day. [dayLengthMin] is the span between the sunrise and sunset shown, as the
+     * forecast's daylight reads; [dayDeltaSec] compares the exact spans of today and yesterday.
+     */
     data class SunDay(
         val dawn: Int?, val sunrise: Int?, val noon: Int, val goldenAm: Int?, val goldenPm: Int?, val sunset: Int?, val dusk: Int?,
-        val dayLengthMin: Double?, val dayDeltaSec: Int?, val maxAltDeg: Double, val polarNight: Boolean, val midnightSun: Boolean,
+        val dayLengthMin: Int?, val dayDeltaSec: Int?, val maxAltDeg: Double, val polarNight: Boolean, val midnightSun: Boolean,
     )
 
     data class MoonDay(
@@ -117,19 +123,25 @@ object SunMoonTimes {
         return rev(moonBody(d).lonDeg - sunBody(d).lonDeg)
     }
 
-    /** Minute-of-local-day crossings of `thresholdDeg`, rising and falling, scanning the day minute by minute. */
-    private fun crossings(dayStartMs: Long, thresholdDeg: Double, alt: (Long) -> Double): Pair<Int?, Int?> {
-        var rise: Int? = null
-        var set: Int? = null
+    /**
+     * Crossings of `thresholdDeg`, rising and falling, in fractional minutes of the local day: the day is sampled
+     * minute by minute and each crossing interpolated between the two samples around it.
+     */
+    private fun crossings(dayStartMs: Long, thresholdDeg: Double, alt: (Long) -> Double): Pair<Double?, Double?> {
+        var rise: Double? = null
+        var set: Double? = null
         var prev = alt(dayStartMs) - thresholdDeg
         for (m in 1..1440) {
             val cur = alt(dayStartMs + m * 60_000L) - thresholdDeg
-            if (prev < 0 && cur >= 0 && rise == null) rise = m.coerceAtMost(1439)
-            if (prev >= 0 && cur < 0 && set == null) set = m.coerceAtMost(1439)
+            if (prev < 0 && cur >= 0 && rise == null) rise = m - 1 + prev / (prev - cur)
+            if (prev >= 0 && cur < 0 && set == null) set = m - 1 + prev / (prev - cur)
             prev = cur
         }
         return rise to set
     }
+
+    /** The clock minute a crossing falls in, cut to the minute like the forecast feed's sunrise and sunset. */
+    private fun Double.clockMinute(): Int = floor(this).toInt().coerceAtMost(1439)
 
     fun sunDay(dayStartMs: Long, lat: Double, lon: Double): SunDay {
         val alt = { t: Long -> sunPos(t, lat, lon).altDeg }
@@ -144,13 +156,16 @@ object SunMoonTimes {
         val (goldenAm, goldenPm) = crossings(dayStartMs, 6.0, alt)
         fun length(start: Long): Double? {
             val (r, s) = crossings(start, -0.833, alt)
-            return if (r != null && s != null && s > r) (s - r).toDouble() else null
+            return if (r != null && s != null && s > r) s - r else null
         }
         val len = length(dayStartMs)
         val prevLen = length(dayStartMs - 86_400_000L)
+        val rise = sunrise?.clockMinute()
+        val set = sunset?.clockMinute()
         return SunDay(
-            dawn, sunrise, noon, goldenAm, goldenPm, sunset, dusk, len,
-            if (len != null && prevLen != null) ((len - prevLen) * 60).toInt() else null,
+            dawn?.clockMinute(), rise, noon, goldenAm?.clockMinute(), goldenPm?.clockMinute(), set, dusk?.clockMinute(),
+            if (rise != null && set != null && set > rise) set - rise else null,
+            if (len != null && prevLen != null) ((len - prevLen) * 60).roundToInt() else null,
             best, polarNight = best < -0.833, midnightSun = sunrise == null && sunset == null && best > -0.833,
         )
     }
@@ -163,7 +178,7 @@ object SunMoonTimes {
         val nearSyzygy = minOf(abs(d - 180.0), if (d > 180) 360 - d else d).let { it < 24.0 }
         return MoonDay(
             phaseDeg = d, illumination = (1 - cos(d * DEG)) / 2, ageDays = d / 360.0 * SYNODIC_DAYS, nameRes = phaseName(d),
-            moonrise = rise, moonset = set, altNowDeg = moonPos(nowMs, lat, lon).altDeg,
+            moonrise = rise?.clockMinute(), moonset = set?.clockMinute(), altNowDeg = moonPos(nowMs, lat, lon).altDeg,
             nextFullMs = toFull, nextNewMs = toNew, springTides = nearSyzygy, waxing = d < 180.0,
         )
     }

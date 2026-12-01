@@ -1,0 +1,173 @@
+[
+{
+"name": "CHRISTMAS",
+"C": 0.2,
+"H": 25,
+"accent": "FFD600",
+"primary": "FF1744",
+"secondary": "00E676",
+"lights": [
+"FF1744",
+"00E676",
+"2979FF",
+"FFD600"
+]
+},
+{
+"name": "NEW_YEAR",
+"C": 0.2,
+"H": 272,
+"accent": "FFD60A",
+"primary": "5B8CFF",
+"secondary": "FF5CA8",
+"lights": [
+"FFD60A",
+"FF5CA8",
+"5B8CFF"
+]
+},
+{
+"name": "AUSTRALIA_DAY",
+"C": 0.2,
+"H": 155,
+"accent": "FFCD00",
+"primary": "00843D",
+"secondary": "00E05A",
+"lights": [
+"FFCD00",
+"00E05A"
+]
+},
+{
+"name": "VALENTINES",
+"C": 0.2,
+"H": 355,
+"accent": "0.80,0.13,0",
+"primary": "E0115F",
+"secondary": "FFD08A",
+"lights": [
+"FF2D6F",
+"0.80,0.13,0",
+"FFD08A"
+]
+},
+{
+"name": "EASTER",
+"C": 0.11,
+"H": 288,
+"accent": "FFE14D",
+"primary": "C9A7FF",
+"secondary": "7DFFC4",
+"lights": [
+"FFE14D",
+"7DFFC4",
+"FF8AD8",
+"6EC6FF"
+]
+},
+{
+"name": "ANZAC_DAY",
+"C": 0.055,
+"H": 110,
+"accent": "D6B25E",
+"primary": "FF3B30",
+"secondary": "A8C97F",
+"lights": [
+"FF3B30",
+"D6B25E",
+"A8C97F"
+]
+},
+{
+"name": "KINGS_BIRTHDAY",
+"C": 0.2,
+"H": 312,
+"accent": "FFD700",
+"primary": "BF40FF",
+"secondary": "FF5A7A",
+"lights": [
+"FFD700",
+"BF40FF",
+"FF5A7A"
+]
+},
+{
+"name": "HALLOWEEN",
+"C": 0.2,
+"H": 47,
+"accent": "B6FF00",
+"primary": "FF7A00",
+"secondary": "C77DFF",
+"lights": [
+"FF7A00",
+"C77DFF",
+"B6FF00"
+]
+},
+{
+"name": "MELBOURNE_CUP",
+"C": 0.2,
+"H": 138,
+"accent": "0.79,0.14,358",
+"primary": "76FF03",
+"secondary": "FFD700",
+"lights": [
+"FF2E93",
+"FFD700",
+"76FF03"
+]
+},
+{
+"name": "LABOUR_DAY",
+"C": 0.06,
+"H": 255,
+"accent": "FF8A1F",
+"primary": "3F6FB5",
+"secondary": "FFD43B",
+"lights": [
+"FF8A1F",
+"FFD43B",
+"ECEFF1"
+],
+"L": 0.325
+},
+{
+"name": "SUMMER",
+"C": 0.2,
+"H": 205,
+"accent": "FF5E5B",
+"primary": "00E5D4",
+"secondary": "FFD23F",
+"lights": [
+"FF5E5B",
+"00E5D4",
+"FFD23F"
+]
+},
+{
+"name": "WINTER",
+"C": 0.2,
+"H": 245,
+"accent": "00E5FF",
+"primary": "2979FF",
+"secondary": "9D8CFF",
+"lights": [
+"00E5FF",
+"2979FF",
+"9D8CFF"
+]
+},
+{
+"name": "DEFAULT",
+"C": 0.055,
+"H": 178,
+"accent": "FF9E6D",
+"primary": "2FA58C",
+"secondary": "F7A8C4",
+"lights": [
+"FF9E6D",
+"F7A8C4",
+"7CC4AE"
+]
+}
+]

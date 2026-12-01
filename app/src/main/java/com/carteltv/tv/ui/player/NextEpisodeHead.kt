@@ -1,10 +1,11 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -18,6 +19,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 /**
  * The opening of the next episode, saved while the current one finishes so the swap starts from disk
@@ -33,27 +35,25 @@ internal object NextEpisodeHead {
     /** Keys are digests of the address, which carries the account's sign-in. */
     private val KEYS =
         CacheKeyFactory { spec ->
-            java.security.MessageDigest
-                .getInstance("SHA-256")
+            MessageDigest.getInstance("SHA-256")
                 .digest(spec.uri.toString().toByteArray())
                 .joinToString("") { "%02x".format(it) }
         }
+
+    /** The key a url's spans are stored under, so the playing episode's own head can be told from another's. */
+    private fun keyOf(url: String): String = KEYS.buildCacheKey(DataSpec(Uri.parse(url)))
 
     private var cache: SimpleCache? = null
 
     /** The address whose head is on disk and complete enough to start from. */
     @Volatile private var held: String? = null
 
-    /**
-     * The fetch opens a second stream beside the one playing, so it needs an account known to allow two,
-     * with neither of them taken by a recording.
-     */
+    /** The fetch opens a second stream beside the one playing, so it needs a [spareConnection] on the account. */
     fun due(
-        maxConnections: Int?,
-        recording: Boolean,
+        spareConnection: Boolean,
         positionMs: Long,
         durationMs: Long,
-    ): Boolean = (maxConnections ?: 0) >= 2 && !recording && durationMs > 0L && durationMs - positionMs <= LEAD_MS
+    ): Boolean = spareConnection && durationMs > 0L && durationMs - positionMs <= LEAD_MS
 
     @Synchronized
     private fun store(context: Context): SimpleCache =
@@ -68,12 +68,15 @@ internal object NextEpisodeHead {
         context: Context,
         url: String,
         upstream: DataSource.Factory,
+        /** The episode playing now: its own saved head stays on disk while this one is fetched. */
+        keepUrl: String? = null,
         bytes: Long = HEAD_BYTES,
     ) = withContext(Dispatchers.IO) {
         if (held == url) return@withContext
         held = null
         val store = store(context)
-        store.keys.toList().forEach(store::removeResource)
+        val keep = keepUrl?.takeIf { it.isNotBlank() }?.let(::keyOf)
+        store.keys.toList().filter { it != keep }.forEach(store::removeResource)
         val source =
             CacheDataSource
                 .Factory()

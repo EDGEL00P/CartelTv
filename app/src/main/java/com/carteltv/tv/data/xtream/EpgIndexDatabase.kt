@@ -3,6 +3,7 @@ package com.carteltv.tv.data.xtream
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteStatement
 import android.util.Log
 import com.carteltv.tv.AppScope
 import com.carteltv.tv.engine.stability.BackgroundWorkScheduler
@@ -12,7 +13,7 @@ import java.lang.System
 import kotlinx.coroutines.launch
 
 /**
- * Pure query-token helper for FTS4 + materialized `search_words` EPG lookups (JVM-testable).
+ * Pure query-token helper for FTS4 + materialized `search_words` EPG lookups.
  */
 object EpgSearchQuery {
     private val nonWord = Regex("[^\\p{L}\\p{Nd}]+")
@@ -26,18 +27,6 @@ object EpgSearchQuery {
         val tokens = normalizeTokens(raw)
         if (tokens.isEmpty()) return null
         return tokens.joinToString(" ") { "$it*" }
-    }
-
-    /** Matches a substring/prefix query against materialized `search_words` terms. */
-    fun matchVocabulary(terms: Collection<String>, query: String, limit: Int = 32): List<String> {
-        val tokens = normalizeTokens(query)
-        if (tokens.isEmpty()) return emptyList()
-        val last = tokens.last()
-        return terms.asSequence()
-            .filter { it.contains(last, ignoreCase = true) }
-            .sortedWith(compareBy<String> { !it.startsWith(last, ignoreCase = true) }.thenBy { it.length }.thenBy { it })
-            .take(limit)
-            .toList()
     }
 }
 
@@ -58,6 +47,10 @@ class EpgIndexDatabase private constructor(context: Context) :
         val description: String?,
         val startMs: Long,
         val stopMs: Long,
+        /** The guide's own sub-title, where many feeds put the matchup under a generic title. */
+        val subtitle: String? = null,
+        /** The guide's categories joined with '|' ("Sports|Football|Live"), or null when it declares none. */
+        val category: String? = null,
     )
 
     private val stageMarker = File(context.applicationContext.filesDir, "epg-stage-in-progress")
@@ -99,11 +92,15 @@ class EpgIndexDatabase private constructor(context: Context) :
                 start_ms INTEGER NOT NULL,
                 stop_ms INTEGER NOT NULL,
                 title TEXT NOT NULL,
-                descr TEXT
+                descr TEXT,
+                subtitle TEXT,
+                category TEXT
             )
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stream_start ON programs(stream_id, start_ms)")
+        // The sports matcher asks "what airs between these hours", not "which channel holds this programme".
+        db.execSQL("CREATE INDEX IF NOT EXISTS programs_start ON programs(start_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stream_stop_start ON programs(stream_id, stop_ms, start_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stop ON programs(stop_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS channels_epg ON channels(epg_id)")
@@ -111,8 +108,16 @@ class EpgIndexDatabase private constructor(context: Context) :
         db.execSQL(CREATE_GUIDE_CHANNELS)
     }
 
-    /** v1→v2 repairs the schema without discarding the viewer's channels or programme guide. */
+    /** Upgrades in place: the viewer's channels, overrides and programmes survive every step. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 3) {
+            // v3 adds the sub-title and categories a sports matcher reads. The external-content FTS tables gain
+            // those columns too, so the old index is dropped and rebuilt rather than left answering half a query.
+            dropSearchIndex(db)
+            // ADD COLUMN throws when an earlier partial upgrade already added it; either way the rows survive.
+            runCatching { db.execSQL("ALTER TABLE programs ADD COLUMN subtitle TEXT") }
+            runCatching { db.execSQL("ALTER TABLE programs ADD COLUMN category TEXT") }
+        }
         createTables(db)
         ensureSearchIndex(db, rebuild = true)
         if (oldVersion < 2) autoVacuumMarker.createNewFile()
@@ -125,9 +130,11 @@ class EpgIndexDatabase private constructor(context: Context) :
         db.execSQL(CREATE_GUIDE_CHANNELS)
         // Existing installs predate this index; IF NOT EXISTS adds it without wiping the guide on open.
         db.execSQL("CREATE INDEX IF NOT EXISTS programs_stream_stop_start ON programs(stream_id, stop_ms, start_ms)")
-        // epg_id lookups (providerEpgIds, epgIdIndex) previously scanned channels table-wide.
+        // epg_id lookups (providerEpgIds, epgIdIndex) would otherwise scan the channels table.
         db.execSQL("CREATE INDEX IF NOT EXISTS channels_epg ON channels(epg_id)")
-        ensureSearchIndex(db, rebuild = true)
+        db.execSQL("CREATE INDEX IF NOT EXISTS programs_start ON programs(start_ms)")
+        // Never a full rebuild on open: that walks every programme on the thread that first touches the DB.
+        ensureSearchIndex(db, rebuild = false)
         if (autoVacuumMarker.exists()) {
             // PRAGMA auto_vacuum only takes effect after VACUUM, which cannot run inside onUpgrade's transaction.
             AppScope.io.launch { enableAutoVacuum(writableDatabase) }
@@ -139,21 +146,52 @@ class EpgIndexDatabase private constructor(context: Context) :
         }
     }
 
+    private fun searchIndexSql(db: SQLiteDatabase): String? =
+        db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='program_search'", null)
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Drops the FTS table, its terms shadow and the triggers that feed them, so they can be rebuilt. */
+    private fun dropSearchIndex(db: SQLiteDatabase) {
+        db.execSQL("DROP TRIGGER IF EXISTS program_search_insert")
+        db.execSQL("DROP TRIGGER IF EXISTS program_search_delete")
+        db.execSQL("DROP TRIGGER IF EXISTS program_search_update_before")
+        db.execSQL("DROP TRIGGER IF EXISTS program_search_update_after")
+        db.execSQL("DROP TABLE IF EXISTS program_search")
+        db.execSQL("DROP TABLE IF EXISTS program_terms")
+        db.execSQL("DROP TABLE IF EXISTS search_words")
+    }
+
     private fun ensureSearchIndex(db: SQLiteDatabase, rebuild: Boolean): Boolean {
-        db.execSQL("CREATE TABLE IF NOT EXISTS search_words(term TEXT PRIMARY KEY)")
-        val hasTrigger = db.rawQuery(
+        var hasTrigger = db.rawQuery(
             "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='program_search_insert'",
             null,
         ).use { it.moveToFirst() }
-        if (hasTrigger) return false
+        // An index built before sub-titles and categories existed cannot answer a search that reads them.
+        if (hasTrigger && searchIndexSql(db)?.contains("subtitle") != true) {
+            dropSearchIndex(db)
+            hasTrigger = false
+        }
+        db.execSQL("CREATE TABLE IF NOT EXISTS search_words(term TEXT PRIMARY KEY)")
+        if (hasTrigger) {
+            // The schema is in place; only a caller that asks for it (an upgrade) reconstructs the index.
+            // Returning here for every caller made `rebuild` dead code, so a diverged shadow table could never
+            // be repaired and search stayed silently incomplete.
+            if (rebuild) {
+                db.execSQL("INSERT INTO program_search(program_search) VALUES('rebuild')")
+                refreshSearchWords(db)
+            }
+            return false
+        }
 
         db.execSQL(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS program_search USING fts4(title, descr, content='programs', tokenize=unicode61)",
+            "CREATE VIRTUAL TABLE IF NOT EXISTS program_search " +
+                "USING fts4(title, descr, subtitle, category, content='programs', tokenize=unicode61)",
         )
         db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS program_terms USING fts4aux(program_search)")
         db.execSQL(
             "CREATE TRIGGER program_search_insert AFTER INSERT ON programs BEGIN " +
-                "INSERT INTO program_search(docid, title, descr) VALUES(new.id, new.title, new.descr); END",
+                "INSERT INTO program_search(docid, title, descr, subtitle, category) " +
+                "VALUES(new.id, new.title, new.descr, new.subtitle, new.category); END",
         )
         db.execSQL(
             "CREATE TRIGGER program_search_delete BEFORE DELETE ON programs BEGIN " +
@@ -165,12 +203,12 @@ class EpgIndexDatabase private constructor(context: Context) :
         )
         db.execSQL(
             "CREATE TRIGGER program_search_update_after AFTER UPDATE ON programs BEGIN " +
-                "INSERT INTO program_search(docid, title, descr) VALUES(new.id, new.title, new.descr); END",
+                "INSERT INTO program_search(docid, title, descr, subtitle, category) " +
+                "VALUES(new.id, new.title, new.descr, new.subtitle, new.category); END",
         )
-        if (rebuild) {
-            db.execSQL("INSERT INTO program_search(program_search) VALUES('rebuild')")
-            refreshSearchWords(db)
-        }
+        // First run and upgrade both need the index filled from the rows already in `programs`.
+        db.execSQL("INSERT INTO program_search(program_search) VALUES('rebuild')")
+        refreshSearchWords(db)
         return true
     }
 
@@ -383,25 +421,39 @@ class EpgIndexDatabase private constructor(context: Context) :
     /** Plain staging table with no FTS triggers; commits every [BATCH] rows so guide reads and writes are never starved. */
     inner class Stage internal constructor() : AutoCloseable {
         private val db = writableDatabase
-        private val stmt: android.database.sqlite.SQLiteStatement
+        private val stmt: SQLiteStatement
         private var pending = 0
 
         init {
             db.execSQL("DROP TABLE IF EXISTS xmltv_stage")
             db.execSQL(
-                "CREATE TABLE xmltv_stage(epg_id TEXT NOT NULL, start_ms INTEGER NOT NULL, stop_ms INTEGER NOT NULL, title TEXT NOT NULL, descr TEXT)",
+                "CREATE TABLE xmltv_stage(epg_id TEXT NOT NULL, start_ms INTEGER NOT NULL, stop_ms INTEGER NOT NULL, " +
+                    "title TEXT NOT NULL, descr TEXT, subtitle TEXT, category TEXT)",
             )
-            stmt = db.compileStatement("INSERT INTO xmltv_stage(epg_id, start_ms, stop_ms, title, descr) VALUES(?,?,?,?,?)")
+            stmt = db.compileStatement(
+                "INSERT INTO xmltv_stage(epg_id, start_ms, stop_ms, title, descr, subtitle, category) " +
+                    "VALUES(?,?,?,?,?,?,?)",
+            )
             db.beginTransaction()
         }
 
-        fun add(epgId: String, startMs: Long, stopMs: Long, title: String, descr: String?) {
+        fun add(
+            epgId: String,
+            startMs: Long,
+            stopMs: Long,
+            title: String,
+            descr: String?,
+            subtitle: String? = null,
+            category: String? = null,
+        ) {
             stmt.clearBindings()
             stmt.bindString(1, epgId)
             stmt.bindLong(2, startMs)
             stmt.bindLong(3, stopMs)
             stmt.bindString(4, title)
             if (descr != null) stmt.bindString(5, descr) else stmt.bindNull(5)
+            if (subtitle != null) stmt.bindString(6, subtitle) else stmt.bindNull(6)
+            if (category != null) stmt.bindString(7, category) else stmt.bindNull(7)
             stmt.executeInsert()
             if (++pending >= BATCH) {
                 db.setTransactionSuccessful()
@@ -443,11 +495,13 @@ class EpgIndexDatabase private constructor(context: Context) :
                     db.execSQL(
                         "DELETE FROM programs WHERE stream_id IN (${streamIds.joinToString(",")})",
                     )
-                    val ins = db.compileStatement(
-                        "INSERT INTO programs(stream_id, start_ms, stop_ms, title, descr) VALUES(?,?,?,?,?)",
+                                        val ins = db.compileStatement(
+                        "INSERT INTO programs(stream_id, start_ms, stop_ms, title, descr, subtitle, category) " +
+                            "VALUES(?,?,?,?,?,?,?)",
                     )
                     db.rawQuery(
-                        "SELECT epg_id, start_ms, stop_ms, title, descr FROM xmltv_stage WHERE epg_id IN (${chunk.joinToString(",") { "?" }})",
+                        "SELECT epg_id, start_ms, stop_ms, title, descr, subtitle, category FROM xmltv_stage " +
+                            "WHERE epg_id IN (${chunk.joinToString(", ") { "?" }})",
                         chunk.toTypedArray(),
                     ).use { c ->
                         while (c.moveToNext()) {
@@ -458,6 +512,8 @@ class EpgIndexDatabase private constructor(context: Context) :
                                 ins.bindLong(3, c.getLong(2))
                                 ins.bindString(4, c.getString(3))
                                 if (c.isNull(4)) ins.bindNull(5) else ins.bindString(5, c.getString(4))
+                                if (c.isNull(5)) ins.bindNull(6) else ins.bindString(6, c.getString(5))
+                                if (c.isNull(6)) ins.bindNull(7) else ins.bindString(7, c.getString(6))
                                 ins.executeInsert()
                             }
                         }
@@ -481,7 +537,8 @@ class EpgIndexDatabase private constructor(context: Context) :
         val db = readableDatabase
         val hits = ArrayList<ProgramHit>()
         val sql = """
-            SELECT p.stream_id, COALESCE(c.name, 'Channel ' || p.stream_id), p.title, p.descr, p.start_ms, p.stop_ms
+            SELECT p.stream_id, COALESCE(c.name, 'Channel ' || p.stream_id), p.title, p.descr, p.start_ms, p.stop_ms,
+                   p.subtitle, p.category
             FROM program_search s
             JOIN programs p ON p.id = s.docid
             LEFT JOIN channels c ON c.stream_id = p.stream_id
@@ -498,12 +555,44 @@ class EpgIndexDatabase private constructor(context: Context) :
                     description = if (cur.isNull(3)) null else cur.getString(3),
                     startMs = cur.getLong(4),
                     stopMs = cur.getLong(5),
+                    subtitle = if (cur.isNull(6)) null else cur.getString(6),
+                    category = if (cur.isNull(7)) null else cur.getString(7),
                 )
             }
         }
         val ms = (System.nanoTime() - started) / 1_000_000
         if (ms > 100) Log.w("EpgDb", "searchPrograms('${HttpSupport.redact(rawQuery).take(40)}') took ${ms} ms, hits=${hits.size}")
         return hits
+    }
+
+    /**
+     * Programmes that could air [fromMs]..[toMs] on the viewer's channels, oldest first. A fixture is matched by
+     * what airs around its kickoff, so this reads the time index rather than searching titles.
+     */
+    fun programsInWindow(fromMs: Long, toMs: Long, limit: Int = 600): List<ProgramHit> {
+        if (toMs <= fromMs) return emptyList()
+        val out = ArrayList<ProgramHit>()
+        readableDatabase.rawQuery(
+            "SELECT p.stream_id, COALESCE(c.name, 'Channel ' || p.stream_id), p.title, p.descr, p.start_ms, " +
+                "p.stop_ms, p.subtitle, p.category FROM programs p " +
+                "LEFT JOIN channels c ON c.stream_id = p.stream_id " +
+                "WHERE p.stop_ms > ? AND p.start_ms < ? ORDER BY p.start_ms ASC LIMIT ?",
+            arrayOf(fromMs.toString(), toMs.toString(), limit.toString()),
+        ).use { cur ->
+            while (cur.moveToNext()) {
+                out += ProgramHit(
+                    streamId = cur.getLong(0),
+                    channelName = cur.getString(1),
+                    title = cur.getString(2),
+                    description = if (cur.isNull(3)) null else cur.getString(3),
+                    startMs = cur.getLong(4),
+                    stopMs = cur.getLong(5),
+                    subtitle = if (cur.isNull(6)) null else cur.getString(6),
+                    category = if (cur.isNull(7)) null else cur.getString(7),
+                )
+            }
+        }
+        return out
     }
 
 private fun enableAutoVacuum(db: SQLiteDatabase) {
@@ -535,7 +624,7 @@ private fun enableAutoVacuum(db: SQLiteDatabase) {
 
     companion object {
         private const val DB_NAME = "cartel_epg_index.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val MIN_VACUUM_BYTES = 1L * 1024L * 1024L
         private const val BATCH = 2000
         private const val CREATE_GUIDE_CHANNELS =

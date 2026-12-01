@@ -5,8 +5,6 @@ import com.carteltv.tv.data.xtream.LanguageFilter
 
 /**
  * Language / content filtering preferences.
- *
- * Extracted from [AppPreferences] — language filtering has its own responsibility.
  */
 class LanguagePreferences(private val sp: SharedPreferences) {
 

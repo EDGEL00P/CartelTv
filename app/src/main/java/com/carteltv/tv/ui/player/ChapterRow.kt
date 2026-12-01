@@ -41,11 +41,10 @@ import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.engine.chapters.ChapterSkip
 import com.carteltv.tv.engine.playback.SeekThumbnails
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.focusSheen
 
 private val ChapterCardWidth = 168.dp
 
@@ -110,16 +109,15 @@ private fun ChapterCard(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.corner + 4.dp)
+    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
     val content = if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink
     Column(
         modifier
             .width(ChapterCardWidth)
             .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-            .playerWell(focused, shape)
-            .focusSheen(focused)
+            .playerKey(focused, active = false, shape)
             .semantics { contentDescription = "$name, ${deckClock(startMs)}" }
-            .clickableNoIndication(interaction) { onClick() }
+            .clickableTv(interaction) { onClick() }
             .padding(ThemeSpec.Space.sm),
         verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
     ) {

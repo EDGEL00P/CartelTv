@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.carteltv.tv.data.preferences.AppPreferences
@@ -35,7 +36,7 @@ class VideoGeometry internal constructor(
     val aspectMode: Int get() = read { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("asp:$refId", 0) % 4 }
 
     /** Subtitle scale in percent: 100, 150, 200 or 75. */
-    val subtitleScale: Int get() = read { AppPreferences.titleSubtitleScale(refId) }
+    val subtitleScale: Int get() = read { AppPreferences.playback.titleSubtitleScale(refId) }
 
     fun cycleAspect() {
         context
@@ -48,13 +49,13 @@ class VideoGeometry internal constructor(
 
     fun cycleSubtitleScale() {
         val next =
-            when (AppPreferences.titleSubtitleScale(refId)) {
+            when (AppPreferences.playback.titleSubtitleScale(refId)) {
                 100 -> 150
                 150 -> 200
                 200 -> 75
                 else -> 100
             }
-        if (refId.isNotBlank()) AppPreferences.setTitleSubtitleScale(refId, next)
+        if (refId.isNotBlank()) AppPreferences.playback.setTitleSubtitleScale(refId, next)
         tick++
     }
 
@@ -92,6 +93,9 @@ internal fun PlayerVideoView(
         factory = {
             PlayerView(it).apply {
                 this.player = player
+                // A fit picture leaves slivers around the video surface, and the view is transparent, so
+                // the themed floor behind it showed as rails. The slate the picture sits on is black.
+                setBackgroundColor(android.graphics.Color.BLACK)
                 useController = false // the deck is the only UI
                 setShowNextButton(false)
                 setShowPreviousButton(false)

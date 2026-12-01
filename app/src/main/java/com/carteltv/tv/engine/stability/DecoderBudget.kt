@@ -12,6 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.PlaybackPreferences
 
 /**
  * Pure hardware-decoder + RAM concurrent-stream budgeter (Reseq `MultiviewDevicePolicy` doctrine):
@@ -22,10 +23,6 @@ import com.carteltv.tv.data.preferences.AppPreferences
  *   Onn 4K Pro, 4 on 4 GB+ boxes like Shield Pro).
  */
 object DecoderBudget {
-    fun isSoftwareCodecName(name: String): Boolean =
-        name.startsWith("OMX.google.", ignoreCase = true) ||
-            name.startsWith("c2.android.", ignoreCase = true)
-
     fun computeMaxStreams(
         avcInstances: Int?,
         hevcInstances: Int?,
@@ -65,7 +62,7 @@ object DeviceBudget {
         val av1Sw: Boolean,
         val audioSummary: String,
         val freeDiskGb: Double,
-        val recommendedPreset: AppPreferences.BufferPreset,
+        val recommendedPreset: PlaybackPreferences.BufferPreset,
         val notes: List<String>,
         val hwAvcInstances: Int? = null,
         val hwHevcInstances: Int? = null,
@@ -76,9 +73,9 @@ object DeviceBudget {
             get() = (listOf(
                 "RAM: $ramClass (${ramMb / 1024L} GB)",
                 "VIDEO: ${listOfNotNull(
-                    "HEVC 4K ${tick(max4k)}",
-                    "AVC HD ${tick(hdHw)}",
-                    if (av1Hw || av1Sw) "AV1 ${if (av1Hw) "hw" else "sw"} ✓" else "AV1 ✗",
+                    "HEVC 4K ${yesNo(max4k)}",
+                    "AVC HD ${yesNo(hdHw)}",
+                    "AV1 ${if (av1Hw) "hw" else if (av1Sw) "sw" else "no"}",
                 ).joinToString(" · ")}",
                 "STREAMS: up to $maxConcurrentStreams concurrent (HW AVC=${hwAvcInstances ?: "?"} · HEVC=${hwHevcInstances ?: "?"})",
                 "AUDIO OUT: $audioSummary",
@@ -89,7 +86,7 @@ object DeviceBudget {
         val summaryAndNotes: String get() = summary
     }
 
-    private fun tick(ok: Boolean) = if (ok) "✓" else "✗"
+    private fun yesNo(ok: Boolean) = if (ok) "yes" else "no"
 
     private fun isHardwareDecoder(info: MediaCodecInfo): Boolean =
         !info.isSoftwareOnly
@@ -165,7 +162,7 @@ object DeviceBudget {
                 "DTS" to caps.supportsEncoding(C.ENCODING_DTS),
                 "DTS-HD" to caps.supportsEncoding(C.ENCODING_DTS_HD),
                 "AC-4" to caps.supportsEncoding(C.ENCODING_AC4),
-            ).joinToString(" · ") { (label, ok) -> "$label ${tick(ok)}" }
+            ).joinToString(" · ") { (label, ok) -> "$label ${yesNo(ok)}" }
         }.getOrElse { "sink probe unavailable" }
 
         val freeGb = runCatching {
@@ -173,11 +170,11 @@ object DeviceBudget {
         }.getOrElse { -1.0 }
 
         val preset = when {
-            ramMb >= 2800 && hdHw -> AppPreferences.BufferPreset.XL.also {
+            ramMb >= 2800 && hdHw -> PlaybackPreferences.BufferPreset.XL.also {
                 notes += "Big RAM + HW 1080p decode: XL marathon buffer safe"
             }
-            ramMb >= 1500 -> AppPreferences.BufferPreset.STD
-            else -> AppPreferences.BufferPreset.LOW.also {
+            ramMb >= 1500 -> PlaybackPreferences.BufferPreset.STD
+            else -> PlaybackPreferences.BufferPreset.LOW.also {
                 notes += "Tight memory: low-latency buffer prevents eviction pauses"
             }
         }
@@ -209,10 +206,10 @@ object DeviceBudget {
 
     /** Applies the recommended preset once, honoring user override afterward. */
     fun autoTuneOnce(ctx: Context): Boolean {
-        if (AppPreferences.assessedTuned) return false
+        if (AppPreferences.authority.assessedTuned) return false
         val v = probe(ctx)
-        AppPreferences.bufferPreset = v.recommendedPreset
-        AppPreferences.assessedTuned = true
+        AppPreferences.playback.bufferPreset = v.recommendedPreset
+        AppPreferences.authority.assessedTuned = true
         return true
     }
 }

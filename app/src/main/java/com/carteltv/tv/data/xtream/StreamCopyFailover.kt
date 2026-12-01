@@ -43,4 +43,23 @@ class StreamCopyFailover(private val windowMs: Long = 2 * 60_000L) {
             .firstOrNull { it.streamId !in tried }
             ?.also { tried += it.streamId }
     }
+
+    /**
+     * Whether to go back to [selected] now that [activeId], a fallback copy, has failed. Only once the window
+     * has passed, so a copy that failed moments ago is not tried in a loop. On true the fallback's failure is
+     * counted and a new window starts with [selected] as its first try.
+     */
+    fun backToSelected(
+        selected: XtreamClient.LiveStream,
+        activeId: Long,
+        nowMs: Long,
+    ): Boolean {
+        if (activeId == selected.streamId || nowMs - startedAt <= windowMs) return false
+        record(activeId)
+        channelId = selected.streamId
+        startedAt = nowMs
+        tried.clear()
+        tried += selected.streamId
+        return true
+    }
 }

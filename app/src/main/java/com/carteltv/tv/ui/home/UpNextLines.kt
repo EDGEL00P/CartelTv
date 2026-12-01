@@ -2,6 +2,7 @@ package com.carteltv.tv.ui.home
 
 import androidx.annotation.StringRes
 import com.carteltv.tv.R
+import com.carteltv.tv.data.watch.MediaTitle
 
 /** A stored title split into what a person reads: the film or show, and an episode's place when the title carries it. */
 internal data class TitleParts(
@@ -14,28 +15,13 @@ internal data class TitleParts(
         get() = if (season != null && episode != null) "S$season, E$episode" else null
 }
 
-/** The episode tail the player titles carry: "Show S1 E2", "Show S1E2", and an episode's own name after a colon. */
-private val EPISODE_TAIL = Regex("""\s+[sS](\d{1,2})\s*[eE](\d{1,4})(?:\s*[:\-\u2013]\s*.*)?$""")
-
 /**
- * A language tag some feeds set in front of a title ("EN My Name Is Earl"). Only tags that are never the first
- * word of an English title are listed: "IT Crowd", "NO TIME TO DIE", "US Marshals" and "EL CAMINO" keep theirs.
- */
-private val LANGUAGE_LEAD = Regex("""^(?:AR|BN|CS|EN|ES|FR|HI|HU|JA|KO|NL|PL|PT|RO|RU|SV|TA|TE|TH|TR|UA|UR|VI|ZH)\s+""")
-
-/**
- * Reads a title the way a person does. The player stores an episode as one line, so the show's name comes
- * out as the title and the episode's place is kept apart for the line beneath. Anything else is left as it is.
+ * Reads a title the way a person does: the film or show's name without the provider's tags, and an episode's
+ * place kept apart for the line beneath.
  */
 internal fun splitTitle(raw: String): TitleParts {
-    val tail = EPISODE_TAIL.find(raw)
-    val head = if (tail != null) raw.substring(0, tail.range.first) else raw
-    val name = LANGUAGE_LEAD.replace(head, "").trim().ifBlank { raw.trim() }
-    return TitleParts(
-        name = name,
-        season = tail?.groupValues?.get(1)?.toIntOrNull(),
-        episode = tail?.groupValues?.get(2)?.toIntOrNull(),
-    )
+    val title = MediaTitle.parse(raw)
+    return TitleParts(name = title.name, season = title.season, episode = title.episode)
 }
 
 /** What the card for something started in this app says: what OK will do, where the episode sits, and how long is left. */

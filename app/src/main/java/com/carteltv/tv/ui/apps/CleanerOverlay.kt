@@ -8,16 +8,15 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +43,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,19 +56,15 @@ import com.carteltv.tv.data.cleaner.Guard
 import com.carteltv.tv.data.cleaner.JunkKind
 import com.carteltv.tv.data.cleaner.ShellStatus
 import com.carteltv.tv.data.cleaner.Snapshot
-import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.OverlayCoordinator
 import com.carteltv.tv.ui.components.SectionTitle
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.dismissScrim
-import com.carteltv.tv.ui.components.glassRow
-import com.carteltv.tv.ui.components.glassRowDim
+import com.carteltv.tv.ui.components.clickableTv
+import com.carteltv.tv.ui.components.listRow
+import com.carteltv.tv.ui.components.listRowDim
 import com.carteltv.tv.ui.components.rememberAppIcon
-import com.carteltv.tv.ui.components.trapFocus
-import com.carteltv.tv.ui.nav.PagePadding
+import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.launch
@@ -93,6 +86,13 @@ object CleanerOverlayState {
 
 // Status copy comes from string resources; see cleaner_scanning / cleaner_needs_power.
 private val AppIconSize = 36.dp
+
+/** How far a row's copy sits inside its focus surface. */
+private val RowInset = ThemeSpec.Space.md
+
+/** The rows start one [RowInset] early, so their copy, not their surfaces, lines up under the sheet's heading. */
+private val ListPadding =
+    PaddingValues(start = SheetEdge - RowInset, end = SheetEdge - RowInset, top = ThemeSpec.Space.md, bottom = ThemeSpec.Space.margin)
 
 /** The Apps page's cleaner: stop what is running, empty caches, delete junk, and manage each app. */
 @Composable
@@ -232,7 +232,16 @@ fun CleanerOverlay() {
         val protected = app.guard != null && app.guard != Guard.KEPT
         if (!protected) {
             actions +=
-                (if (ready) resources.getString(R.string.cleaner_force_stop) else resources.getString(R.string.cleaner_close_in_background)) to {
+                (
+                    if (ready) {
+                        resources.getString(
+                            R.string.cleaner_force_stop,
+                        )
+                    } else {
+                        resources.getString(R.string.cleaner_close_in_background)
+                    }
+                ) to
+                {
                     clean(resources.getString(R.string.cleaner_stopping_app, app.label), CleanPlan(stop = listOf(app.packageName)))
                 }
             actions +=
@@ -306,374 +315,328 @@ fun CleanerOverlay() {
         TvDialogs.menu(title = app.label, items = actions.map { it.first }, message = guardNote(ctx, app.guard)) { actions[it].second() }
     }
 
-    Box(Modifier.fillMaxSize().trapFocus()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(ThemeSemantics.scrimModal)
-                .dismissScrim { CleanerOverlayState.hide() },
-        )
-
-        // The All apps sheet's geometry, so both Apps-page overlays open as the same panel.
-        val sheetWidth = ThemeSpec.Safe.horizontal * 2 + ThemeSpec.Layout.appOverlaySheetWidth * 4 + ThemeSpec.Space.md * 3
-        val sheetShape = RoundedCornerShape(topEnd = ThemeSpec.Card.cornerLg, bottomEnd = ThemeSpec.Card.cornerLg)
-        Column(
-            Modifier
-                .fillMaxHeight()
-                .width(sheetWidth)
-                .clip(sheetShape)
-                .background(ThemeSemantics.surfaceRest)
-                .border(1.dp, ThemeSemantics.hairline, sheetShape),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = ThemeSpec.Space.margin,
-                        top = ThemeSpec.Space.md,
-                        end = ThemeSpec.Safe.horizontal,
-                        bottom = ThemeSpec.Space.sm,
-                    ),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AutoSizeText(
-                        resources.getString(R.string.cleaner_title),
-                        fontSize = ThemeSpec.Type.titleL,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = ThemeSpec.Font.display,
-                        color = ThemeSemantics.textEmphatic,
-                        letterSpacing = ThemeSpec.Type.trackHeadline,
-                    )
-                    Spacer(Modifier.width(ThemeSpec.Space.cozy))
-                    Box(Modifier.size(6.dp).background(ThemeSemantics.accent, CircleShape))
-                    Spacer(Modifier.width(ThemeSpec.Space.sm))
-                    Text(
-                        if (ready) resources.getString(R.string.cleaner_full_power) else resources.getString(R.string.cleaner_limited),
-                        fontSize = ThemeSpec.Type.meta,
-                        color = ThemeSemantics.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    busy
-                        ?: snap
-                            ?.let {
-                                resources.getString(
-                                    R.string.cleaner_memory_free,
-                                    size(it.ramFree),
-                                    size(it.ramTotal),
-                                    size(it.diskFree),
-                                    size(it.diskTotal),
-                                )
-                            }.orEmpty(),
-                    fontSize = ThemeSpec.Type.meta,
-                    color = ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            LazyColumn(
-                state = listState,
-                contentPadding = PagePadding,
-                verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-                modifier = Modifier.weight(1f).onFocusChanged { listFocused = it.hasFocus },
-            ) {
-                item(key = "all") {
-                    CleanerRow(
-                        title = resources.getString(R.string.cleaner_clean_everything),
-                        detail =
-                            when {
-                                snap == null -> {
-                                    scanning
-                                }
-
-                                ready -> {
-                                    resources.getString(
-                                        R.string.cleaner_clean_everything_detail,
-                                        count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
-                                        count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
-                                    )
-                                }
-
-                                else -> {
-                                    resources.getString(R.string.cleaner_close_background)
-                                }
-                            },
-                        modifier = Modifier.focusRequester(firstRow),
-                    ) {
-                        if (snap == null) return@CleanerRow
-                        val plan = CleanPlan(stop = snap.stoppable, killCached = true, trimCaches = true, delete = appCaches + junk)
-                        if (!ready) {
-                            clean(resources.getString(R.string.cleaner_closing_apps), plan)
-                        } else {
-                            TvDialogs.confirm(
-                                title = resources.getString(R.string.cleaner_clean_everything_confirm),
-                                message =
-                                    resources.getString(
-                                        R.string.cleaner_clean_everything_message,
-                                        count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
-                                        count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
-                                    ),
-                                confirmLabel = resources.getString(R.string.cleaner_clean),
-                            ) { clean(resources.getString(R.string.cleaner_cleaning), plan) }
-                        }
-                    }
-                }
-                item(key = "stop") {
-                    CleanerRow(
-                        title = resources.getString(R.string.cleaner_stop_running),
-                        detail =
-                            when {
-                                snap == null -> {
-                                    scanning
-                                }
-
-                                !ready -> {
-                                    resources.getString(
-                                        R.string.cleaner_ask_to_close,
-                                        count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
-                                    )
-                                }
-
-                                snap.stoppable.isEmpty() -> {
-                                    resources.getString(R.string.cleaner_nothing_to_stop)
-                                }
-
-                                else -> {
-                                    resources.getString(
-                                        R.string.cleaner_running_in_use,
-                                        snap.stoppable.size,
-                                        size(snap.stoppable.sumOf { snap.running[it] ?: 0L }),
-                                    )
-                                }
-                            },
-                    ) {
-                        if (snap !=
-                            null
-                        ) {
-                            clean(resources.getString(R.string.cleaner_stopping_apps), CleanPlan(stop = snap.stoppable, killCached = true))
-                        }
-                    }
-                }
-                item(key = "caches") {
-                    CleanerRow(
-                        title = resources.getString(R.string.cleaner_clear_caches),
-                        detail =
-                            when {
-                                snap == null -> {
-                                    scanning
-                                }
-
-                                !ready -> {
-                                    needsPower
-                                }
-
-                                else -> {
-                                    snap.cacheTotal?.let { resources.getString(R.string.cleaner_cached_across, size(it)) }
-                                        ?: resources.getString(R.string.cleaner_every_app_cache)
-                                }
-                            },
-                    ) {
-                        if (snap == null) return@CleanerRow
-                        if (ready) {
-                            clean(
-                                resources.getString(R.string.cleaner_clearing_caches),
-                                CleanPlan(trimCaches = true, delete = appCaches),
-                            )
-                        } else {
-                            askPower()
-                        }
-                    }
-                }
-                item(key = "junk") {
-                    CleanerRow(
-                        title = resources.getString(R.string.cleaner_delete_junk),
-                        detail =
-                            when {
-                                snap == null -> {
-                                    scanning
-                                }
-
-                                !ready -> {
-                                    needsPower
-                                }
-
-                                junk.isEmpty() -> {
-                                    resources.getString(R.string.cleaner_nothing_found)
-                                }
-
-                                else -> {
-                                    resources.getString(
-                                        R.string.cleaner_count_size,
-                                        count(ctx, junk.size, R.string.cleaner_noun_file, R.string.cleaner_noun_files),
-                                        size(junk.sumOf { it.bytes }),
-                                    )
-                                }
-                            },
-                    ) {
-                        when {
-                            snap == null -> {
-                                Unit
-                            }
-
-                            !ready -> {
-                                askPower()
-                            }
-
-                            junk.isNotEmpty() -> {
-                                TvDialogs.confirm(
-                                    title =
-                                        resources.getString(
-                                            R.string.cleaner_delete_junk_confirm,
-                                            count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
-                                        ),
-                                    message =
-                                        resources.getString(
-                                            R.string.cleaner_junk_message,
-                                            size(junk.sumOf { it.bytes }),
-                                        ),
-                                    confirmLabel = resources.getString(R.string.cleaner_delete),
-                                    destructive = true,
-                                ) { clean(resources.getString(R.string.cleaner_deleting_junk), CleanPlan(delete = junk)) }
-                            }
-                        }
-                    }
-                }
-                if (installers.isNotEmpty()) {
-                    item(key = "installers") {
-                        CleanerRow(
-                            title = resources.getString(R.string.cleaner_delete_installers),
-                            detail =
-                                resources.getString(
-                                    R.string.cleaner_count_size,
-                                    count(ctx, installers.size, R.string.cleaner_noun_apk, R.string.cleaner_noun_apks),
-                                    size(installers.sumOf { it.bytes }),
-                                ),
-                        ) {
-                            TvDialogs.confirm(
-                                title =
-                                    resources.getString(
-                                        R.string.cleaner_delete_installers_confirm,
-                                        count(ctx, installers.size, R.string.cleaner_noun_installer, R.string.cleaner_noun_installers),
-                                    ),
-                                message = resources.getString(R.string.cleaner_installers_message),
-                                confirmLabel = resources.getString(R.string.cleaner_delete),
-                                destructive = true,
-                            ) { clean(resources.getString(R.string.cleaner_deleting_installers), CleanPlan(delete = installers)) }
-                        }
-                    }
-                }
-                item(key = "power") {
-                    when (shell) {
-                        ShellStatus.READY -> {
-                            CleanerRow(resources.getString(R.string.cleaner_power_on), resources.getString(R.string.cleaner_power_connected)) {
-                                TvDialogs.confirm(
-                                    title = resources.getString(R.string.cleaner_power_off_confirm),
-                                    message = resources.getString(R.string.cleaner_power_off_message),
-                                    confirmLabel = resources.getString(R.string.cleaner_turn_off),
-                                ) {
-                                    DeviceCleaner.disableShell(ctx)
-                                    attempt = null
-                                    work(scanning) {
-                                        rescan()
-                                        null
-                                    }
-                                }
-                            }
-                        }
-
-                        ShellStatus.DEBUGGING_OFF -> {
-                            CleanerRow(resources.getString(R.string.cleaner_debug_off), resources.getString(R.string.cleaner_debug_off_detail)) {
-                                TvDialogs.menu(
-                                    title = resources.getString(R.string.cleaner_debug_off),
-                                    items =
-                                        listOf(
-                                            resources.getString(R.string.cleaner_open_dev_options),
-                                            resources.getString(R.string.cleaner_try_again),
-                                        ),
-                                    message = resources.getString(R.string.cleaner_dev_options_note),
-                                ) { pick ->
-                                    if (pick == 0) open(ctx, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) else turnOn()
-                                }
-                            }
-                        }
-
-                        ShellStatus.NOT_ALLOWED -> {
-                            CleanerRow(
-                                resources.getString(R.string.cleaner_not_allowed),
-                                resources.getString(R.string.cleaner_not_allowed_detail),
-                            ) { turnOn() }
-                        }
-
-                        ShellStatus.FAILED -> {
-                            CleanerRow(resources.getString(R.string.cleaner_no_shell), resources.getString(R.string.cleaner_try_again)) { turnOn() }
-                        }
-
-                        ShellStatus.OFF -> {
-                            CleanerRow(
-                                resources.getString(R.string.cleaner_turn_on_power),
-                                resources.getString(R.string.cleaner_turn_on_power_detail),
-                            ) { askPower() }
-                        }
-                    }
-                }
-
-                if (snap != null && snap.apps.isNotEmpty()) {
-                    item(key = "apps-title") {
-                        SectionTitle(
-                            resources.getString(R.string.cleaner_apps),
-                            Modifier.padding(top = ThemeSpec.Space.md),
-                            note = "${snap.apps.size}",
-                        )
-                    }
-                    items(snap.apps, key = { "app:${it.packageName}" }) { app ->
-                        CleanerRow(
-                            title = app.label,
-                            detail = appDetail(ctx, app, size),
-                            badge = app.guard?.let { guardBadge(ctx, it) },
-                            leading = { AppIcon(app) },
-                        ) { appMenu(app) }
-                    }
-                }
-
-                if (review.isNotEmpty()) {
-                    item(key = "files-title") {
-                        SectionTitle(
-                            resources.getString(
-                                R.string.cleaner_files_review,
-                            ),
-                            Modifier.padding(top = ThemeSpec.Space.md),
-                            note =
-                                size(
-                                    review.sumOf {
-                                        it.bytes
-                                    },
-                                ),
-                        )
-                    }
-                    items(review, key = { "file:${it.path}" }) { file ->
-                        CleanerRow(title = file.name, detail = "${size(file.bytes)} · ${file.folder}") {
-                            TvDialogs.confirm(
-                                title = resources.getString(R.string.cleaner_delete_file_confirm, file.name),
-                                message = resources.getString(R.string.cleaner_file_message, size(file.bytes), file.folder),
-                                confirmLabel = resources.getString(R.string.cleaner_delete),
-                                destructive = true,
-                            ) { clean(resources.getString(R.string.cleaner_deleting_file, file.name), CleanPlan(delete = listOf(file))) }
-                        }
-                    }
-                }
-            }
-
+    AppsSheet(hint = resources.getString(R.string.cleaner_hint), onDismiss = CleanerOverlayState::hide) {
+        Column(Modifier.fillMaxWidth().padding(start = SheetEdge, end = SheetEdge, bottom = ThemeSpec.Space.sm)) {
+            SectionTitle(
+                resources.getString(R.string.cleaner_title),
+                note = resources.getString(if (ready) R.string.cleaner_full_power else R.string.cleaner_limited),
+                fontSize = ThemeSpec.Type.titleL,
+            )
             Text(
-                resources.getString(R.string.cleaner_hint),
-                fontSize = ThemeSpec.Type.label,
+                busy
+                    ?: snap
+                        ?.let {
+                            resources.getString(
+                                R.string.cleaner_memory_free,
+                                size(it.ramFree),
+                                size(it.ramTotal),
+                                size(it.diskFree),
+                                size(it.diskTotal),
+                            )
+                        }.orEmpty(),
+                fontSize = ThemeSpec.Type.meta,
                 color = ThemeSemantics.textSecondary,
-                modifier = Modifier.padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.cozy),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        LazyColumn(
+            state = listState,
+            contentPadding = ListPadding,
+            verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+            modifier = Modifier.weight(1f).sheetListFade(listState).onFocusChanged { listFocused = it.hasFocus },
+        ) {
+            item(key = "all") {
+                CleanerRow(
+                    title = resources.getString(R.string.cleaner_clean_everything),
+                    detail =
+                        when {
+                            snap == null -> {
+                                scanning
+                            }
+
+                            ready -> {
+                                resources.getString(
+                                    R.string.cleaner_clean_everything_detail,
+                                    count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
+                                    count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
+                                )
+                            }
+
+                            else -> {
+                                resources.getString(R.string.cleaner_close_background)
+                            }
+                        },
+                    modifier = Modifier.focusRequester(firstRow),
+                ) {
+                    if (snap == null) return@CleanerRow
+                    val plan = CleanPlan(stop = snap.stoppable, killCached = true, trimCaches = true, delete = appCaches + junk)
+                    if (!ready) {
+                        clean(resources.getString(R.string.cleaner_closing_apps), plan)
+                    } else {
+                        TvDialogs.confirm(
+                            title = resources.getString(R.string.cleaner_clean_everything_confirm),
+                            message =
+                                resources.getString(
+                                    R.string.cleaner_clean_everything_message,
+                                    count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
+                                    count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
+                                ),
+                            confirmLabel = resources.getString(R.string.cleaner_clean),
+                        ) { clean(resources.getString(R.string.cleaner_cleaning), plan) }
+                    }
+                }
+            }
+            item(key = "stop") {
+                CleanerRow(
+                    title = resources.getString(R.string.cleaner_stop_running),
+                    detail =
+                        when {
+                            snap == null -> {
+                                scanning
+                            }
+
+                            !ready -> {
+                                resources.getString(
+                                    R.string.cleaner_ask_to_close,
+                                    count(ctx, snap.stoppable.size, R.string.cleaner_noun_app, R.string.cleaner_noun_apps),
+                                )
+                            }
+
+                            snap.stoppable.isEmpty() -> {
+                                resources.getString(R.string.cleaner_nothing_to_stop)
+                            }
+
+                            else -> {
+                                resources.getString(
+                                    R.string.cleaner_running_in_use,
+                                    snap.stoppable.size,
+                                    size(snap.stoppable.sumOf { snap.running[it] ?: 0L }),
+                                )
+                            }
+                        },
+                ) {
+                    if (snap !=
+                        null
+                    ) {
+                        clean(resources.getString(R.string.cleaner_stopping_apps), CleanPlan(stop = snap.stoppable, killCached = true))
+                    }
+                }
+            }
+            item(key = "caches") {
+                CleanerRow(
+                    title = resources.getString(R.string.cleaner_clear_caches),
+                    detail =
+                        when {
+                            snap == null -> {
+                                scanning
+                            }
+
+                            !ready -> {
+                                needsPower
+                            }
+
+                            else -> {
+                                snap.cacheTotal?.let { resources.getString(R.string.cleaner_cached_across, size(it)) }
+                                    ?: resources.getString(R.string.cleaner_every_app_cache)
+                            }
+                        },
+                ) {
+                    if (snap == null) return@CleanerRow
+                    if (ready) {
+                        clean(
+                            resources.getString(R.string.cleaner_clearing_caches),
+                            CleanPlan(trimCaches = true, delete = appCaches),
+                        )
+                    } else {
+                        askPower()
+                    }
+                }
+            }
+            item(key = "junk") {
+                CleanerRow(
+                    title = resources.getString(R.string.cleaner_delete_junk),
+                    detail =
+                        when {
+                            snap == null -> {
+                                scanning
+                            }
+
+                            !ready -> {
+                                needsPower
+                            }
+
+                            junk.isEmpty() -> {
+                                resources.getString(R.string.cleaner_nothing_found)
+                            }
+
+                            else -> {
+                                resources.getString(
+                                    R.string.cleaner_count_size,
+                                    count(ctx, junk.size, R.string.cleaner_noun_file, R.string.cleaner_noun_files),
+                                    size(junk.sumOf { it.bytes }),
+                                )
+                            }
+                        },
+                ) {
+                    when {
+                        snap == null -> {
+                            Unit
+                        }
+
+                        !ready -> {
+                            askPower()
+                        }
+
+                        junk.isNotEmpty() -> {
+                            TvDialogs.confirm(
+                                title =
+                                    resources.getString(
+                                        R.string.cleaner_delete_junk_confirm,
+                                        count(ctx, junk.size, R.string.cleaner_noun_junk, R.string.cleaner_noun_junks),
+                                    ),
+                                message =
+                                    resources.getString(
+                                        R.string.cleaner_junk_message,
+                                        size(junk.sumOf { it.bytes }),
+                                    ),
+                                confirmLabel = resources.getString(R.string.cleaner_delete),
+                                destructive = true,
+                            ) { clean(resources.getString(R.string.cleaner_deleting_junk), CleanPlan(delete = junk)) }
+                        }
+                    }
+                }
+            }
+            if (installers.isNotEmpty()) {
+                item(key = "installers") {
+                    CleanerRow(
+                        title = resources.getString(R.string.cleaner_delete_installers),
+                        detail =
+                            resources.getString(
+                                R.string.cleaner_count_size,
+                                count(ctx, installers.size, R.string.cleaner_noun_apk, R.string.cleaner_noun_apks),
+                                size(installers.sumOf { it.bytes }),
+                            ),
+                    ) {
+                        TvDialogs.confirm(
+                            title =
+                                resources.getString(
+                                    R.string.cleaner_delete_installers_confirm,
+                                    count(ctx, installers.size, R.string.cleaner_noun_installer, R.string.cleaner_noun_installers),
+                                ),
+                            message = resources.getString(R.string.cleaner_installers_message),
+                            confirmLabel = resources.getString(R.string.cleaner_delete),
+                            destructive = true,
+                        ) { clean(resources.getString(R.string.cleaner_deleting_installers), CleanPlan(delete = installers)) }
+                    }
+                }
+            }
+            item(key = "power") {
+                when (shell) {
+                    ShellStatus.READY -> {
+                        CleanerRow(resources.getString(R.string.cleaner_power_on), resources.getString(R.string.cleaner_power_connected)) {
+                            TvDialogs.confirm(
+                                title = resources.getString(R.string.cleaner_power_off_confirm),
+                                message = resources.getString(R.string.cleaner_power_off_message),
+                                confirmLabel = resources.getString(R.string.cleaner_turn_off),
+                            ) {
+                                DeviceCleaner.disableShell(ctx)
+                                attempt = null
+                                work(scanning) {
+                                    rescan()
+                                    null
+                                }
+                            }
+                        }
+                    }
+
+                    ShellStatus.DEBUGGING_OFF -> {
+                        CleanerRow(
+                            resources.getString(R.string.cleaner_debug_off),
+                            resources.getString(R.string.cleaner_debug_off_detail),
+                        ) {
+                            TvDialogs.menu(
+                                title = resources.getString(R.string.cleaner_debug_off),
+                                items =
+                                    listOf(
+                                        resources.getString(R.string.cleaner_open_dev_options),
+                                        resources.getString(R.string.cleaner_try_again),
+                                    ),
+                                message = resources.getString(R.string.cleaner_dev_options_note),
+                            ) { pick ->
+                                if (pick == 0) open(ctx, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) else turnOn()
+                            }
+                        }
+                    }
+
+                    ShellStatus.NOT_ALLOWED -> {
+                        CleanerRow(
+                            resources.getString(R.string.cleaner_not_allowed),
+                            resources.getString(R.string.cleaner_not_allowed_detail),
+                        ) { turnOn() }
+                    }
+
+                    ShellStatus.FAILED -> {
+                        CleanerRow(
+                            resources.getString(R.string.cleaner_no_shell),
+                            resources.getString(R.string.cleaner_try_again),
+                        ) { turnOn() }
+                    }
+
+                    ShellStatus.OFF -> {
+                        CleanerRow(
+                            resources.getString(R.string.cleaner_turn_on_power),
+                            resources.getString(R.string.cleaner_turn_on_power_detail),
+                        ) { askPower() }
+                    }
+                }
+            }
+
+            if (snap != null && snap.apps.isNotEmpty()) {
+                item(key = "apps-title") {
+                    SectionTitle(
+                        resources.getString(R.string.cleaner_apps),
+                        Modifier.padding(start = RowInset, top = ThemeSpec.Space.md),
+                        note = "${snap.apps.size}",
+                    )
+                }
+                items(snap.apps, key = { "app:${it.packageName}" }) { app ->
+                    CleanerRow(
+                        title = app.label,
+                        detail = appDetail(ctx, app, size),
+                        badge = app.guard?.let { guardBadge(ctx, it) },
+                        leading = { AppIcon(app) },
+                    ) { appMenu(app) }
+                }
+            }
+
+            if (review.isNotEmpty()) {
+                item(key = "files-title") {
+                    SectionTitle(
+                        resources.getString(
+                            R.string.cleaner_files_review,
+                        ),
+                        Modifier.padding(start = RowInset, top = ThemeSpec.Space.md),
+                        note =
+                            size(
+                                review.sumOf {
+                                    it.bytes
+                                },
+                            ),
+                    )
+                }
+                items(review, key = { "file:${it.path}" }) { file ->
+                    CleanerRow(title = file.name, detail = "${size(file.bytes)} · ${file.folder}") {
+                        TvDialogs.confirm(
+                            title = resources.getString(R.string.cleaner_delete_file_confirm, file.name),
+                            message = resources.getString(R.string.cleaner_file_message, size(file.bytes), file.folder),
+                            confirmLabel = resources.getString(R.string.cleaner_delete),
+                            destructive = true,
+                        ) { clean(resources.getString(R.string.cleaner_deleting_file, file.name), CleanPlan(delete = listOf(file))) }
+                    }
+                }
+            }
         }
     }
 }
@@ -693,9 +656,9 @@ private fun CleanerRow(
     Row(
         modifier
             .fillMaxWidth()
-            .glassRow(focused, pressed)
-            .clickableNoIndication(interaction, onClick)
-            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
+            .listRow(focused, pressed)
+            .clickableTv(interaction, onClick = onClick)
+            .padding(horizontal = RowInset, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {
@@ -711,7 +674,7 @@ private fun CleanerRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(detail, fontSize = ThemeSpec.Type.meta, color = glassRowDim(focused), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, fontSize = ThemeSpec.Type.meta, color = listRowDim(focused), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (badge != null) {
             Spacer(Modifier.width(ThemeSpec.Space.cozy))
@@ -720,8 +683,7 @@ private fun CleanerRow(
                 fontSize = ThemeSpec.Type.label,
                 fontWeight = FontWeight.Black,
                 fontFamily = ThemeSpec.Font.broadcast,
-                letterSpacing = ThemeSpec.Type.trackCaps,
-                color = glassRowDim(focused),
+                color = listRowDim(focused),
                 maxLines = 1,
             )
         }
@@ -735,19 +697,13 @@ private fun AppIcon(app: AppEntry) {
         Modifier
             .size(AppIconSize)
             .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-            .background(ThemeSemantics.textEmphatic.copy(alpha = 0.06f)),
+            .background(ThemeSemantics.surfaceRaised),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {
             Image(bitmap = icon, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Text(
-                app.label.take(1).uppercase(),
-                fontSize = ThemeSpec.Type.body,
-                color = ThemeSemantics.accent,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            PhosphorIcon(R.drawable.ph_squares_four, ThemeSemantics.accent, AppIconSize)
         }
     }
 }

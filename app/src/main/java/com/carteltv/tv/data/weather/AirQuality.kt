@@ -10,14 +10,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-/* ═══════════════════════════════════════════════════════════
-   AIR QUALITY
-   ─────────────────────────────────────────────────────────────
-   The air outside right now, from the same keyless service as the
-   weather (Open-Meteo's air-quality feed). It is read by the US
-   Air Quality Index, the 0 to 500 scale most weather apps show,
-   with the fine dust behind it for anyone who wants the number.
-   ═══════════════════════════════════════════════════════════ */
+/*
+ * The air outside right now, from the same keyless service as the weather (Open-Meteo's air-quality feed).
+ * It is read by the US Air Quality Index, the 0 to 500 scale most weather apps show, with the fine dust
+ * behind it for anyone who wants the number.
+ */
 
 /** The air's bands on the US index, with EPA's category descriptors (AQI Technical Assistance Document, Table 1). */
 enum class AirLevel(val label: String, val range: IntRange) {
@@ -58,16 +55,6 @@ data class AirQuality(
     val subIndices: Map<Pollutant, Int> = emptyMap(),
 ) {
     val level: AirLevel get() = AirLevel.of(usAqi)
-
-    /** EPA's "main pollutant": the one with the highest sub-index; the first listed wins a tie. */
-    val mainPollutant: Pollutant? get() = subIndices.maxByOrNull { it.value }?.key
-
-    /** The main pollutant's concentration in µg/m³, where the feed reports it (the two particle sizes). */
-    val mainConcentration: Double? get() = when (mainPollutant) {
-        Pollutant.PM25 -> pm25
-        Pollutant.PM10 -> pm10
-        else -> null
-    }
 }
 
 object AirQualityService {

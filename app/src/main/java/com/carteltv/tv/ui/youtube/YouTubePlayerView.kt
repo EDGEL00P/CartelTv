@@ -1,21 +1,15 @@
 @file:androidx.media3.common.util.UnstableApi
 
 package com.carteltv.tv.ui.youtube
-import android.net.Uri
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,241 +18,204 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.tv.material3.Text
+import androidx.media3.common.VideoSize
+import androidx.media3.ui.PlayerView
 import com.carteltv.tv.R
+import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.youtube.YouTubeApiClient
-import com.carteltv.tv.data.youtube.YouTubeCaption
+import com.carteltv.tv.data.youtube.YouTubeCatalog
 import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
 import com.carteltv.tv.data.youtube.YouTubeChapters
-import com.carteltv.tv.data.youtube.YouTubeDataSource
+import com.carteltv.tv.data.youtube.YouTubeComment
 import com.carteltv.tv.data.youtube.YouTubeDislikes
+import com.carteltv.tv.data.youtube.YouTubeFeedFilter
+import com.carteltv.tv.data.youtube.YouTubeSeekFrames
 import com.carteltv.tv.data.youtube.YouTubeSegmentPlan
+import com.carteltv.tv.data.youtube.YouTubeVideo
+import com.carteltv.tv.data.youtube.YouTubeWatchPage
+import com.carteltv.tv.engine.chapters.ChapterSkip
 import com.carteltv.tv.engine.playback.PlaybackSession
+import com.carteltv.tv.engine.playback.RefreshRateSync
+import com.carteltv.tv.engine.stability.ChannelTuneRecoveryPolicy
 import com.carteltv.tv.engine.stability.PlaybackFailure
+import com.carteltv.tv.engine.stability.TitleRecoveryPolicy
+import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.player.PlaybackStallGuard
 import com.carteltv.tv.ui.player.PlayerChrome
 import com.carteltv.tv.ui.player.PlayerControlState
 import com.carteltv.tv.ui.player.PlayerErrorCard
 import com.carteltv.tv.ui.player.PlayerFloor
 import com.carteltv.tv.ui.player.PlayerHandover
+import com.carteltv.tv.ui.player.PlayerHostPanel
+import com.carteltv.tv.ui.player.PlayerHostPanelKind
 import com.carteltv.tv.ui.player.PlayerMeta
 import com.carteltv.tv.ui.player.PlayerOverlay
 import com.carteltv.tv.ui.player.PlayerRemote
+import com.carteltv.tv.ui.player.PlayerSwitch
 import com.carteltv.tv.ui.player.PlayerVideoView
 import com.carteltv.tv.ui.player.ReportNowPlaying
 import com.carteltv.tv.ui.player.UpNextCard
 import com.carteltv.tv.ui.player.applyPreferredTracks
-import com.carteltv.tv.ui.player.buildCartelPlayer
 import com.carteltv.tv.ui.player.cartelExtractors
 import com.carteltv.tv.ui.player.playerSurface
 import com.carteltv.tv.ui.player.rememberPlayerRemote
 import com.carteltv.tv.ui.player.rememberVideoGeometry
-import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/* CARTEL · YOUTUBE player view — the mirror app's fullscreen playback surface
-   and player chrome; the screen-level banner lives in YouTubeScreen.kt. */
+// CARTEL · YOUTUBE player view: a video full screen under the shared deck, with what YouTube adds to it.
+
+private const val TAG = "CartelTube"
 
 /** Aspect and subtitle size are kept for the whole section: YouTube titles are short and unrelated. */
-internal const val VIDEO_GEOMETRY_KEY = "yt"
+private const val VIDEO_GEOMETRY_KEY = "yt"
 
 /** How often the player is asked whether it is getting anywhere. */
-internal const val WATCH_POLL_MS = 500L
+private const val WATCH_POLL_MS = 500L
+
+/** A resume point this close to the start is not worth keeping. */
+private const val RESUME_MIN_MS = 5_000L
+
+/** This close to the end the video counts as watched, and the next play starts it over. */
+private const val FINISHED_MARGIN_MS = 15_000L
+
+/** A start point this early plays from the top instead of seeking. */
+private const val SEEK_MIN_MS = 3_000L
+
+/** Back within this much of a chapter's start goes to the chapter before it. */
+private const val CHAPTER_RESTART_MS = 3_000L
+private const val CHAPTER_POLL_MS = 1_000L
+private const val UP_NEXT_POLL_MS = 500L
+private const val SWEEP_NOTE_MS = 3_500L
+private const val VOTES_NOTE_MS = 5_000L
+private const val MS_PER_SECOND = 1_000L
+
+/** Fresh links are asked for this many times after HTTP or network errors; the last ask skips the cache. */
+private const val LINK_RETRIES = 2
+
+/** Rejoins of the live edge before a stream that keeps falling behind counts as broken. */
+private const val LIVE_EDGE_FIXES = 2
+
+/** A scrub settles this long before its storyboard sheet is asked for, as the main player's previews do. */
+private const val SEEK_FRAME_SETTLE_MS = 150L
+
+/** The live chat clears the deck's top status row above it and its transport rows below. */
+private val ChatInsetTop = 72.dp
+private val ChatInsetBottom = 168.dp
+
+/** The side panels a video keeps beside it; one at a time, and Back closes it. */
+private enum class YouTubeSidePanel {
+    COMMENTS,
+    QUEUE,
+}
 
 @Composable
 internal fun YouTubeEmbeddedPlayer(
-    videoId: String,
+    video: YouTubeVideo,
     streams: YouTubeApiClient.YouTubeStreams,
-    next: YouTubeApiClient.YouTubeVideo?,
-    channel: String? = null,
-    channelId: String? = null,
-    publishedMs: Long = 0L,
-    queue: List<YouTubeApiClient.YouTubeVideo> = emptyList(),
-    onOpenQueue: (() -> Unit)? = null,
+    next: YouTubeVideo?,
+    queue: List<YouTubeVideo>,
+    watch: YouTubeWatchPage?,
     onClosed: () -> Unit,
     onEnded: () -> Unit,
     onPlayNext: () -> Unit,
-    onPlayQueued: (YouTubeApiClient.YouTubeVideo) -> Unit,
+    onPick: (YouTubeVideo) -> Unit,
 ) {
-    // Renderers are fixed when a player is built, so a Voice boost change swaps the player. What is
-    // playing, and whether the deck is up, outlive the swap.
-    var handover by remember(videoId) { mutableStateOf<PlayerHandover?>(null) }
-    key(videoId) {
+    // Renderers are fixed when a player is built, so a Voice boost change swaps the player. What is playing, whether
+    // the deck is up and whether the video loops outlive the swap.
+    var handover by remember(video.videoId) { mutableStateOf<PlayerHandover?>(null) }
+    key(video.videoId) {
         val deck = remember { PlayerControlState() }
+        var looping by remember { mutableStateOf(false) }
         key(handover) {
             YouTubePlayer(
-                videoId,
-                streams,
-                next,
-                channel,
-                channelId,
-                publishedMs,
-                queue,
-                handover,
-                deck,
-                onOpenQueue,
-                onClosed,
-                onEnded,
-                onPlayNext,
-                onPlayQueued,
-            ) {
-                handover =
-                    it
-            }
+                video = video,
+                streams = streams,
+                next = next,
+                queue = queue,
+                watch = watch,
+                handover = handover,
+                deck = deck,
+                loop = PlayerSwitch(looping) { looping = !looping },
+                onClosed = onClosed,
+                onEnded = onEnded,
+                onPlayNext = onPlayNext,
+                onPick = onPick,
+                onRebuild = { handover = it },
+            )
         }
     }
 }
 
 @Composable
-internal fun YouTubePlayer(
-    videoId: String,
+private fun YouTubePlayer(
+    video: YouTubeVideo,
     streams: YouTubeApiClient.YouTubeStreams,
-    next: YouTubeApiClient.YouTubeVideo?,
-    channel: String?,
-    channelId: String?,
-    publishedMs: Long,
-    queue: List<YouTubeApiClient.YouTubeVideo>,
+    next: YouTubeVideo?,
+    queue: List<YouTubeVideo>,
+    watch: YouTubeWatchPage?,
     handover: PlayerHandover?,
     deck: PlayerControlState,
-    onOpenQueue: (() -> Unit)?,
+    loop: PlayerSwitch,
     onClosed: () -> Unit,
     onEnded: () -> Unit,
     onPlayNext: () -> Unit,
-    onPlayQueued: (YouTubeApiClient.YouTubeVideo) -> Unit,
+    onPick: (YouTubeVideo) -> Unit,
     onRebuild: (PlayerHandover) -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
+    val videoId = video.videoId
+    // The remote's keys are set up once per player, and YouTube's next pick and chapters arrive after it starts.
+    val nextVideo by rememberUpdatedState(next)
+    val playNext by rememberUpdatedState(onPlayNext)
 
     var activeStreams by remember(videoId) { mutableStateOf(streams) }
     var playbackError by remember(videoId) { mutableStateOf<String?>(null) }
     var playbackDetail by remember(videoId) { mutableStateOf<String?>(null) }
+    // A video YouTube itself refuses: the card says why and offers the YouTube app instead of another retry.
+    var blocked by remember(videoId) { mutableStateOf<YouTubeApiClient.YouTubeBlock?>(null) }
     var recovering by remember(videoId) { mutableStateOf(false) }
     var autoRecoverCount by remember(videoId) { mutableStateOf(0) }
     var pendingSeekMs by remember(videoId) {
-        mutableStateOf(if (streams.isLive) 0L else handover?.positionMs ?: AppPreferences.titleResumeMs("yt:$videoId"))
+        mutableStateOf(if (streams.isLive) 0L else handover?.positionMs ?: AppPreferences.playback.titleResumeMs("yt:$videoId"))
     }
     var lastFailedUrl by remember(videoId) { mutableStateOf<String?>(null) }
     var autoCancelled by remember(videoId) { mutableStateOf(false) }
 
-    fun youTubeHttp(s: YouTubeApiClient.YouTubeStreams) =
-        YouTubeDataSource.Factory(
-            fallbackUserAgent = s.userAgent,
-            onForbidden = { url, _ -> lastFailedUrl = url },
-        )
-
     val extractors = remember(videoId) { cartelExtractors(context) }
-    // The shared recipe, with YouTube's own data source and the stream's live flag for its buffers.
-    val player =
-        remember(videoId) {
-            buildCartelPlayer(
-                context,
-                live = streams.isLive,
-                sourceFactory = DefaultMediaSourceFactory(youTubeHttp(streams), extractors),
-            ).build().also { built ->
-                // Adaptive delivery must not fetch more pixels than the display can show:
-                // starting a 1440p/4K variant on a 1080p output only starves the buffer.
-                val metrics = context.resources.displayMetrics
-                val prefCap =
-                    when (AppPreferences.youTubeQuality) {
-                        1 -> 720
-                        2 -> 360
-                        else -> Int.MAX_VALUE
-                    }
-                val maxHeight = minOf(metrics.heightPixels, prefCap)
-                if (maxHeight in 1 until Int.MAX_VALUE) {
-                    built.trackSelectionParameters =
-                        built.trackSelectionParameters
-                            .buildUpon()
-                            .setMaxVideoSize(metrics.widthPixels, maxHeight)
-                            .build()
-                }
-            }
-        }
+    val player = remember(videoId) { buildYouTubePlayer(context, streams.isLive) }
     val watchdog = remember(videoId) { PlaybackStallGuard() }
+    val playerFaults = remember(videoId) { TitleRecoveryPolicy() }
 
     fun loadStreams(
         s: YouTubeApiClient.YouTubeStreams,
         seekMs: Long,
     ) {
-        val http = youTubeHttp(s)
-        val sources = DefaultMediaSourceFactory(http, extractors)
-
-        // Captions ride on the item carrying the picture, so every delivery offers them.
-        fun source(
-            uri: String,
-            captions: List<YouTubeCaption> = emptyList(),
-            mimeType: String? = null,
-        ) = sources.createMediaSource(
-            MediaItem
-                .Builder()
-                .setUri(uri)
-                .setMimeType(mimeType)
-                .setSubtitleConfigurations(
-                    captions.map {
-                        MediaItem.SubtitleConfiguration
-                            .Builder(Uri.parse(it.url))
-                            .setMimeType(MimeTypes.TEXT_VTT)
-                            .setLanguage(it.language)
-                            .setLabel(it.label)
-                            .build()
-                    },
-                ).build(),
-        )
-        val hls = s.hlsUrl?.takeIf { it.isNotBlank() }
-        val vSource = s.videoUrl?.takeIf { hls == null }?.let { source(it, s.captions) }
-        val aSource = s.audioUrl?.takeIf { hls == null }?.let { source(it) }
-        when {
-            hls != null -> {
-                // YouTube's own adaptive manifest is the reliable VOD delivery: it adapts to
-                // the connection instead of pinning the player to one fixed-bitrate file,
-                // whose unsolved/throttled byte ranges starve the buffer on direct formats.
-                // The manifest already carries the creator's captions; only speech recognition is added.
-                player.setMediaSource(
-                    source(hls, s.captions.filter { it.autoGenerated }, MimeTypes.APPLICATION_M3U8),
-                )
-            }
-
-            vSource != null && aSource != null -> {
-                player.setMediaSource(MergingMediaSource(vSource, aSource))
-            }
-
-            vSource != null -> {
-                player.setMediaSource(vSource)
-            }
-
-            else -> {
-                val fallbackUri = s.muxedUrl ?: s.videoUrl.orEmpty()
-                player.setMediaSource(source(fallbackUri, s.captions))
-            }
-        }
-        watchdog.attemptStarted(android.os.SystemClock.elapsedRealtime())
+        player.setMediaSource(youTubeMediaSource(s, youTubeSources(s, extractors) { lastFailedUrl = it }))
+        watchdog.attemptStarted(SystemClock.elapsedRealtime())
         player.prepare()
-        if (!s.isLive && seekMs > 3_000L) {
-            com.carteltv.tv.engine.stability.BackgroundWorkScheduler
-                .onSeek()
-            player.seekTo(seekMs)
-        }
+        if (!s.isLive && seekMs > SEEK_MIN_MS) player.seekTo(seekMs)
         // A rebuilt player resumes only if the old one was running.
         player.playWhenReady = handover?.playing ?: true
     }
@@ -275,11 +232,24 @@ internal fun YouTubePlayer(
         playbackDetail = null
         scope.launch {
             lastFailedUrl?.let { YouTubeApiClient.reportStreamDenied(it) }
-            val fresh = YouTubeApiClient.resolve(videoId, forceFresh = forceFresh)
+            val resolution = YouTubeApiClient.resolveOrBlocked(videoId, forceFresh = forceFresh)
             recovering = false
+            val fresh = (resolution as? YouTubeApiClient.YouTubeResolution.Playable)?.streams
             if (fresh != null && (fresh.videoUrl != null || fresh.muxedUrl != null || fresh.hlsUrl != null)) {
+                blocked = null
                 pendingSeekMs = resumeAt
-                activeStreams = fresh.copy(title = activeStreams.title.ifBlank { fresh.title })
+                val renewed = fresh.copy(title = activeStreams.title.ifBlank { fresh.title })
+                // The same links again change no state, so nothing would load them: load them here.
+                if (renewed == activeStreams) loadStreams(renewed, resumeAt) else activeStreams = renewed
+            } else if (resolution is YouTubeApiClient.YouTubeResolution.Blocked &&
+                resolution.reason != YouTubeApiClient.YouTubeBlock.NOT_AVAILABLE
+            ) {
+                // YouTube refuses the video itself now, so a retry would ask the same question again: say why, and
+                // offer the app that can play it. A plain miss is the network's answer, not a restriction, and keeps
+                // the fallback message below.
+                blocked = resolution.reason
+                playbackError = resources.getString(youtubeBlockedText(resolution.reason))
+                playbackDetail = null
             } else {
                 playbackError = fallbackErr ?: resources.getString(R.string.youtube_no_stream)
                 playbackDetail = fallbackDetail
@@ -291,12 +261,22 @@ internal fun YouTubePlayer(
         loadStreams(activeStreams, pendingSeekMs)
     }
 
+    val title = activeStreams.title.ifBlank { video.title }.ifBlank { stringResource(R.string.nav_youtube) }
+
     DisposableEffect(player) {
-        com.carteltv.tv.engine.stability.BackgroundWorkScheduler
-            .enterPlayback()
         val listener =
             object : Player.Listener {
                 private var subtitlesChosen = false
+                private var readySinceMs: Long? = null
+                private var liveEdgeFixes = 0
+
+                /** An HTTP refusal here is YouTube's, not a provider's: the links are spent or the video is gone. */
+                private fun message(error: PlaybackException): String =
+                    if (PlaybackFailure.httpCodeOf(error) != null) {
+                        resources.getString(R.string.youtube_no_stream)
+                    } else {
+                        PlaybackFailure.userMessage(error, live = false)
+                    }
 
                 override fun onTracksChanged(tracks: Tracks) {
                     if (activeStreams.isLive || subtitlesChosen || tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) return
@@ -308,58 +288,89 @@ internal fun YouTubePlayer(
                     if (playbackState == Player.STATE_READY) {
                         playbackError = null
                         pendingSeekMs = 0L
+                        if (readySinceMs == null) readySinceMs = SystemClock.elapsedRealtime()
                     }
-                    if (playbackState == Player.STATE_ENDED) {
-                        // Auto-advance follows the Up Next setting, as the main player does.
-                        if (autoCancelled || AppPreferences.upNextMode == "off") onClosed() else onEnded()
-                    }
+                    if (playbackState == Player.STATE_ENDED) videoEnded()
+                }
+
+                /** Auto-advance follows the Up Next setting, as the main player does. */
+                private fun videoEnded() {
+                    if (autoCancelled || AppPreferences.playback.upNextMode == "off") onClosed() else onEnded()
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    android.util.Log.e("CartelTube", "Player error [${error.errorCodeName}]: ${error.message}", error)
+                    android.util.Log.e(
+                        TAG,
+                        "Player error [${error.errorCodeName}]: ${HttpSupport.redact(error.message)}",
+                        error,
+                    )
+                    if (PlaybackFailure.ranPastEnd(error)) {
+                        // The video is over and only the player's clock ran on: finish it like any other ending.
+                        videoEnded()
+                        return
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    val sustained = readySinceMs?.let { now - it >= ChannelTuneRecoveryPolicy.SUSTAINED_MS } ?: false
+                    readySinceMs = null
+                    if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        // A live stream paused or held up for too long: rejoin at the live edge. Routine after a
+                        // long spell of play; only a stream that keeps doing it is broken.
+                        if (sustained) liveEdgeFixes = 0
+                        if (liveEdgeFixes < LIVE_EDGE_FIXES) {
+                            liveEdgeFixes++
+                            watchdog.attemptStarted(now)
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            return
+                        }
+                    }
                     val isHttpOrIo =
                         error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                             error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                             error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
-                    if (isHttpOrIo && autoRecoverCount < 2) {
+                    if (isHttpOrIo && autoRecoverCount < LINK_RETRIES) {
                         autoRecoverCount++
                         val failedUrl = lastFailedUrl ?: activeStreams.videoUrl ?: activeStreams.audioUrl
                         if (failedUrl != null) YouTubeApiClient.reportStreamDenied(failedUrl)
-                        android.util.Log.w("CartelTube", "Auto-recovering $videoId attempt $autoRecoverCount after ${error.errorCodeName}")
+                        android.util.Log.w(TAG, "Auto-recovering $videoId attempt $autoRecoverCount after ${error.errorCodeName}")
                         reResolveAndResume(
-                            forceFresh = autoRecoverCount >= 2,
-                            fallbackErr = PlaybackFailure.userMessage(error),
+                            forceFresh = autoRecoverCount >= LINK_RETRIES,
+                            fallbackErr = message(error),
                             fallbackDetail = error.errorCodeName,
                         )
+                    } else if (!isHttpOrIo && playerFaults.shouldRetry(error.errorCode, null, player.currentPosition)) {
+                        // A stuck player, a lost decoder or audio track: the links are fine, so prepare again in place.
+                        android.util.Log.w(TAG, "Preparing $videoId again after ${error.errorCodeName}")
+                        watchdog.attemptStarted(now)
+                        player.prepare()
                     } else {
-                        playbackError = PlaybackFailure.userMessage(error)
+                        playbackError = message(error)
                         playbackDetail = error.errorCodeName
                     }
                 }
             }
         player.addListener(listener)
-        // System media keys and the launcher's media row follow YouTube playback as they do the
-        // main player's; a remote stop closes the screen, matching the platform session this
-        // replaces. Music playback runs through this same player, so it is covered too.
+        // System media keys and the launcher's media row follow YouTube playback as they do the main player's; a remote
+        // stop closes the screen. Music playback runs through this same player, so it is covered too.
         val session = PlaybackSession(context, player, streams.isLive, onStop = onClosed)
         onDispose {
-            com.carteltv.tv.engine.stability.BackgroundWorkScheduler
-                .exitPlayback()
             val pos = runCatching { player.currentPosition }.getOrDefault(0L)
             val dur = runCatching { player.duration }.getOrDefault(0L)
-            if (!activeStreams.isLive && pos > 5_000L && dur > 0L && pos < dur - 15_000L) {
-                AppPreferences.setTitleResumeMs("yt:$videoId", pos)
-            } else if (!activeStreams.isLive && dur > 0L && pos >= dur - 15_000L) {
-                AppPreferences.setTitleResumeMs("yt:$videoId", 0L)
+            val recorded = !activeStreams.isLive && dur > 0L
+            if (recorded && pos > RESUME_MIN_MS && pos < dur - FINISHED_MARGIN_MS) {
+                AppPreferences.playback.setTitleResumeMs("yt:$videoId", pos)
+            } else if (recorded && pos >= dur - FINISHED_MARGIN_MS) {
+                AppPreferences.playback.setTitleResumeMs("yt:$videoId", 0L)
             }
-            if (!activeStreams.isLive && pos > 5_000L && dur > 0L) {
-                // Continue watching and the system Watch Next row. The poster is set so Home never
-                // looks up film art for a video's title. "mqdefault" is the one size every video has
-                // in 16:9; "hqdefault" is 4:3 with black bars that show in a cropped card.
-                AppPreferences.notePlayback(
+            if (recorded && pos > RESUME_MIN_MS) {
+                // Continue watching and the system Watch Next row. The poster is set so Home never looks up film art
+                // for a video's title. "mqdefault" is the one size every video has in 16:9; "hqdefault" is 4:3 with
+                // black bars that show in a cropped card.
+                AppPreferences.watchHistory.notePlayback(
                     ref = "yt:$videoId",
-                    title = streams.title,
+                    title = title,
                     url = "https://www.youtube.com/watch?v=$videoId",
                     poster = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg",
                     positionMs = pos,
@@ -376,13 +387,13 @@ internal fun YouTubePlayer(
     LaunchedEffect(player, watchdog) {
         while (true) {
             delay(WATCH_POLL_MS)
-            when (val outcome = watchdog.check(android.os.SystemClock.elapsedRealtime(), player.playbackState, player.playWhenReady)) {
+            when (val outcome = watchdog.check(SystemClock.elapsedRealtime(), player.playbackState, player.playWhenReady)) {
                 PlaybackStallGuard.Outcome.None -> {
                     Unit
                 }
 
                 PlaybackStallGuard.Outcome.Retry -> {
-                    android.util.Log.w("CartelTube", "Reloading $videoId: the player stopped making progress")
+                    android.util.Log.w(TAG, "Reloading $videoId: the player stopped making progress")
                     player.stop()
                     player.prepare()
                 }
@@ -400,18 +411,34 @@ internal fun YouTubePlayer(
         }
     }
 
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // A list does not dead-end on one refused video: the card says how long it holds, then the queue moves on by
+    // itself — unless auto-advance is off or nothing follows this one.
+    var nextIn by remember(videoId) { mutableStateOf(0) }
+    LaunchedEffect(blocked, next) {
+        nextIn = 0
+        if (blocked == null || next == null || AppPreferences.playback.upNextMode == "off") return@LaunchedEffect
+        var left = BLOCKED_HOLD_SECONDS
+        while (left > 0) {
+            nextIn = left
+            delay(MS_PER_SECOND)
+            left--
+        }
+        nextIn = 0
+        playNext()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(player, lifecycleOwner) {
         var pausedByStop = false
         val observer =
-            androidx.lifecycle.LifecycleEventObserver { _, event ->
+            LifecycleEventObserver { _, event ->
                 when (event) {
-                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    Lifecycle.Event.ON_STOP -> {
                         pausedByStop = player.playWhenReady
                         runCatching { player.pause() }
                     }
 
-                    androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    Lifecycle.Event.ON_START -> {
                         if (pausedByStop) {
                             pausedByStop = false
                             runCatching { player.play() }
@@ -427,43 +454,45 @@ internal fun YouTubePlayer(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // A looping video replays instead of ending, so it never reaches the up-next countdown.
+    LaunchedEffect(player, loop.on) { player.repeatMode = if (loop.on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
+
     BackHandler { onClosed() }
 
-    // publish playback state for the sleep timer
-    ReportNowPlaying(player, activeStreams.title.ifBlank { resources.getString(R.string.nav_youtube) }, channel)
+    val channel = youTubeChannelName(video, watch)
+    // Published for the sleep timer.
+    ReportNowPlaying(player, title, channel)
 
     // Up-next countdown: shown for the last seconds of a video when another is queued behind it.
     var secsLeft by remember(videoId) { mutableStateOf(-1) }
-    LaunchedEffect(player, next) {
+    LaunchedEffect(player, next, loop.on) {
         while (true) {
             val dur = runCatching { player.duration }.getOrDefault(0L)
             val pos = runCatching { player.currentPosition }.getOrDefault(0L)
             secsLeft =
-                if (next != null && !activeStreams.isLive && dur > 0L &&
-                    dur - pos in 0L..UP_NEXT_MS
-                ) {
-                    ((dur - pos) / 1000L).toInt() + 1
+                if (next != null && !loop.on && !activeStreams.isLive && dur > 0L && dur - pos in 0L..UP_NEXT_MS) {
+                    ((dur - pos) / MS_PER_SECOND).toInt() + 1
                 } else {
                     -1
                 }
-            delay(500)
+            delay(UP_NEXT_POLL_MS)
         }
     }
 
-    // SponsorBlock segment sweeper polling player position at 250 ms intervals.
+    // SponsorBlock: segments skipped or muted as the playhead reaches them.
     var sweepNote by remember(videoId) { mutableStateOf<String?>(null) }
     var muteSeg by remember(videoId) { mutableStateOf<YouTubeApiClient.Segment?>(null) }
     LaunchedEffect(sweepNote) {
         if (sweepNote != null) {
-            delay(3_500L)
+            delay(SWEEP_NOTE_MS)
             sweepNote = null
         }
     }
     LaunchedEffect(videoId) {
         val segments =
-            if (AppPreferences.youTubeSponsorBlock && !activeStreams.isLive) {
+            if (AppPreferences.youtubeMods.youTubeSponsorBlock && !activeStreams.isLive) {
                 withContext(Dispatchers.IO) {
-                    YouTubeApiClient.sponsorSegments(videoId, YouTubeCategoryPresets.cats(AppPreferences.youTubeCategoryPreset))
+                    YouTubeApiClient.sponsorSegments(videoId, YouTubeCategoryPresets.cats(AppPreferences.youtubeMods.youTubeCategoryPreset))
                 }
             } else {
                 emptyList()
@@ -471,12 +500,12 @@ internal fun YouTubePlayer(
         val plan = YouTubeSegmentPlan(segments)
         if (!plan.isEmpty) sweepNote = resources.getString(R.string.youtube_segments, plan.count)
         while (!plan.isEmpty) {
-            val t = player.currentPosition / 1000.0
+            val t = player.currentPosition / MS_PER_SECOND.toDouble()
             if (player.isPlaying) {
                 plan.step(t).forEach { d ->
                     when (d) {
                         is YouTubeSegmentPlan.Decision.Seek -> {
-                            player.seekTo((d.toSec * 1000).toLong())
+                            player.seekTo((d.toSec * MS_PER_SECOND).toLong())
                             sweepNote =
                                 resources.getString(
                                     R.string.youtube_segment_skipped,
@@ -506,56 +535,38 @@ internal fun YouTubePlayer(
         }
     }
     LaunchedEffect(muteSeg) { player.volume = if (muteSeg != null) 0f else 1f }
-    LaunchedEffect(videoId) { player.setPlaybackSpeed(if (activeStreams.isLive) 1f else AppPreferences.youTubeSpeed) }
+    LaunchedEffect(videoId) { player.setPlaybackSpeed(if (activeStreams.isLive) 1f else AppPreferences.youtubeMods.youTubeSpeed) }
 
-    var infoNote by remember(videoId) { mutableStateOf<String?>(null) }
+    var votesNote by remember(videoId) { mutableStateOf<String?>(null) }
     var votes by remember(videoId) { mutableStateOf<YouTubeDislikes.Votes?>(null) }
-    var channelAvatar by remember(videoId) { mutableStateOf<String?>(null) }
-    var channelName by remember(videoId) { mutableStateOf(channel) }
-    var commentsOpen by remember(videoId) { mutableStateOf(false) }
-    var queueOpen by remember(videoId) { mutableStateOf(false) }
-    // Null until the first fetch answers, so the panel can tell loading from none.
-    var comments by remember(videoId) { mutableStateOf<List<YouTubeApiClient.YouTubeComment>?>(null) }
-    var chapters by remember(videoId) { mutableStateOf<List<YouTubeChapters.Chapter>>(emptyList()) }
-    LaunchedEffect(infoNote) {
-        if (infoNote != null) {
-            delay(5_000L)
-            infoNote = null
+    LaunchedEffect(votesNote) {
+        if (votesNote != null) {
+            delay(VOTES_NOTE_MS)
+            votesNote = null
         }
     }
     LaunchedEffect(videoId) {
-        if (AppPreferences.youTubeDislikes) {
+        if (AppPreferences.youtubeMods.youTubeDislikes) {
             YouTubeDislikes.votes(videoId)?.let {
                 votes = it
-                infoNote = it.label
+                votesNote = it.label
             }
         }
     }
-    LaunchedEffect(channelId, activeStreams.channelId) {
-        val id = channelId ?: activeStreams.channelId ?: return@LaunchedEffect
-        val record = YouTubeApiClient.channel(id)
-        channelAvatar = record?.avatar
-        // A video resumed from Home arrives without its channel's name.
-        if (channelName == null) channelName = record?.name?.takeIf { it.isNotBlank() }
-    }
-    LaunchedEffect(videoId, commentsOpen) {
-        if (commentsOpen && comments == null) {
-            comments = withContext(Dispatchers.IO) { YouTubeApiClient.comments(videoId) }
-        }
-    }
-    LaunchedEffect(videoId) {
-        if (activeStreams.isLive) return@LaunchedEffect
-        chapters = YouTubeApiClient.chapters(videoId)
+
+    // ── chapters ──
+
+    val chapters by rememberUpdatedState(if (activeStreams.isLive) emptyList() else watch?.chapters.orEmpty())
+    val deckChapters = remember(chapters) { chapters.map { ChapterSkip.Chapter(it.startMs, it.title) } }
+    LaunchedEffect(chapters) {
         var last = -1
         while (chapters.isNotEmpty()) {
             val i = YouTubeChapters.indexAt(chapters, player.currentPosition)
             if (i != last) {
-                if (i >= 0 && last != -1) {
-                    sweepNote = resources.getString(R.string.youtube_chapter, chapters[i].title)
-                }
+                if (i >= 0 && last != -1) sweepNote = resources.getString(R.string.youtube_chapter, chapters[i].title)
                 last = i
             }
-            delay(1_000)
+            delay(CHAPTER_POLL_MS)
         }
     }
 
@@ -566,7 +577,7 @@ internal fun YouTubePlayer(
         val target =
             if (direction > 0) {
                 chapters.getOrNull(i + 1)
-            } else if (player.currentPosition - chapters.getOrNull(i)?.startMs.let { it ?: 0L } > 3_000L) {
+            } else if (player.currentPosition - (chapters.getOrNull(i)?.startMs ?: 0L) > CHAPTER_RESTART_MS) {
                 chapters.getOrNull(i)
             } else {
                 chapters.getOrNull(i - 1) ?: chapters.first()
@@ -578,6 +589,19 @@ internal fun YouTubePlayer(
         return target != null
     }
 
+    // ── seek previews, from the video's storyboard ──
+
+    var frames by remember(videoId) { mutableStateOf<YouTubeSeekFrames?>(null) }
+    LaunchedEffect(videoId) {
+        if (activeStreams.isLive || !AppPreferences.playback.seekThumbs) return@LaunchedEffect
+        frames = YouTubeCatalog.storyboard(videoId)?.let(::YouTubeSeekFrames)
+    }
+    DisposableEffect(frames) {
+        val held = frames
+        onDispose { held?.release() }
+    }
+    var thumbFrame by remember(videoId) { mutableStateOf<Bitmap?>(null) }
+
     // ── the remote: every key that no focused control uses ──
     lateinit var remote: PlayerRemote
     remote =
@@ -588,112 +612,167 @@ internal fun YouTubePlayer(
             onClose = onClosed,
         ) {
             // Next is the next chapter while there is one, then the next video of the queue.
-            onNext = { if (!jumpChapter(1) && next != null) onPlayNext() }
+            onNext = { if (!jumpChapter(1) && nextVideo != null) playNext() }
             upNextVisible =
                 {
-                    next != null && secsLeft > 0 && !autoCancelled && remote.seekTarget == null && deck.value == PlayerControlState.HIDDEN &&
-                        playbackError == null
+                    nextVideo != null && secsLeft > 0 && !autoCancelled && remote.seekTarget == null &&
+                        deck.value == PlayerControlState.HIDDEN && playbackError == null
                 }
             onCancelUpNext = { autoCancelled = true }
             errorUp = { playbackError != null }
+            seekThumb = { thumbFrame }
         }
     // On screen only over bare video, and never when the viewer turned Up Next off.
-    val cardUp = AppPreferences.upNextMode != "off" && remote.host.upNextVisible()
+    val cardUp = AppPreferences.playback.upNextMode != "off" && remote.host.upNextVisible()
     val geometry = rememberVideoGeometry(VIDEO_GEOMETRY_KEY)
 
-    // Match the TV's refresh rate to the video's frame rate; 24p film on a 60 Hz panel judders
-    // (measured: presents alternating 33/50 ms). The surface arrives via the view, the rate via
-    // the first size change, so both are read at event time, not composition time.
-    var videoHost by remember { mutableStateOf<androidx.media3.ui.PlayerView?>(null) }
+    val seekFrame = remote.seekTarget?.let { target -> frames?.frameAt(target, player.duration) }
+    LaunchedEffect(seekFrame) {
+        val board = frames
+        if (board == null || seekFrame == null) {
+            thumbFrame = null
+            return@LaunchedEffect
+        }
+        delay(SEEK_FRAME_SETTLE_MS)
+        board.picture(seekFrame)?.let { thumbFrame = it }
+    }
+    val board = frames
+    val chapterFrame: (suspend (Long) -> Bitmap?)? =
+        if (board == null) null else { pos -> board.picture(board.frameAt(pos, player.duration)) }
+
+    // Match the TV's refresh rate to the video's frame rate; 24p film on a 60 Hz panel judders (measured: presents
+    // alternating 33/50 ms). The surface arrives via the view, the rate via the first size change, so both are read at
+    // event time, not composition time.
+    var videoHost by remember { mutableStateOf<PlayerView?>(null) }
     DisposableEffect(player) {
         val syncListener =
             object : Player.Listener {
-                override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                override fun onPlayWhenReadyChanged(
+                    playWhenReady: Boolean,
+                    reason: Int,
+                ) {
+                    if (RefreshRateSync.pausedBySwitch(reason)) player.play()
+                }
+
+                override fun onVideoSizeChanged(size: VideoSize) {
                     // VideoSize carries no rate in this media3 version; the track format does.
                     val fps = player.videoFormat?.frameRate?.takeIf { it > 0f } ?: return
-                    val surface = (videoHost?.videoSurfaceView as? android.view.SurfaceView)?.holder?.surface
-                    com.carteltv.tv.engine.playback.RefreshRateSync
-                        .apply(context, surface, fps)
+                    val surface = (videoHost?.videoSurfaceView as? SurfaceView)?.holder?.surface
+                    RefreshRateSync.apply(context, surface, fps)
                 }
             }
         player.addListener(syncListener)
         onDispose {
             player.removeListener(syncListener)
-            if (AppPreferences.refreshSync) {
-                com.carteltv.tv.engine.playback.RefreshRateSync
-                    .restore(context)
-            }
+            if (AppPreferences.player.refreshSync) RefreshRateSync.restore(context)
         }
     }
 
+    // ── what YouTube adds beside the video ──
+
+    val comments = remember(videoId) { YouTubeFeed<YouTubeComment>(scope) { it } }
+    var side by remember(videoId) { mutableStateOf<YouTubeSidePanel?>(null) }
+    var chatOpen by remember(videoId) { mutableStateOf(false) }
+    val commentsToken = watch?.commentsToken?.takeUnless { activeStreams.isLive }
+    val chatToken = watch?.liveChatToken
+
+    fun toggle(panel: YouTubeSidePanel) {
+        side = if (side == panel) null else panel
+    }
+    val hostPanels =
+        buildList {
+            if (commentsToken != null) {
+                add(PlayerHostPanel(PlayerHostPanelKind.COMMENTS, side == YouTubeSidePanel.COMMENTS) { toggle(YouTubeSidePanel.COMMENTS) })
+            }
+            if (chatToken != null) add(PlayerHostPanel(PlayerHostPanelKind.LIVE_CHAT, chatOpen) { chatOpen = !chatOpen })
+            if (queue.size >
+                1
+            ) {
+                add(PlayerHostPanel(PlayerHostPanelKind.QUEUE, side == YouTubeSidePanel.QUEUE) { toggle(YouTubeSidePanel.QUEUE) })
+            }
+        }
+    // What plays after this one: the rest of the queue, else YouTube's own pick.
+    val upcoming = remember(queue, next, videoId) { queue.dropWhile { it.videoId != videoId }.drop(1).ifEmpty { listOfNotNull(next) } }
+    val related =
+        remember(next, watch, videoId) {
+            val more =
+                YouTubeFeedFilter.items(
+                    watch
+                        ?.related
+                        ?.items
+                        .orEmpty()
+                        .filterIsInstance<YouTubeVideo>(),
+                )
+            (listOfNotNull(next) + more).filter { it.videoId != videoId }.distinctBy { it.videoId }
+        }
+
     PlayerFloor(
-        source = remember { { videoHost?.videoSurfaceView as? android.view.SurfaceView } },
+        source = remember { { videoHost?.videoSurfaceView as? SurfaceView } },
         lit = deck.value != PlayerControlState.HIDDEN,
         modifier = Modifier.fillMaxSize().background(PlayerChrome.floor).playerSurface(remote),
     ) {
         PlayerVideoView(player, geometry, Modifier.fillMaxSize(), onView = { videoHost = it })
 
-        val note = sweepNote ?: infoNote
-        // The info card's corner: up with the control deck unless a side panel has the screen.
-        val cornerUp = deck.value != PlayerControlState.HIDDEN && !commentsOpen && !queueOpen
+        if (chatOpen && chatToken != null) {
+            YouTubeLiveChatPane(
+                chatToken,
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = ChatInsetTop, end = ThemeSpec.Safe.horizontal, bottom = ChatInsetBottom)
+                    .fillMaxHeight(),
+            )
+        }
 
-        val related =
-            remember(queue, next, videoId) {
-                listOfNotNull(next) +
-                    queue.filter { it.videoId != videoId && it.videoId != next?.videoId }
-            }
+        val note = sweepNote ?: votesNote
+        // The info card's corner: up with the control deck unless a side panel has the screen.
+        val cornerUp = deck.value != PlayerControlState.HIDDEN && side == null
+
         PlayerOverlay(
             player = player,
             meta =
                 PlayerMeta(
-                    title = activeStreams.title.ifBlank { stringResource(R.string.nav_youtube) },
+                    title = title,
                     subtitle =
                         listOfNotNull(
-                            channelName,
-                            if (activeStreams.isLive) stringResource(R.string.youtube_live) else null,
-                        ).joinToString(" · "),
+                            channel,
+                            stringResource(R.string.youtube_live).takeIf { activeStreams.isLive },
+                        ).joinToString(META_SEPARATOR),
                     isLive = activeStreams.isLive,
                     refId = "yt:$videoId",
                     streamInfo = activeStreams.classifications,
+                    queueTitles = upcoming.map { it.title },
+                    description = watch?.description.orEmpty(),
                 ),
             remote = remote,
-            onPlayNext = next?.let { { onPlayNext() } },
+            onPlayNext = onPlayNext.takeIf { next != null },
             geometry = geometry,
-            onSpeedChange = { AppPreferences.youTubeSpeed = it },
-            onAudioChainChange = {
-                onRebuild(PlayerHandover(player.currentPosition, player.playWhenReady))
-            },
-            onToggleComments = { commentsOpen = !commentsOpen },
-            commentsActive = commentsOpen,
-            onOpenSidePanel = onOpenQueue?.let { { queueOpen = true } },
-            extraSidePanelOpen = commentsOpen || queueOpen,
-            onDismissExtraSidePanel = {
-                commentsOpen = false
-                queueOpen = false
-            },
+            onSpeedChange = { AppPreferences.youtubeMods.youTubeSpeed = it },
+            onAudioChainChange = { onRebuild(PlayerHandover(player.currentPosition, player.playWhenReady)) },
+            hostPanels = hostPanels,
+            loop = loop.takeUnless { activeStreams.isLive },
+            extraSidePanelOpen = side != null,
+            onDismissExtraSidePanel = { side = null },
             extraSidePanel = { dismiss ->
-                if (queueOpen) {
-                    MusicQueuePanel(queue = queue, currentId = videoId, onDismiss = dismiss)
-                } else {
-                    YouTubeCommentsPanel(comments = comments, onDismiss = dismiss)
+                when (side) {
+                    YouTubeSidePanel.COMMENTS -> commentsToken?.let { YouTubeCommentsPanel(comments, it, dismiss) }
+                    YouTubeSidePanel.QUEUE -> YouTubeQueuePanel(queue, videoId, dismiss, onPick)
+                    null -> Unit
                 }
             },
             overlayContent = {
-                YouTubeConceptPanels(
+                YouTubeVideoInfo(
                     visible = cornerUp,
                     note = note,
-                    channel = channelName,
-                    channelAvatar = channelAvatar,
-                    publishedMs = publishedMs,
-                    publishedAt = activeStreams.publishedAt,
-                    viewCount = activeStreams.viewCount,
-                    isLive = activeStreams.isLive,
+                    video = video,
+                    streams = activeStreams,
+                    watch = watch,
                     votes = votes,
-                    next = next,
-                    related = related.take(3),
-                    onSelectRelated = onPlayQueued,
+                    related = related,
+                    onPick = onPick,
                 )
             },
+            chapters = deckChapters,
+            chapterFrame = chapterFrame,
         )
 
         // Over bare video the note stands alone; with the info card up it is stacked under the card.
@@ -706,6 +785,7 @@ internal fun YouTubePlayer(
                 thumbUrl = next?.thumb,
                 subtitle = next?.channel,
                 secondsLeft = secsLeft,
+                countdownSeconds = (UP_NEXT_MS / MS_PER_SECOND).toInt(),
                 onPlayNow = onPlayNext,
                 onCancel = {
                     remote.focusSurface()
@@ -715,23 +795,10 @@ internal fun YouTubePlayer(
             )
         }
         if (recovering && playbackError == null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = RecoverNoticeInsetBottom)
-                    .background(PlayerChrome.chip, RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .border(1.dp, YouTubeBrass.copy(alpha = 0.55f), RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
-            ) {
-                Text(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.youtube_switching_angle),
-                    fontSize = ThemeSpec.Type.meta,
-                    color = PlayerChrome.ink,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
+            YouTubeNote(
+                stringResource(R.string.youtube_switching_angle),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = RecoverNoticeInsetBottom),
+            )
         }
         playbackError?.let { errText ->
             PlayerErrorCard(
@@ -740,57 +807,28 @@ internal fun YouTubePlayer(
                 onRetry = {
                     autoRecoverCount = 0
                     watchdog.reset()
+                    playerFaults.reset()
                     remote.focusSurface()
                     reResolveAndResume(forceFresh = true, fallbackErr = errText, fallbackDetail = playbackDetail)
                 },
                 onClose = onClosed,
+                onNext =
+                    if (next == null) {
+                        null
+                    } else {
+                        { playNext() }
+                    },
+                note = if (nextIn > 0) stringResource(R.string.youtube_next_in, nextIn) else null,
+                onOpenExternal =
+                    if (blocked == null) {
+                        null
+                    } else {
+                        {
+                            // Nothing that opens the link leaves the card where it was, so Close is still a way out.
+                            if (AppLauncher.external(context, "https://www.youtube.com/watch?v=$videoId")) onClosed()
+                        }
+                    },
             )
-        }
-    }
-}
-
-@Composable
-private fun MusicQueuePanel(
-    queue: List<YouTubeApiClient.YouTubeVideo>,
-    currentId: String,
-    onDismiss: () -> Unit,
-) {
-    BackHandler { onDismiss() }
-    Column(
-        Modifier
-            .fillMaxHeight()
-            .width(380.dp)
-            .background(PlayerChrome.glassHeavyBottom)
-            .padding(ThemeSpec.Space.xl),
-    ) {
-        Text(
-            stringResource(R.string.youtube_up_next),
-            fontSize = ThemeSpec.Type.title,
-            fontWeight = FontWeight.Bold,
-            color = PlayerChrome.ink,
-        )
-        Text(
-            stringResource(R.string.youtube_tracks, queue.size),
-            fontSize = ThemeSpec.Type.meta,
-            color = PlayerChrome.inkMuted,
-            modifier = Modifier.padding(top = ThemeSpec.Space.xs, bottom = ThemeSpec.Space.lg),
-        )
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
-            items(queue) { video ->
-                val current = video.videoId == currentId
-                Column {
-                    Text(
-                        video.title,
-                        fontSize = ThemeSpec.Type.meta,
-                        fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                        color = if (current) ThemeSemantics.accentBright else PlayerChrome.ink,
-                        maxLines = 2,
-                    )
-                    video.channel?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, fontSize = ThemeSpec.Type.label, color = PlayerChrome.inkDim, maxLines = 1)
-                    }
-                }
-            }
         }
     }
 }

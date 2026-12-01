@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinBaseExtension
 class AndroidLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.library")
+        pluginManager.apply("carteltv.source-rules")
         val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
         extensions.configure<LibraryExtension> {
             compileSdk {

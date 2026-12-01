@@ -1,17 +1,25 @@
 package com.carteltv.tv.ui.home
 
-import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.LibraryPreferences
+import com.carteltv.tv.data.preferences.WatchHistoryPreferences
 import com.carteltv.tv.data.trakt.TraktClient
 import com.carteltv.tv.data.watch.WatchHistoryStore
+import com.carteltv.tv.data.watch.WatchNextPublisher
 import com.carteltv.tv.ui.catalog.traktRef
 
 /** A title reduced to what makes two spellings the same. */
 internal fun titleKey(raw: String): String = raw.lowercase().filter { it.isLetterOrDigit() }
 
 /** The player's own resume points that stand on Up Next: no live channels, one card per show, the episode played last first. */
-internal fun resumeRecents(recents: List<AppPreferences.RecentEntry>, limit: Int): List<AppPreferences.RecentEntry> =
+internal fun resumeRecents(
+    recents: List<WatchHistoryPreferences.RecentEntry>,
+    limit: Int,
+): List<WatchHistoryPreferences.RecentEntry> =
     recents
         .filterNot { it.ref.startsWith("live:") }
+        // Finished titles leave the row: a completed film has nothing left to continue.
+        .filterNot { WatchNextPublisher.isComplete(it.positionMs, it.durationMs) }
+        .filter { it.url.isNotBlank() }
         .filter { WatchHistoryStore.presentable(splitTitle(it.title).name) }
         .distinctBy { titleKey(splitTitle(it.title).name) }
         .take(limit)
@@ -28,11 +36,14 @@ internal data class ListedTitle(
 
 /** The library's own saves first, as stored (newest first), then what only the Trakt watchlist holds. */
 internal fun myList(
-    saved: List<AppPreferences.LibraryEntry>,
+    saved: List<LibraryPreferences.Entry>,
     watchlist: List<TraktClient.WatchlistItem>,
     limit: Int,
 ): List<ListedTitle> {
-    val own = saved.map { ListedTitle(it.id, it.type, it.name, it.year.ifBlank { null }, it.poster.ifBlank { null }, it.backdrop.ifBlank { null }) }
+    val own =
+        saved.map {
+            ListedTitle(it.id, it.type, it.name, it.year.ifBlank { null }, it.poster.ifBlank { null }, it.backdrop.ifBlank { null })
+        }
     val tracked =
         watchlist.mapNotNull { w ->
             val type = if (w.series) "series" else "movie"
@@ -94,7 +105,11 @@ internal fun <T> arrangeRows(
         .sortedBy { order.indexOf(homeRowId(key(it))) }
 
 /** [candidates] without any whose title is already among [shown], however it is spelled there. Order is kept. */
-internal fun <T> unseenTitles(candidates: List<T>, shown: Iterable<String>, title: (T) -> String): List<T> {
+internal fun <T> unseenTitles(
+    candidates: List<T>,
+    shown: Iterable<String>,
+    title: (T) -> String,
+): List<T> {
     val names = shown.map(::titleKey).toSet()
     return candidates.filter { titleKey(title(it)) !in names }
 }

@@ -25,7 +25,12 @@ data class MediaTitle(
         private val SOURCE_TAG = Regex(
             """^\s*(?:\[[^\]]*]|\|[A-Z0-9+ -]{2,10}\||[A-Z]{2}:|(?:4K|[A-Z]{2,3})(?:-[A-Z0-9+]{1,4})?(?:\s*\||\s+-\s))\s*""",
         )
-        private val EPISODE = Regex("""(?i)(?<![a-z0-9])S(\d{1,2})\s?E(\d{1,3})(?![a-z0-9])""")
+        /**
+         * A bare language code some feeds set in front of a title ("EN My Name Is Earl"). Only codes that are never the
+         * first word of an English title are listed: "IT Crowd", "NO TIME TO DIE", "US Marshals" and "EL CAMINO" keep theirs.
+         */
+        private val LANGUAGE_LEAD = Regex("""^(?:AR|BN|CS|EN|ES|FR|HI|HU|JA|KO|NL|PL|PT|RO|RU|SV|TA|TE|TH|TR|UA|UR|VI|ZH)\s+""")
+        private val EPISODE = Regex("""(?i)(?<![a-z0-9])S(\d{1,2})\s?E(\d{1,4})(?![a-z0-9])""")
         private val RELEASE = Regex(
             """(?i)[\[(]?(?<![a-z0-9])(2160p|1080p|720p|480p|4k|uhd|fhd|web-?dl|web-?rip|blu-?ray|bdrip|brrip|hdtv|dvdrip|remux|x26[45]|h\.?26[45]|hevc|hdr(?:10)?|proper|repack|multi)(?![a-z0-9]).*$""",
         )
@@ -39,6 +44,7 @@ data class MediaTitle(
             var s = EXTENSION.replace(raw.trim(), "")
             if (' ' !in s) s = s.replace('.', ' ').replace('_', ' ')
             repeat(2) { s = SOURCE_TAG.replace(s, "") }
+            s = LANGUAGE_LEAD.replace(s, "")
 
             val code = EPISODE.find(s)
             var head = if (code != null) s.substring(0, code.range.first) else s

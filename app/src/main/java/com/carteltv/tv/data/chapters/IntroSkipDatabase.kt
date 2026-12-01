@@ -49,7 +49,7 @@ object IntroSkipDatabase {
 
     /** Maps a /segments response onto skip segments; null segments mean "not timed" and are dropped. */
     fun parse(json: String): List<ChapterSkip.Segment> {
-        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return emptyList()
+        val root = suspendRunCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return emptyList()
         val out = mutableListOf<ChapterSkip.Segment>()
         for ((key, kind) in KINDS) {
             val seg = root[key] as? JsonObject ?: continue

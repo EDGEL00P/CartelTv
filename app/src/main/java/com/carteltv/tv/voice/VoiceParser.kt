@@ -1,8 +1,9 @@
 package com.carteltv.tv.voice
 
 import com.carteltv.tv.util.normalizeWords
+import kotlin.math.abs
 
-enum class Section { HOME, APPS, LIVE, GUIDE, SPORTS, MOVIES, TV, YOUTUBE, RECENTS, SEARCH, SETTINGS }
+enum class Section { HOME, LIVE, GUIDE, SPORTS, MOVIES, TV, YOUTUBE, RECENTS, SEARCH, SETTINGS }
 
 enum class Transport { PLAY, PAUSE, STOP, NEXT, PREVIOUS }
 
@@ -90,9 +91,6 @@ object VoiceParser {
 
     private val sections: Map<String, Section> =
         mapOf(
-            "apps" to Section.APPS,
-            "all apps" to Section.APPS,
-            "my apps" to Section.APPS,
             "live tv" to Section.LIVE,
             "live television" to Section.LIVE,
             "live" to Section.LIVE,
@@ -264,7 +262,7 @@ object VoiceMatch {
         candidates.forEachIndexed { i, c ->
             val n = norm(c)
             if (n.isEmpty()) return@forEachIndexed
-            val gap = minOf(kotlin.math.abs(n.length - q.length), 20)
+            val gap = minOf(abs(n.length - q.length), 20)
             val score =
                 when {
                     n == q -> {

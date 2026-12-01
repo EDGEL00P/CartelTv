@@ -1,11 +1,14 @@
 package com.carteltv.tv.data.discovery
 
+import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.net.URLEncoder
+import java.util.Locale
 
 /**
  * CONTENT CLASSIFICATIONS — age ratings for movies and TV, looked up on
@@ -20,7 +23,7 @@ object Classifications {
     /** A regional rating: which board issued it, the code, and what it means. */
     data class Rating(val board: String, val code: String, val meaning: String)
 
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.lenientJson
+    private val json get() = HttpSupport.lenientJson
 
     /** MPAA (US) movie codes → plain meaning. */
     private val MOVIE_MEANINGS = mapOf(
@@ -54,8 +57,8 @@ object Classifications {
 
     /** The viewer's region: their watch-country setting, else the system locale, else US. */
     private fun region(): String =
-        AppPreferences.watchCountry.ifBlank {
-            java.util.Locale.getDefault().country.ifBlank { "US" }
+        AppPreferences.launcher.watchCountry.ifBlank {
+            Locale.getDefault().country.ifBlank { "US" }
         }.uppercase()
 
     /**
@@ -65,7 +68,7 @@ object Classifications {
      */
     suspend fun forTitle(media: String, title: String, year: String? = null): Rating? =
         withContext(Dispatchers.IO) {
-            val key = AppPreferences.tmdbKey.trim()
+            val key = AppPreferences.debrid.tmdbKey.trim()
             if (key.isBlank() || title.isBlank()) return@withContext null
             runCatching {
                 val region = region()
@@ -76,15 +79,15 @@ object Classifications {
                 }
                 val (searchUrl, searchHeaders) = DiscoveryFeeds.tmdbRequest(
                     key,
-                    "search/$media?query=${java.net.URLEncoder.encode(title, "UTF-8")}$yearParam&include_adult=false",
+                    "search/$media?query=${URLEncoder.encode(title, "UTF-8")}$yearParam&include_adult=false",
                 )
-                val id = json.parseToJsonElement(com.carteltv.tv.data.network.HttpSupport.getBlocking(searchUrl, searchHeaders))
+                val id = json.parseToJsonElement(HttpSupport.getBlocking(searchUrl, searchHeaders))
                     .jsonObject["results"]?.jsonArray?.firstOrNull()
                     ?.jsonObject?.get("id")?.jsonPrimitive?.content ?: return@withContext null
 
                 val path = if (media == "tv") "tv/$id/content_ratings" else "movie/$id/release_dates"
                 val (url, headers) = DiscoveryFeeds.tmdbRequest(key, path)
-                val results = json.parseToJsonElement(com.carteltv.tv.data.network.HttpSupport.getBlocking(url, headers))
+                val results = json.parseToJsonElement(HttpSupport.getBlocking(url, headers))
                     .jsonObject["results"]?.jsonArray ?: return@withContext null
 
                 // movies: results are per-country groups of release dates carrying certifications

@@ -1,40 +1,22 @@
-.gradle/
-.kotlin/
-.serena/
-.idea/
-.cxx/
-build/
-*.iml
+audit-evidence-*.txt
 local.properties
-*.jks
-*.keystore
-*.apk
-*.aab
-.DS_Store
-
-__pycache__/
-*.pyc
-
-# Local-only working material
-.android-sdk/
-.opencode/
-refs/
-attic/
-.ork/
-
-# Staged cinematic-addon build output
-cinematic-addon/dist.next/
-
-# Kept local, not published
-/README.md
-/SECURITY.md
-/AGENTS.md
-/docs/
-/site/
-/.github/*
-!/.github/README.md
-/cinematic-addon/README.md
-/cinematic-addon/site/
-/app/libs/LIBS-README.md
-/.vscode/
 *.log
+build_out.log
+gradle_last.log
+dead2.json
+
+# Local build caches and generated outputs
+.gradle/
+.gradle-buffy/
+.gradle-buffy.log
+.kotlin/
+**/build/
+app/.cxx/
+
+# Local editor and tool state
+.android-sdk/
+.freebuff/
+.serena/
+.superpowers/
+.vscode/
+.ruff_cache/

@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.carteltv.tv.data.weather.Sky
 import com.carteltv.tv.ui.theme.ThemeSemantics
-import com.carteltv.tv.ui.theme.glassBackdropSource
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
@@ -27,7 +26,7 @@ import kotlin.random.Random
 /**
  * The living sky the Weather screen stands on: the current condition drawn for the hour (drifting cloud, stars at
  * night, distant lightning in a storm), falling rain or snow that leans with the real wind, and the scrims that keep
- * light ink legible on it. It is a glass backdrop source, so every card frosts the actual sky. The top and start edges
+ * light ink legible on it. The top and start edges
  * feather into the shell backdrop so neither the bar nor the rail sits on a seam. System "remove animations" holds
  * all of it still.
  */
@@ -52,7 +51,7 @@ internal fun WeatherStage(
                 val start = (FEATHER.toPx() / size.width).coerceIn(0f, 0.5f)
                 drawRect(Brush.verticalGradient(0f to Color.Transparent, top to Color.Black), blendMode = BlendMode.DstIn)
                 drawRect(Brush.horizontalGradient(0f to Color.Transparent, start to Color.Black), blendMode = BlendMode.DstIn)
-            }.glassBackdropSource(),
+            },
     ) {
         SkyScene(sky, isDay, twinkle, drift = true)
         if (sky.wet) Precipitation(sky, windKmh, windDirDeg, fall)

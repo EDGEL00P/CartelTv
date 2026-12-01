@@ -16,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -27,47 +25,78 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.carteltv.tv.data.espn.CricketScore
 import com.carteltv.tv.data.espn.EspnScoreboardClient
 import com.carteltv.tv.ui.components.DeckEyebrow
 import com.carteltv.tv.ui.components.TABULAR
 import com.carteltv.tv.ui.components.TeamLogo
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.inkOn
 
 // How a game looks on a deck (the hero matchup and the card face), and the team colours Sports shares.
 
-private val CrestShape = RoundedCornerShape(10.dp)
+private val CrestShape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
 
-/** The hero's headline for a game: away crest, [score] (or the start time), home crest. */
+/**
+ * The hero's headline for a game: away crest, [score] (or the start time), home crest. [eyebrow] is a real
+ * state only (live, final); the league, network and kickoff time belong in [facts], on the meta line.
+ */
 @Composable
 internal fun Matchup(
     eyebrow: String,
     score: AnnotatedString,
     game: EspnScoreboardClient.Score,
     crest: Dp = 56.dp,
+    facts: String? = null,
 ) {
     val (away, home) = teamColors(game)
+    val size =
+        ThemeSpec.Type.between(
+            when {
+                score.length > 18 -> 18f
+                score.length > 6 -> 32f
+                else -> 44f
+            },
+        )
     Column(verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
-        DeckEyebrow(eyebrow)
+        if (eyebrow.isNotBlank()) DeckEyebrow(eyebrow)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
             Side(game.abbrB, game.nameB, game.logoB, away, crest)
             Text(
                 score,
+                // The crests keep their room; a cricket score with its overs takes a second line.
+                modifier = Modifier.weight(1f, fill = false),
+                textAlign = TextAlign.Center,
                 // Basketball and cricket totals are twice as long as a football score.
-                fontSize = if (score.length > 6) ThemeSpec.Type.between(32f) else ThemeSpec.Type.between(44f),
-                lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.between(44f), 1.18f),
+                fontSize = size,
+                lineHeight = ThemeSpec.Type.leading(size, 1.18f),
                 fontFamily = ThemeSpec.Font.display,
                 fontWeight = FontWeight.Bold,
                 color = ThemeSemantics.onMedia,
                 style = TextStyle(fontFeatureSettings = TABULAR),
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Side(game.abbrA, game.nameA, game.logoA, home, crest)
+        }
+        facts?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it,
+                fontSize = ThemeSpec.Type.meta,
+                fontFamily = ThemeSpec.Font.broadcast,
+                color = ThemeSemantics.onMediaMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
-/** A game's card: the two team colours split corner to corner, crests at the sides and [centre] between. */
+/**
+ * A game's card: the two team colours split corner to corner, crests at the sides and [centre] between. The centre crosses
+ * the split, so when the two colours want different inks it stands on the media ink instead of failing on one half.
+ */
 @Composable
 internal fun GameFace(
     abbrB: String?,
@@ -78,18 +107,32 @@ internal fun GameFace(
     centre: AnnotatedString,
 ) {
     val (away, home) = colors
-    val centreInk = onColor(lerp(away, home, 0.5f))
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(0.495f to away, 0.505f to home)))
     Row(
         Modifier.fillMaxSize().padding(horizontal = ThemeSpec.Space.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Crest(abbrB, logoB, away, 44.dp, ThemeSpec.Type.between(14f))
-        Fact(centre, if (centre.length > 7) ThemeSpec.Type.between(13f) else ThemeSpec.Type.between(18f), color = centreInk)
-        Crest(abbrA, logoA, home, 44.dp, ThemeSpec.Type.between(14f))
+        Crest(abbrB, logoB, away, 44.dp, ThemeSpec.Type.label)
+        Fact(
+            centre,
+            if (centre.length > 7) ThemeSpec.Type.label else ThemeSpec.Type.cardTitle,
+            // The centre crosses both team colours, so it always stands on the same dark plate: contrast holds on
+            // any pairing, and every card in the shelf reads the same way.
+            modifier =
+                Modifier
+                    .weight(1f, fill = false)
+                    .clip(CrestShape)
+                    .background(ThemeSemantics.mediaInk)
+                    .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.xs),
+        )
+        Crest(abbrA, logoA, home, 44.dp, ThemeSpec.Type.label)
     }
 }
+
+/** A card has room for each side's current innings only: a Test score "246 & 115/1" shows as "115/1". */
+internal fun currentInnings(score: String): String =
+    CricketScore.display(score.substringAfterLast(" & ")) ?: score
 
 /** Away and home plate colours, with the theme's corner colours for a team that has none. */
 @Composable
@@ -118,7 +161,7 @@ private fun Side(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
     ) {
-        Crest(abbr, logo, color, crest, ThemeSpec.Type.between(18f))
+        Crest(abbr, logo, color, crest, ThemeSpec.Type.cardTitle)
         Text(
             name ?: abbr.orEmpty(),
             fontSize = ThemeSpec.Type.label,
@@ -142,7 +185,7 @@ private fun Crest(
     fontSize: TextUnit,
 ) {
     Box(
-        Modifier.size(size).clip(CrestShape).background(Brush.linearGradient(listOf(color, lerp(color, Color.Black, 0.45f)))),
+        Modifier.size(size).clip(CrestShape).background(color),
         contentAlignment = Alignment.Center,
     ) {
         if (logo != null) {
@@ -153,20 +196,20 @@ private fun Crest(
                 fontSize = fontSize,
                 fontFamily = ThemeSpec.Font.broadcast,
                 fontWeight = FontWeight.Black,
-                color = onColor(color),
+                color = inkOn(color),
                 maxLines = 1,
             )
         }
     }
 }
 
-/** Black or white, whichever reads more strongly on a team colour. */
-private fun onColor(background: Color): Color = if (background.luminance() > 0.179f) Color.Black else Color.White
-
 /** An abbreviation fits a crest; a fighter's or player's short name ("A. Kabayel") becomes initials. */
 private fun crestText(abbr: String?): String {
     val words = abbr.orEmpty().split(' ').filter { it.isNotBlank() }
-    return if (words.size > 1) words.take(3).joinToString("") { it.take(1) } else words.firstOrNull().orEmpty()
+    val text = if (words.size > 1) words.take(3).joinToString("") { it.take(1) } else words.firstOrNull().orEmpty()
+    // The NRL sends "ST." and rugby sends "SOU": punctuation goes and three characters is the ceiling, or the
+    // crest reflows per league.
+    return text.filter { it.isLetterOrDigit() }.take(3)
 }
 
 /** One bold tabular line on a card face. */
@@ -175,15 +218,18 @@ private fun Fact(
     text: AnnotatedString,
     size: TextUnit,
     color: Color = ThemeSemantics.onMedia,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text,
+        modifier = modifier,
+        textAlign = TextAlign.Center,
         fontSize = size,
         fontFamily = ThemeSpec.Font.broadcast,
         fontWeight = FontWeight.Bold,
         color = color,
         style = TextStyle(fontFeatureSettings = TABULAR),
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
     )
 }

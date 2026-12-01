@@ -193,16 +193,8 @@ object LanguageFilter {
     /** The language [name] is written in or tagged with, or null when it cannot be told. */
     fun detect(name: String): Lang? = verdict(name)?.lang
 
-    /** Why [name] is kept or hidden for the [wanted] languages, in one line. */
-    fun explain(name: String, wanted: Set<Lang>): String {
-        val v = verdict(name) ?: return "kept: language unknown"
-        return if (v.lang in wanted) "kept: ${v.lang.label} (${v.reason})" else "hidden: ${v.lang.label} (${v.reason})"
-    }
-
     /** True when [name] is in one of the [wanted] languages or its language cannot be told. */
     fun keep(name: String, wanted: Set<Lang>): Boolean = detect(name)?.let { it in wanted } ?: true
-
-    fun isEnglish(name: String): Boolean = keep(name, setOf(Lang.EN))
 
     /** Category ids to hide, derived from category names. */
     fun blockedCategoryIds(categories: List<XtreamClient.Category>, wanted: Set<Lang> = setOf(Lang.EN)): Set<String> =

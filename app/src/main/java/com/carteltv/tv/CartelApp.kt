@@ -1,137 +1,180 @@
 package com.carteltv.tv
 
-import com.carteltv.tv.ui.components.TransientStatus
-import com.carteltv.tv.system.ImmersiveModeController
-import com.carteltv.tv.core.suspendRunCatching
-
 import android.app.ActivityManager
 import android.app.Application
-import coil3.SingletonImageLoader
+import android.content.pm.ApplicationInfo
+import android.os.Handler
+import android.os.Looper
+import android.os.StrictMode
 import coil3.ImageLoader
 import coil3.PlatformContext
-import okio.Path.Companion.toOkioPath
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.svg.SvgDecoder
+import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.svg.SvgDecoder
+import com.carteltv.tv.alert.BigGameMonitor
+import com.carteltv.tv.alert.EpisodeAlertScheduler
+import com.carteltv.tv.alert.KickoffAlertScheduler
+import com.carteltv.tv.alert.LiveScoreMonitor
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.apps.InstalledAppsCache
+import com.carteltv.tv.data.badges.BadgePacks
+import com.carteltv.tv.data.espn.LeagueConfig
+import com.carteltv.tv.data.espn.ScoreboardRepository
+import com.carteltv.tv.data.network.Connectivity
+import com.carteltv.tv.data.network.OkHttpTransport
+import com.carteltv.tv.data.network.PrivateDnsController
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.preferences.BroadcastThemePreferences
+import com.carteltv.tv.data.preferences.Profiles
+import com.carteltv.tv.data.provider.ChannelRepository
+import com.carteltv.tv.data.provider.ProviderFailover
+import com.carteltv.tv.data.sync.PeerSync
+import com.carteltv.tv.data.trakt.TraktAuth
+import com.carteltv.tv.data.watch.WatchNextPublisher
+import com.carteltv.tv.data.weather.TileCache
+import com.carteltv.tv.data.xtream.CatalogDiskCache
 import com.carteltv.tv.data.xtream.ProviderSession
+import com.carteltv.tv.engine.stability.CrashWatchdog
+import com.carteltv.tv.engine.stability.DeviceBudget
+import com.carteltv.tv.engine.stability.HomeAuthority
+import com.carteltv.tv.engine.stability.SafeMode
+import com.carteltv.tv.recording.GameRecordings
+import com.carteltv.tv.recording.RecordingScheduler
+import com.carteltv.tv.recording.SeriesRecordings
+import com.carteltv.tv.system.ImmersiveModeController
 import com.carteltv.tv.system.SleepTimerState
-
+import com.carteltv.tv.ui.components.TransientStatus
+import com.carteltv.tv.ui.theme.ThemeAccessibility
+import com.carteltv.tv.ui.theme.ThemeManager
+import com.carteltv.tv.ui.theme.ThemeTypography
+import com.carteltv.tv.update.ReleaseUpdater
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
-class CartelApp : Application(), SingletonImageLoader.Factory {
+import okio.Path.Companion.toOkioPath
+import java.io.File
+
+class CartelApp :
+    Application(),
+    SingletonImageLoader.Factory {
     private val appScope get() = AppScope.io
 
     override fun onCreate() {
         super.onCreate()
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            android.os.StrictMode.setThreadPolicy(
-                android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build(),
+        // Before anything that can throw. A crash during startup is the one the viewer cannot get past, and an
+        // unrecorded one can never be recognised as the loop it is.
+        CrashWatchdog.install(this)
+        // Past the loop's threshold this launch keeps off the provider, the vault and the feeds; see SafeMode.
+        SafeMode.adopt(this)
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy
+                    .Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build(),
             )
         }
-        AppContainer().install()
         AppPreferences.init(this)
-        appScope.launch {
-            BroadcastThemePreferences.selectedId(this@CartelApp).collect { id ->
-                com.carteltv.tv.ui.theme.BroadcastThemes.select(id)
-            }
-        }
-        // The season, holiday and daylight move on while the app stays open.
-        appScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(60_000)
-                com.carteltv.tv.ui.theme.BroadcastThemes.refresh()
-            }
-        }
-        com.carteltv.tv.ui.theme.ThemeAccessibility.install(this)
+        ThemeManager.start(this)
+        ThemeAccessibility.install(this)
         // The viewer's type settings are read once here, then written straight back by the settings rows.
-        com.carteltv.tv.ui.theme.ThemeTypography.setTextScalePercent(AppPreferences.textScalePercent)
-        com.carteltv.tv.ui.theme.ThemeTypography.setTextFace(AppPreferences.textFace)
-        com.carteltv.tv.data.xtream.CatalogDiskCache.dir = cacheDir
-        com.carteltv.tv.data.network.OkHttpTransport.cacheDir = cacheDir
-        com.carteltv.tv.data.network.Connectivity.start(this)
-        ProviderSession.restoreActive()
+        ThemeTypography.setTextScalePercent(AppPreferences.launcher.textScalePercent)
+        ThemeTypography.setTextFace(AppPreferences.launcher.textFace)
+        CatalogDiskCache.dir = cacheDir
+        BadgePacks.dir = filesDir
+        OkHttpTransport.cacheDir = cacheDir
+        OkHttpTransport.logMetrics = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        Connectivity.start(this)
+        // The session's provider client is built from the vault; a reduced launch leaves it unread.
+        if (!SafeMode.active) ProviderSession.restoreActive()
         appScope.launch {
-            com.carteltv.tv.voice.VoskModelManager.refresh(this@CartelApp)
-            com.carteltv.tv.engine.stability.CrashWatchdog.install(this@CartelApp)
-            com.carteltv.tv.data.trakt.TraktAuth.bootstrap()
-            // bootstrap must finish before refreshAccount reads TraktAuth.client; don't block the rest of init on network.
-            launch { suspendRunCatching { com.carteltv.tv.data.trakt.TraktAuth.refreshAccount() } }
+            // Trakt's tokens are the vault's other reader, so a reduced launch skips them too.
+            if (!SafeMode.active) {
+                TraktAuth.bootstrap()
+                // bootstrap must finish before refreshAccount reads TraktAuth.client; don't block the rest of init on network.
+                launch { suspendRunCatching { TraktAuth.refreshAccount() } }
+            }
             InstalledAppsCache.preload(this@CartelApp)
-            com.carteltv.tv.data.preferences.Profiles.load()
-            com.carteltv.tv.data.preferences.Profiles.attach(this@CartelApp)
+            Profiles.load()
+            Profiles.attach(this@CartelApp)
             // Google TV Watch Next: reconcile self rows with the active profile's recents
             // (publish, prune stale rows, drop completed). Same coroutine as Profiles so the
             // active profile is settled before recents are read.
-            com.carteltv.tv.data.watch.WatchNextPublisher.reconcile(this@CartelApp, AppPreferences.recentEntries())
+            WatchNextPublisher.reconcile(this@CartelApp, AppPreferences.watchHistory.recentEntries())
             SleepTimerState.start(this@CartelApp)
-            runCatching { com.carteltv.tv.data.network.PrivateDnsController(this@CartelApp).reconcilePause() }
-            com.carteltv.tv.update.ReleaseUpdater.installedCode = runCatching {
-                packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
-            }.getOrDefault(1)
-            com.carteltv.tv.update.ReleaseUpdater.feedUrl = AppPreferences.updaterFeedUrl
-            com.carteltv.tv.data.espn.ScoreboardRepository.installSnapshots(java.io.File(cacheDir, "scoreboards"))
+            BigGameMonitor.start(this@CartelApp)
+            // Resuming an expired pause reads the NextDNS profile, which is a vault read; the alarm it set at pause
+            // time still fires, so a reduced launch only leaves that one corner to the next normal launch.
+            if (!SafeMode.active) suspendRunCatching { PrivateDnsController(this@CartelApp).reconcilePause() }
+            ReleaseUpdater.installedCode =
+                suspendRunCatching {
+                    packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
+                }.getOrDefault(1)
+            ReleaseUpdater.feedUrl = AppPreferences.general.updaterFeedUrl
+            ScoreboardRepository.installSnapshots(File(cacheDir, "scoreboards"))
+            // The catalogue ships inside the APK, so a structural fault in it is a build defect: it throws here
+            // rather than letting every screen poll a league list that quietly lost entries.
+            LeagueConfig.install(this@CartelApp)
         }
-        appScope.launch {
-            kotlinx.coroutines.delay(8_000)
+        if (!SafeMode.active) appScope.launch {
+            delay(8_000)
             while (true) {
-                suspendRunCatching { com.carteltv.tv.data.provider.ProviderFailover.check() }.getOrNull()?.let { p ->
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        TransientStatus.show("Provider unreachable: switched to ${p.name}")
+                suspendRunCatching { ProviderFailover.check() }.getOrNull()?.let { p ->
+                    Handler(Looper.getMainLooper()).post {
+                        val idx =
+                            AppPreferences.provider
+                                .providers()
+                                .indexOfFirst { it.id == p.id }
+                                .coerceAtLeast(0)
+                        TransientStatus.show("Provider unreachable: switched to ${AppPreferences.provider.displayName(p, idx)}")
                     }
                 }
-                kotlinx.coroutines.delay(30 * 60_000L)
+                delay(30 * 60_000L)
             }
         }
         appScope.launch {
-            kotlinx.coroutines.delay(20_000)
+            delay(20_000)
             while (true) {
-                suspendRunCatching { com.carteltv.tv.update.ReleaseUpdater.check() }
-                kotlinx.coroutines.delay(24 * 60 * 60_000L)
+                suspendRunCatching { ReleaseUpdater.check() }
+                delay(24 * 60 * 60_000L)
             }
         }
-        // Nothing below is needed for the first frame, so it runs off the main thread, in order.
-        appScope.launch {
+        // Nothing below is needed for the first frame, so it runs off the main thread, in order. A reduced launch
+        // skips it: the schedules are vault-encrypted and the recordings resolve through the provider.
+        if (!SafeMode.active) appScope.launch {
             // Android TV app channels + LAN PeerSync main
-            com.carteltv.tv.data.provider.ChannelRepository.start(this@CartelApp)
-            if (AppPreferences.peerSyncRole == "main") {
-                com.carteltv.tv.data.sync.PeerSync.startMainServer(this@CartelApp)
+            ChannelRepository.start(this@CartelApp)
+            if (AppPreferences.peerSync.peerSyncRole == "main") {
+                PeerSync.startMainServer(this@CartelApp)
             }
             // M8: rearm scheduled recordings after process/boot death
-            com.carteltv.tv.recording.RecordingScheduler.rearmAll(this@CartelApp)
+            RecordingScheduler.rearmAll(this@CartelApp)
             // Daily new-episode alert scan (boot twin lives in alert/)
-            com.carteltv.tv.alert.EpisodeAlertScheduler.armDaily(this@CartelApp)
+            EpisodeAlertScheduler.armDaily(this@CartelApp)
             // fire anything already due (e.g., process died during a scheduled window)
-            com.carteltv.tv.recording.RecordingScheduler.dueNow(this@CartelApp).forEach { job ->
-                // Cold starts from the background may not be allowed to start a foreground service (API 31+).
-                try {
-                    com.carteltv.tv.recording.RecordingService.start(this@CartelApp, job)
-                    com.carteltv.tv.recording.RecordingScheduler.prune(this@CartelApp, job)
-                } catch (_: IllegalStateException) {
-                    com.carteltv.tv.recording.RecordingScheduler.retrySoon(this@CartelApp, job)
-                }
-            }
+            RecordingScheduler.fireDue(this@CartelApp)
             // Crew start alerts and followed-game monitors had only a boot twin — after any
             // crash/updater/swipe-away restart they stayed dead until a full reboot.
-            com.carteltv.tv.alert.KickoffAlertScheduler.rearmAll(this@CartelApp)
-            com.carteltv.tv.alert.LiveScoreMonitor.rearmOnBoot(this@CartelApp)
-            com.carteltv.tv.recording.GameRecordings.sync(this@CartelApp)
+            KickoffAlertScheduler.rearmAll(this@CartelApp)
+            LiveScoreMonitor.rearmOnBoot(this@CartelApp)
+            GameRecordings.sync(this@CartelApp)
+            SeriesRecordings.sync(this@CartelApp)
         }
         // Phase-2a: auto-tune buffer once from real device capabilities.
         appScope.launch {
-            val v = com.carteltv.tv.engine.stability.DeviceBudget.probe(this@CartelApp)
-            AppPreferences.assessmentNotes = v.summaryAndNotes
-            com.carteltv.tv.engine.stability.DeviceBudget.autoTuneOnce(this@CartelApp)
+            val v = DeviceBudget.probe(this@CartelApp)
+            AppPreferences.authority.assessmentNotes = v.summaryAndNotes
+            DeviceBudget.autoTuneOnce(this@CartelApp)
         }
         // Always verify notification listener state on startup when elevated permission is held.
-        if (com.carteltv.tv.engine.stability.HomeAuthority.canWriteSecure(this)) {
-            if (!com.carteltv.tv.engine.stability.HomeAuthority.listenerGranted(this)) {
-                runCatching { com.carteltv.tv.engine.stability.HomeAuthority.grantRevivalSelf(this) }
+        if (HomeAuthority.canWriteSecure(this)) {
+            if (!HomeAuthority.listenerGranted(this)) {
+                suspendRunCatching { HomeAuthority.grantRevivalSelf(this) }
             }
-            AppPreferences.revivalGranted = true
+            AppPreferences.authority.revivalGranted = true
         }
         // Immersion law: every activity re-asserts sticky lean-back at resume —
         // the status bar may be summoned by dialogs/overscroll but never stays.
@@ -146,10 +189,10 @@ class CartelApp : Application(), SingletonImageLoader.Factory {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            com.carteltv.tv.data.weather.TileCache.trim(critical = level >= TRIM_MEMORY_RUNNING_CRITICAL)
+            TileCache.trim(critical = level >= TRIM_MEMORY_RUNNING_CRITICAL)
         }
         if (level >= TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_RUNNING_CRITICAL) {
-            runCatching {
+            suspendRunCatching {
                 SingletonImageLoader.get(this).memoryCache?.clear()
             }
         }
@@ -161,23 +204,23 @@ private fun buildImageLoader(ctx: Application): ImageLoader {
     val am = ctx.getSystemService(ActivityManager::class.java)
     val heapBytes = am?.memoryClass?.times(1024L * 1024L) ?: 256L * 1024 * 1024
     val maxBytes = minOf(128L * 1024 * 1024, (heapBytes * 0.15).toLong())
-    return ImageLoader.Builder(ctx)
+    return ImageLoader
+        .Builder(ctx)
         // Coil 3 ignores Cache-Control by default, which suits posters and logos: origins often send no-cache and would force refetches.
         // SVG logos decode in place like any other art; without this decoder they fail silently.
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { com.carteltv.tv.data.network.OkHttpTransport.imageClient() }))
+            add(OkHttpNetworkFetcherFactory(callFactory = { OkHttpTransport.imageClient() }))
             add(SvgDecoder.Factory())
-        }
-        .diskCache {
-            DiskCache.Builder()
+        }.diskCache {
+            DiskCache
+                .Builder()
                 .directory(ctx.cacheDir.resolve("images").toOkioPath())
                 .maxSizeBytes(256L * 1024 * 1024)
                 .build()
-        }
-        .memoryCache {
-            MemoryCache.Builder()
+        }.memoryCache {
+            MemoryCache
+                .Builder()
                 .maxSizeBytes(maxBytes)
                 .build()
-        }
-        .build()
+        }.build()
 }

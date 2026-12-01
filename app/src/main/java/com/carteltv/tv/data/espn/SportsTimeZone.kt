@@ -5,6 +5,8 @@ import com.carteltv.tv.data.preferences.AppPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -50,7 +52,7 @@ object SportsTimeZone {
         Mode.DEVICE -> device
     }
 
-    fun current(): ZoneId = resolve(Mode.of(AppPreferences.sportsZoneMode), AppPreferences.ipZoneId, AppPreferences.sportsZoneManual)
+    fun current(): ZoneId = resolve(Mode.of(AppPreferences.sports.sportsZoneMode), AppPreferences.sports.ipZoneId, AppPreferences.sports.sportsZoneManual)
 
     /** The zone the sports screens are using right now. Compose reads of this recompose when [reload] changes it. */
     var live: ZoneId by mutableStateOf(ZoneId.systemDefault())
@@ -61,11 +63,11 @@ object SportsTimeZone {
 
     /** What Settings shows: the zone and where it came from. */
     fun describe(nowMs: Long = System.currentTimeMillis()): String {
-        val mode = Mode.of(AppPreferences.sportsZoneMode)
+        val mode = Mode.of(AppPreferences.sports.sportsZoneMode)
         val zone = current()
         val source = when {
-            mode == Mode.MANUAL && parseZone(AppPreferences.sportsZoneManual) != null -> "chosen"
-            mode == Mode.AUTO && parseZone(AppPreferences.ipZoneId) != null -> "from your IP"
+            mode == Mode.MANUAL && parseZone(AppPreferences.sports.sportsZoneManual) != null -> "chosen"
+            mode == Mode.AUTO && parseZone(AppPreferences.sports.ipZoneId) != null -> "from your IP"
             else -> "device"
         }
         return "${TimeZoneCatalog.label(zone.id, nowMs)} · $source"
@@ -75,7 +77,7 @@ object SportsTimeZone {
     internal fun parseIpwho(json: String): String? = runCatching {
         val root = HttpSupport.lenientJson.parseToJsonElement(json).jsonObject
         if (root["success"]?.jsonPrimitive?.contentOrNull == "false") return null
-        (root["timezone"] as? kotlinx.serialization.json.JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull
+        (root["timezone"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull
     }.getOrNull()
 
     /** ipapi.co and ipinfo.io: {"timezone":"Australia/Brisbane"} */
@@ -94,20 +96,20 @@ object SportsTimeZone {
      * previous answer in place. Returns the zone id now stored, or null if there never was one.
      */
     suspend fun refreshIfStale(nowMs: Long = System.currentTimeMillis(), force: Boolean = false): String? {
-        if (Mode.of(AppPreferences.sportsZoneMode) != Mode.AUTO && !force) return AppPreferences.ipZoneId.ifBlank { null }
-        if (!force && parseZone(AppPreferences.ipZoneId) != null && nowMs - AppPreferences.ipZoneAtMs < STALE_MS) return AppPreferences.ipZoneId
+        if (Mode.of(AppPreferences.sports.sportsZoneMode) != Mode.AUTO && !force) return AppPreferences.sports.ipZoneId.ifBlank { null }
+        if (!force && parseZone(AppPreferences.sports.ipZoneId) != null && nowMs - AppPreferences.sports.ipZoneAtMs < STALE_MS) return AppPreferences.sports.ipZoneId
         for ((url, parse) in services) {
             val zone = try {
                 parseZone(parse(HttpSupport.get(url)))
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             } ?: continue
-            AppPreferences.ipZoneId = zone.id
-            AppPreferences.ipZoneAtMs = nowMs
+            AppPreferences.sports.ipZoneId = zone.id
+            AppPreferences.sports.ipZoneAtMs = nowMs
             return zone.id
         }
-        return AppPreferences.ipZoneId.ifBlank { null }
+        return AppPreferences.sports.ipZoneId.ifBlank { null }
     }
 }

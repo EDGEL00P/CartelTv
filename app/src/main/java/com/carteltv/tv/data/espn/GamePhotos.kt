@@ -3,6 +3,8 @@ package com.carteltv.tv.data.espn
 import com.carteltv.tv.data.network.HttpSupport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +27,10 @@ object GamePhotos {
 
     /** League path and venue id to the ground's photo; blank where ESPN has none. A ground does not change. */
     private val venues = ConcurrentHashMap<String, String>()
+
+    // One lock per key, so a cold deck asking for twenty games in one league fetches that league's news once.
+    private val teamLocks = ConcurrentHashMap<String, Mutex>()
+    private val venueLocks = ConcurrentHashMap<String, Mutex>()
     private const val TTL_MS = 20 * 60_000L
     private const val ARTICLES = 50
     private const val BASE_URL = "https://site.api.espn.com/apis/site/v2/sports"
@@ -58,16 +64,19 @@ object GamePhotos {
     private suspend fun venue(game: EspnScoreboardClient.Score): String? = withContext(Dispatchers.IO) {
         val key = venueKey(game) ?: return@withContext null
         venues[key]?.let { return@withContext it.ifEmpty { null } }
-        val photo = try {
-            parseVenue(HttpSupport.get("$CORE_URL/$key"))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Not remembered: the next game there asks again.
-            return@withContext null
+        venueLocks.getOrPut(key) { Mutex() }.withLock {
+            venues[key]?.let { return@withLock it.ifEmpty { null } }
+            val photo = try {
+                parseVenue(EspnApi.get("$CORE_URL/$key"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Not remembered: the next game there asks again.
+                return@withLock null
+            }
+            venues[key] = photo.orEmpty()
+            photo
         }
-        venues[key] = photo.orEmpty()
-        photo
     }
 
     /** The ground's lead photograph, as ESPN's venue record gives it. */
@@ -75,18 +84,26 @@ object GamePhotos {
         (HttpSupport.lenientJson.parseToJsonElement(json).jsonObject["images"] as? JsonArray).orEmpty()
             .firstNotNullOfOrNull { (it as? JsonObject)?.get("href")?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun teams(path: String): Map<String, String> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        cache[path]?.takeIf { now - it.atMs < TTL_MS }?.let { return@withContext it.byTeam }
+    private suspend fun teams(path: String): Map<String, String> {
+        freshTeams(path)?.let { return it }
+        return teamLocks.getOrPut(path) { Mutex() }.withLock {
+            freshTeams(path) ?: fetchTeams(path)
+        }
+    }
+
+    private fun freshTeams(path: String): Map<String, String>? =
+        cache[path]?.takeIf { System.currentTimeMillis() - it.atMs < TTL_MS }?.byTeam
+
+    private suspend fun fetchTeams(path: String): Map<String, String> = withContext(Dispatchers.IO) {
         val fresh = try {
-            parse(HttpSupport.get("$BASE_URL/$path/news?limit=$ARTICLES"))
+            parse(EspnApi.get("$BASE_URL/$path/news?limit=$ARTICLES"))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // A failed fetch keeps the last good map: a dropped connection must not strip the pictures already on screen.
             return@withContext cache[path]?.byTeam.orEmpty()
         }
-        cache[path] = Entry(now, fresh)
+        cache[path] = Entry(System.currentTimeMillis(), fresh)
         fresh
     }
 

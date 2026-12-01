@@ -1,9 +1,13 @@
 package com.carteltv.tv.data.trakt
+import com.carteltv.tv.AppScope
 import com.carteltv.tv.core.suspendRunCatching
 
 import com.carteltv.tv.data.preferences.AppPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 
 /** Process-wide Trakt state + in-memory watched caches keyed by lowercase title. */
 object TraktAuth {
@@ -15,15 +19,17 @@ object TraktAuth {
     var userName: String? = null; private set
 
     fun bootstrap() {
-        val cid = AppPreferences.traktClientId
-        val tok = AppPreferences.traktToken
-        client = if (cid.isNotBlank() && tok.isNotBlank()) {
-            TraktClient(cid, tok, "")
-        } else null
+        val tok = AppPreferences.trakt.traktToken
+        client = if (TraktClient.isConfigured && tok.isNotBlank()) TraktClient(tok) else null
     }
 
     private val refreshLock = Mutex()
-    private const val REFRESH_MARGIN_MS = 24 * 60 * 60 * 1000L
+
+    /**
+     * Renew this long before expiry: enough for clock drift and a slow request, and short even against a 24-hour token.
+     * Every call renews an expired token first, so a longer margin buys nothing.
+     */
+    private const val REFRESH_MARGIN_MS = 60 * 60 * 1000L
 
     /** True once Trakt has rejected the refresh token, so the user has to pair again. An offline refresh never sets it. */
     var needsReconnect: Boolean = false; private set
@@ -32,10 +38,10 @@ object TraktAuth {
         expiresAtMs == 0L || nowMs >= expiresAtMs - REFRESH_MARGIN_MS
 
     private fun store(tokens: TraktClient.Tokens) {
-        AppPreferences.traktToken = tokens.access
-        AppPreferences.traktRefresh = tokens.refresh
-        AppPreferences.traktExpiresAtMs = System.currentTimeMillis() + tokens.expiresIn * 1000
-        client = TraktClient(AppPreferences.traktClientId, tokens.access, "")
+        AppPreferences.trakt.traktToken = tokens.access
+        AppPreferences.trakt.traktRefresh = tokens.refresh
+        AppPreferences.trakt.traktExpiresAtMs = System.currentTimeMillis() + tokens.expiresIn * 1000
+        client = TraktClient(tokens.access)
     }
 
     fun completePairing(tokens: TraktClient.Tokens) {
@@ -43,33 +49,43 @@ object TraktAuth {
         needsReconnect = false
     }
 
+    /**
+     * Forgets the account on this device, then ends the grant on Trakt's side. Trakt calls that step optional:
+     * when it cannot be reached, the access token still dies with its 7-day life and nothing here can renew it.
+     */
     fun unpair() {
-        AppPreferences.traktToken = ""
-        AppPreferences.traktRefresh = ""
-        AppPreferences.traktExpiresAtMs = 0L
+        val token = AppPreferences.trakt.traktToken
+        AppPreferences.trakt.traktToken = ""
+        AppPreferences.trakt.traktRefresh = ""
+        AppPreferences.trakt.traktExpiresAtMs = 0L
         needsReconnect = false
         userName = null
+        watchedMovies = emptySet()
+        watchedEpisodes = emptySet()
         client = null
+        if (token.isNotBlank()) AppScope.io.launch { suspendRunCatching { TraktClient().revoke(token) } }
     }
 
     /**
      * Trakt access tokens last 7 days and refresh tokens are single-use, so refreshes run one at a time
-     * and the new pair is stored together. Without the client secret the old tokens are left alone.
+     * and the new pair is stored together.
      */
     suspend fun ensureFresh() {
-        if (AppPreferences.traktToken.isBlank() || AppPreferences.traktRefresh.isBlank() || AppPreferences.traktClientSecret.isBlank()) return
-        if (!needsRefresh(AppPreferences.traktExpiresAtMs, System.currentTimeMillis())) return
+        if (!TraktClient.isConfigured || AppPreferences.trakt.traktToken.isBlank() || AppPreferences.trakt.traktRefresh.isBlank()) return
+        if (!needsRefresh(AppPreferences.trakt.traktExpiresAtMs, System.currentTimeMillis())) return
         refreshLock.withLock {
             // A caller that waited on the lock finds the tokens already renewed.
-            if (!needsRefresh(AppPreferences.traktExpiresAtMs, System.currentTimeMillis())) return
+            if (!needsRefresh(AppPreferences.trakt.traktExpiresAtMs, System.currentTimeMillis())) return
             try {
-                store(TraktClient(AppPreferences.traktClientId, clientSecret = AppPreferences.traktClientSecret).refresh(AppPreferences.traktRefresh))
+                store(TraktClient().refresh(AppPreferences.trakt.traktRefresh))
                 needsReconnect = false
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                // 400 or 401 means the refresh token is dead; offline or a 5xx is retried on the next call.
-                if (e.message?.let { "HTTP 400" in it || "HTTP 401" in it } == true) needsReconnect = true
+            } catch (e: TraktHttpException) {
+                // 400 or 401 means the refresh token is dead; a 5xx is retried on the next call.
+                if (e.code == 400 || e.code == 401) needsReconnect = true
+            } catch (_: Exception) {
+                // Offline or an unreadable reply: the old tokens stay and the next call retries.
             }
         }
     }
@@ -83,17 +99,22 @@ object TraktAuth {
     /** The past week's episodes of the account's shows, today included; empty when Trakt is not linked. */
     suspend fun recentEpisodes(): List<TraktClient.CalendarEpisode> {
         ensureFresh()
-        return client?.myEpisodes(java.time.LocalDate.now().minusDays(6), 7).orEmpty()
+        return client?.myEpisodes(LocalDate.now().minusDays(6), 7).orEmpty()
     }
 
-    suspend fun refreshAccount() {        ensureFresh()
+    /** A failed read keeps what is already cached, so an offline moment never marks everything unwatched. */
+    suspend fun refreshAccount() {
+        ensureFresh()
         val c = client ?: return
-        userName = suspendRunCatching { c.me().username }.getOrNull()
-        watchedMovies = suspendRunCatching { c.watchedMovies() }.getOrDefault(emptyList())
-            .map { it.title.lowercase() }.toSet()
-        watchedEpisodes = suspendRunCatching { c.watchedShows() }.getOrDefault(emptyList())
-            .flatMap { ws -> ws.seasons.flatMap { s -> s.episodes.map { e -> "${ws.title.lowercase()}:${s.number}:${e.number}" } } }
-            .toSet()
+        suspendRunCatching { c.me().username }.onSuccess { userName = it }
+        suspendRunCatching { c.watchedMovies() }.onSuccess { movies ->
+            watchedMovies = movies.map { it.title.lowercase() }.toSet()
+        }
+        suspendRunCatching { c.watchedShows() }.onSuccess { shows ->
+            watchedEpisodes = shows
+                .flatMap { ws -> ws.seasons.flatMap { s -> s.episodes.map { e -> "${ws.title.lowercase()}:${s.number}:${e.number}" } } }
+                .toSet()
+        }
     }
 
     fun isMovieWatched(title: String) = title.lowercase() in watchedMovies

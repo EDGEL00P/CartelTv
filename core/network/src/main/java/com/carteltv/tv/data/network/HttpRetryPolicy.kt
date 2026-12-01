@@ -17,8 +17,7 @@ class HttpFailure(val code: Int, message: String) : IOException(message) {
 }
 
 /**
- * Whether a failed idempotent GET deserves another attempt, and after how long. Pure so it can
- * be unit-tested without a transport.
+ * Whether a failed idempotent GET deserves another attempt, and after how long.
  *
  * An Xtream panel answers 429 for its connection limit and 401/403 for lapsed sessions — none
  * of those clear on a retry, so [HttpFailure] gates them out; only connection failures and 5xx

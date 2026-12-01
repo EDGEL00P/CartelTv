@@ -1,0 +1,22 @@
+Fonts bundled in app/src/main/res/font
+=====================================
+
+All three faces are licensed under the SIL Open Font License 1.1. The licence
+text ships with this app at assets/licenses/OFL-1.1.txt and governs every file
+listed below. Each font's own copyright string is in its name table.
+
+sans_flex.ttf
+    Google Sans Flex — display and text optical masters (CTV Sans on screen).
+    Copyright Google LLC. Source: google/fonts commit
+    5026800714d07231937d92eb4cceabf06e05d74e.
+    Subset to Latin + UI symbols and pinned to upright, unrounded, normal width,
+    and shipped renamed per the upstream TRADEMARKS.md (OFL 1.1 condition 3 —
+    the Reserved Font Name is not used by these modified versions).
+
+sans_code.ttf
+    Google Sans Code — scores and clocks (CTV Mono on screen), the same subset
+    and rename as above. Copyright Google LLC. Same source commit.
+
+atkinson_hyperlegible_next.ttf
+    Atkinson Hyperlegible Next — the accessibility reading face.
+    Copyright Braille Institute of America, Inc.

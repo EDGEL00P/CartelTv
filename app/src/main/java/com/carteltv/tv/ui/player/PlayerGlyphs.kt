@@ -10,7 +10,8 @@ import com.carteltv.tv.ui.theme.PhosphorIcon
 /** Shared player-control icon vocabulary, used by the player bar and YouTube chrome. */
 internal enum class PlayerGlyph {
     PLAY, PAUSE, BACK, FORWARD, SKIP_NEXT, AUDIO, TRACKS, SUBS, SUBS_SIZE, SPEED, ASPECT, VOICE,
-    INFO, SOURCES, MULTI, SEARCH, SCHEDULE, PANEL, SYNC, HOME, PERSON, BOOKMARK, BOOKMARK_ON, HISTORY, SETTINGS, SLEEP, COMMENTS, STATS, PIP, CHAPTERS,
+    INFO, SOURCES, MULTI, SEARCH, SCHEDULE, PANEL, SYNC, HOME, PERSON, BOOKMARK, BOOKMARK_ON, HISTORY, SETTINGS, SLEEP, COMMENTS, LIVE_CHAT, QUEUE, REPEAT, STATS, PIP, CHAPTERS,
+    GAMES, RED_ZONE,
 }
 
 /** A player control's mark: its Phosphor icon, tinted from the theme. */
@@ -48,7 +49,12 @@ private fun deckIcon(g: PlayerGlyph): Int =
         PlayerGlyph.TRACKS -> R.drawable.ph_music_notes
         PlayerGlyph.SUBS_SIZE -> R.drawable.ph_plus
         PlayerGlyph.COMMENTS -> R.drawable.ph_list_bullets
+        PlayerGlyph.LIVE_CHAT -> R.drawable.ph_chat_centered_text
+        PlayerGlyph.QUEUE -> R.drawable.ph_queue
+        PlayerGlyph.REPEAT -> R.drawable.ph_repeat
         PlayerGlyph.STATS -> R.drawable.ph_wifi_high
         PlayerGlyph.PIP -> R.drawable.ph_monitor_play
         PlayerGlyph.CHAPTERS -> R.drawable.ph_film_strip
+        PlayerGlyph.GAMES -> R.drawable.ph_trophy
+        PlayerGlyph.RED_ZONE -> R.drawable.ph_football
     }

@@ -5,7 +5,9 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Process
+import com.carteltv.tv.AppScope
 import com.carteltv.tv.data.cleaner.DeviceCleaner
+import kotlinx.coroutines.launch
 
 /**
  * No-ADB recent-apps foreground tracker.
@@ -37,21 +39,19 @@ object AppLaunchHistory {
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    /** Pure merge & rank helper for unit tests: keeps entries inside TTL and newer than tombstone. */
-    fun mergeAndRank(
+    /** Keeps entries inside the TTL and newer than their tombstone, most recent first. */
+    private fun mergeAndRank(
         observed: Map<String, Long>,
         tombstones: Map<String, Long>,
         nowMs: Long,
-        keepMs: Long = KEEP_MS,
-        limit: Int = MAX_ENTRIES,
-        excluded: Set<String> = SKIP_PACKAGES,
+        limit: Int,
     ): List<String> =
         observed.entries
             .filter { (pkg, ts) ->
                 pkg.isNotBlank() &&
-                    pkg !in excluded &&
+                    pkg !in SKIP_PACKAGES &&
                     !pkg.startsWith("com.google.android.apps.tv.launcher") &&
-                    nowMs - ts <= keepMs &&
+                    nowMs - ts <= KEEP_MS &&
                     ts > (tombstones[pkg] ?: 0L)
             }
             .sortedByDescending { it.value }
@@ -77,9 +77,11 @@ object AppLaunchHistory {
         }
     }
 
+    /** Drops [pkg] from the history and stops it, off the caller's thread; the work outlives the screen that asked. */
     fun closeApp(ctx: Context, pkg: String) {
-        forget(ctx, pkg)
-        DeviceCleaner.stop(ctx, pkg)
+        val app = ctx.applicationContext
+        AppScope.io.launch { forget(app, pkg) }
+        DeviceCleaner.stop(app, pkg)
     }
 
     fun recentPackages(ctx: Context, limit: Int = 12): List<String> {
@@ -105,7 +107,7 @@ object AppLaunchHistory {
         }
         val prefs = sp(ctx)
         val tombstones = seen.keys.associateWith { prefs.getLong("gone:$it", 0L) }
-        return mergeAndRank(seen, tombstones, now, KEEP_MS, limit)
+        return mergeAndRank(seen, tombstones, now, limit)
     }
 
     fun hasUsageAccess(ctx: Context): Boolean = runCatching {

@@ -77,9 +77,9 @@ object ProviderSession {
         u: XtreamClient.UserInfo?,
     ) {
         val p =
-            AppPreferences.providers().firstOrNull { it.host == client.baseUrl && it.user == client.username }
+            AppPreferences.provider.providers().firstOrNull { it.host == client.baseUrl && it.user == client.username }
                 ?: return
-        AppPreferences.setProviderHealth(p.id, healthOf(u))
+        AppPreferences.provider.setProviderHealth(p.id, healthOf(u))
     }
 
     fun healthOf(u: XtreamClient.UserInfo?) =
@@ -94,7 +94,7 @@ object ProviderSession {
 
     /** Points the session at the active provider (or none) without dropping loaded data; used at app start. */
     fun restoreActive() {
-        current = AppPreferences.activeProvider()?.let(::clientFor)
+        current = AppPreferences.provider.activeProvider()?.let(::clientFor)
     }
 
     /**
@@ -104,7 +104,7 @@ object ProviderSession {
     fun reload() {
         restoreActive()
         LiveChannels.invalidate()
-        AppPreferences.epgSyncOkMs = 0L
+        AppPreferences.epg.epgSyncOkMs = 0L
     }
 
     fun restore(

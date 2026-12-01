@@ -2,8 +2,11 @@ package com.carteltv.tv.data.discovery
 
 import androidx.annotation.StringRes
 import com.carteltv.tv.R
+import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.network.HttpSupport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,14 +30,14 @@ object DiscoveryFeeds {
         val id: Int,
         val title: String,
         val poster: String?,
-        val rating: Float?,
+        val rating: Rating?,
         val year: String?,
         val media: String, // "movie" | "tv"
         val backdrop: String? = null,
         val overview: String? = null,
     )
 
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.lenientJson
+    private val json get() = HttpSupport.lenientJson
 
     enum class Feed(
         val path: String,
@@ -73,10 +76,9 @@ object DiscoveryFeeds {
         apiKey: String,
         path: String,
     ): List<Card> {
-        val (url, headers) = tmdbRequest(apiKey, path)
-        val txt =
-            com.carteltv.tv.data.network.HttpSupport
-                .getBlocking(url, headers)
+        val safePath = if ("include_adult" in path) path else path + (if ('?' in path) "&" else "?") + "include_adult=false"
+        val (url, headers) = tmdbRequest(apiKey, safePath)
+        val txt = HttpSupport.getBlocking(url, headers)
         val arr = json.parseToJsonElement(txt).jsonObject["results"]?.jsonArray ?: return emptyList()
         return arr.take(18).mapNotNull { el ->
             val o = el.jsonObject
@@ -89,12 +91,7 @@ object DiscoveryFeeds {
                 poster = text("poster_path"),
                 backdrop = text("backdrop_path"),
                 overview = text("overview"),
-                rating =
-                    o["vote_average"]
-                        ?.jsonPrimitive
-                        ?.content
-                        ?.toFloatOrNull()
-                        ?.takeIf { it > 0 },
+                rating = Rating.parse(o["vote_average"]?.jsonPrimitive?.content),
                 year =
                     ((o["release_date"] ?: o["first_air_date"])?.jsonPrimitive?.content)
                         ?.take(4)
@@ -119,7 +116,7 @@ object DiscoveryFeeds {
                 val primary = async { fetch(apiKey, path) }
                 val secondary: List<Card>? =
                     if (mixTv && feed.tvPath != null) {
-                        runCatching { fetch(apiKey, feed.tvPath) }.getOrDefault(emptyList())
+                        suspendRunCatching { fetch(apiKey, feed.tvPath) }.getOrDefault(emptyList())
                     } else {
                         null
                     }
@@ -144,7 +141,7 @@ object DiscoveryFeeds {
         path: String,
     ): List<Card> =
         withContext(Dispatchers.IO) {
-            runCatching { fetch(apiKey, path) }.getOrDefault(emptyList())
+            suspendRunCatching { fetch(apiKey, path) }.getOrDefault(emptyList())
         }
 
     data class ContentRow(
@@ -162,12 +159,15 @@ object DiscoveryFeeds {
     ): List<ContentRow> =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                CONTENT_FEEDS.mapNotNull { feed ->
-                    val path = if (media == "tv") feed.tvPath ?: return@mapNotNull null else feed.path
-                    val cards = runCatching { row(apiKey, feed, path = path) }.getOrDefault(emptyList())
-                    if (cards.isEmpty()) return@mapNotNull null
-                    ContentRow(feed.label, cards)
-                }
+                CONTENT_FEEDS
+                    .map { feed ->
+                        async {
+                            val path = if (media == "tv") feed.tvPath ?: return@async null else feed.path
+                            val cards = suspendRunCatching { row(apiKey, feed, path = path) }.getOrDefault(emptyList())
+                            if (cards.isEmpty()) null else ContentRow(feed.label, cards)
+                        }
+                    }.awaitAll()
+                    .filterNotNull()
             }
         }
 
@@ -188,29 +188,36 @@ object DiscoveryFeeds {
         val name: String,
     )
 
+    private val genreCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Genre>>>()
+    private const val GENRE_TTL_MS = 6 * 60 * 60_000L
+
     /** TMDB's full genre list for one media kind ("movie"/"tv"); every-genre coverage renders from this, nothing hardcoded. */
     suspend fun genres(
         apiKey: String,
         kind: String,
     ): List<Genre> =
         withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            genreCache[kind]?.takeIf { now - it.first < GENRE_TTL_MS }?.let { return@withContext it.second }
             val (url, headers) = tmdbRequest(apiKey, "genre/$kind/list")
             val txt =
-                runCatching {
-                    com.carteltv.tv.data.network.HttpSupport
-                        .getBlocking(url, headers)
+                suspendRunCatching {
+                    HttpSupport.getBlocking(url, headers)
                 }.getOrNull() ?: return@withContext emptyList()
             val arr =
-                runCatching { json.parseToJsonElement(txt).jsonObject["genres"]?.jsonArray }
+                suspendRunCatching { json.parseToJsonElement(txt).jsonObject["genres"]?.jsonArray }
                     .getOrNull()
                     .orEmpty()
-            arr.mapNotNull { el ->
-                val o = el.jsonObject
-                Genre(
-                    id = o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
-                    name = o["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
-                )
-            }
+            val list =
+                arr.mapNotNull { el ->
+                    val o = el.jsonObject
+                    Genre(
+                        id = o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null,
+                        name = o["name"]?.jsonPrimitive?.content ?: return@mapNotNull null,
+                    )
+                }
+            if (list.isNotEmpty()) genreCache[kind] = System.currentTimeMillis() to list
+            list
         }
 
     /** The chips both Discover and shelf editing offer: a short, popular set, not a taxonomy. */
@@ -238,4 +245,7 @@ object DiscoveryFeeds {
 
     /** backdrop → absolute URL (TMDB 780w: banner-wide without weighing on a TV's decoder) */
     internal fun backdropUrl(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w780$it" }
+
+    /** backdrop → absolute URL at the uploaded size, for a picture that fills the screen and is zoomed into */
+    internal fun fullScreenBackdropUrl(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/original$it" }
 }

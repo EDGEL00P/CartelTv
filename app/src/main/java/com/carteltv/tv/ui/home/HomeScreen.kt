@@ -1,16 +1,12 @@
 @file:OptIn(
-    androidx.compose.foundation.ExperimentalFoundationApi::class,
-    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    ExperimentalFoundationApi::class,
+    ExperimentalComposeUiApi::class,
 )
 
 package com.carteltv.tv.ui.home
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,19 +14,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
@@ -41,6 +39,7 @@ import com.carteltv.tv.data.discovery.DiscoveryFeeds
 import com.carteltv.tv.data.espn.EspnScoreboardClient
 import com.carteltv.tv.data.espn.GameChannelFinder
 import com.carteltv.tv.data.espn.LeagueCatalog
+import com.carteltv.tv.data.espn.ScoreRefreshPolicy
 import com.carteltv.tv.data.espn.ScoreboardRepository
 import com.carteltv.tv.data.events.Holidays
 import com.carteltv.tv.data.preferences.AppPreferences
@@ -55,12 +54,16 @@ import com.carteltv.tv.data.weather.VenueWeather
 import com.carteltv.tv.data.weather.WeatherClient
 import com.carteltv.tv.data.weather.WeatherService
 import com.carteltv.tv.data.weather.WeatherUnits
+import com.carteltv.tv.data.xtream.EpgIndexDatabase
 import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.LiveChannels
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.data.xtream.VodCatalogCache
 import com.carteltv.tv.data.xtream.XtreamClient
-import com.carteltv.tv.data.youtube.YouTubeApiClient
+import com.carteltv.tv.data.youtube.YouTubeCatalog
+import com.carteltv.tv.data.youtube.YouTubeVideo
+import com.carteltv.tv.engine.stability.BackgroundWorkScheduler
+import com.carteltv.tv.engine.stability.SafeMode
 import com.carteltv.tv.engine.stability.NotificationMirror
 import com.carteltv.tv.nav.AppSection
 import com.carteltv.tv.nav.Nav
@@ -68,8 +71,9 @@ import com.carteltv.tv.nav.Route
 import com.carteltv.tv.nav.SectionNav
 import com.carteltv.tv.ui.catalog.CatalogRow
 import com.carteltv.tv.ui.catalog.loadCatalogRows
+import com.carteltv.tv.ui.components.DeckBannerTop
+import com.carteltv.tv.ui.components.DeckButton
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.rememberAppStarted
 import com.carteltv.tv.ui.components.rememberClock
 import com.carteltv.tv.ui.components.trapFocus
@@ -83,21 +87,22 @@ import com.carteltv.tv.ui.nav.HomePinSpec
 import com.carteltv.tv.ui.sports.GameSheet
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.weather.nowcastText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Listings turn over on the half hour; "on now" is re-read this often, so the shelf stays honest without a request storm. */
 private const val GUIDE_SLOT_MS = 10 * 60_000L
-
-private const val HOUR_MS = 3_600_000L
 
 /** "Updated 1:05 PM" in place of the detail line once the reading is old, with the weekday once it is not today's. */
 private fun staleNote(
@@ -106,10 +111,10 @@ private fun staleNote(
     fetchedAtMs: Long,
     offsetSec: Int,
 ): String? {
-    if (!weatherIsStale(nowMs, fetchedAtMs, AppPreferences.weatherRefreshMin)) return null
+    if (!weatherIsStale(nowMs, fetchedAtMs, AppPreferences.weather.weatherRefreshMin)) return null
     val offset = ZoneOffset.ofTotalSeconds(offsetSec)
     val fetched = Instant.ofEpochMilli(fetchedAtMs).atOffset(offset)
-    val time = VenueWeather.localTime(fetchedAtMs, offsetSec, AppPreferences.clock24)
+    val time = VenueWeather.localTime(fetchedAtMs, offsetSec, AppPreferences.general.clock24)
     val sameDay = fetched.toLocalDate() == Instant.ofEpochMilli(nowMs).atOffset(offset).toLocalDate()
     val day = if (sameDay) "" else fetched.format(DateTimeFormatter.ofPattern("EEE ", Locale.getDefault()))
     return ctx.getString(R.string.home_weather_updated, day + time)
@@ -117,7 +122,7 @@ private fun staleNote(
 
 /**
  * Day/night at the forecast's location, from its sunrise/sunset rather than the API's `is_day` snapshot.
- * The snapshot is only refreshed on [AppPreferences.weatherRefreshMin], so the widget's sun/moon glyph would
+ * The snapshot is only refreshed on [com.carteltv.tv.data.preferences.WeatherPreferences.weatherRefreshMin], so the widget's sun/moon glyph would
  * otherwise flip late; the Home clock ticks every 10s and rebuilds the glance with this instead.
  */
 internal fun isDayAt(
@@ -145,9 +150,19 @@ internal fun isDayBetween(
     sunriseIso: String,
     sunsetIso: String,
 ): Boolean? {
-    val rise = runCatching { LocalDateTime.parse(sunriseIso.take(16)) }.getOrNull() ?: return null
-    val set = runCatching { LocalDateTime.parse(sunsetIso.take(16)) }.getOrNull() ?: return null
+    val rise = suspendRunCatching { LocalDateTime.parse(sunriseIso.take(16)) }.getOrNull() ?: return null
+    val set = suspendRunCatching { LocalDateTime.parse(sunsetIso.take(16)) }.getOrNull() ?: return null
     return !localNow.isBefore(rise) && localNow.isBefore(set)
+}
+
+/** [entry] as a shelf card's now line: null when it has no title or has not started yet. */
+private fun nowOn(entry: XtreamClient.EpgEntry): NowOn? {
+    val title = entry.title?.takeIf { it.isNotBlank() } ?: return null
+    val nowS = System.currentTimeMillis() / 1000
+    val from = entry.startTs?.toLongOrNull()
+    val to = entry.stopTs?.toLongOrNull()
+    if (from != null && from > nowS) return null
+    return NowOn(GuideModel.cleanTitle(title), from, to)
 }
 
 @Composable
@@ -155,8 +170,13 @@ fun HomeScreen(
     homeResetTick: Int = 0,
     onPlay: (url: String, title: String, refId: String) -> Unit,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+    // A reduced launch composes none of the feed machinery below, so no provider, EPG or vault read can happen here.
+    if (SafeMode.active) {
+        ReducedHome(homeResetTick)
+        return
+    }
+    val ctx = LocalContext.current
+    val resources = LocalResources.current
     val heroFocus = remember { FocusRequester() }
     val homeScope = rememberCoroutineScope()
     // Back on Home asks for its top; the effect further down carries that out, the same way a Home-key reset does.
@@ -173,22 +193,22 @@ fun HomeScreen(
     var recentsHash by remember { mutableIntStateOf(0) }
     var activeMenu by remember { mutableStateOf<HomeMenuSpec?>(null) }
     var activePin by remember { mutableStateOf<HomePinSpec?>(null) }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer =
-            androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) recentsHash++
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) recentsHash++
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val recentsV2 = remember(recentsHash) { AppPreferences.recentEntries() }
+    val recentsV2 = remember(recentsHash) { AppPreferences.watchHistory.recentEntries() }
     val started = rememberAppStarted()
     // Continue-watching entries the player saved without a poster get real artwork here: a
     // Cinemeta→TMDB lookup per title (GuideMetadata caches and gates), silent on a miss.
     var cwArt by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // Saved titles, plus what Trakt knows: the watchlist and the last week's episodes of the viewer's shows.
-    val saved = remember(recentsHash) { AppPreferences.libraryEntries() }
+    val saved = remember(recentsHash) { AppPreferences.library.entries() }
     var watchlist by remember { mutableStateOf(listOf<TraktClient.WatchlistItem>()) }
     var calendar by remember { mutableStateOf(listOf<TraktClient.CalendarEpisode>()) }
     LaunchedEffect(started, recentsHash) {
@@ -230,30 +250,37 @@ fun HomeScreen(
     // The game whose options sheet OK opened from the hero; the sheet lives at the root beside StreamPickerHost.
     var heroGame by remember { mutableStateOf<Pair<String, EspnScoreboardClient.Score>?>(null) }
     var movieRows by remember { mutableStateOf<List<CatalogRow>>(emptyList()) }
-    var ytTrending by remember { mutableStateOf(listOf<YouTubeApiClient.YouTubeVideo>()) }
+    var ytTrending by remember { mutableStateOf(listOf<YouTubeVideo>()) }
     var recommended by remember { mutableStateOf(listOf<StremioClient.Metum>()) }
     // Until each of these has answered once, an empty Home is still loading rather than empty.
     var catalogSettled by remember { mutableStateOf(false) }
     var librarySettled by remember { mutableStateOf(false) }
     var scoresSettled by remember { mutableStateOf(false) }
     LaunchedEffect(provider) {
-        if (provider == null) movieRows = loadCatalogRows("movie", 1) + loadCatalogRows("series", 1)
+        // Home is one rail per kind among many sources; a kind whose add-ons all failed simply has no rail.
+        if (provider == null) {
+            movieRows =
+                listOf("movie", "series").flatMap { kind ->
+                    suspendRunCatching { loadCatalogRows(resources, kind, 1) }.getOrDefault(emptyList())
+                }
+        }
         catalogSettled = true
     }
     LaunchedEffect(started) {
         if (!started) return@LaunchedEffect
         ytTrending =
             suspendRunCatching {
-                YouTubeApiClient
-                    .homeFeed()
-                    .firstOrNull()
+                YouTubeCatalog
+                    .home()
+                    ?.items
+                    ?.firstOrNull()
                     ?.videos
                     .orEmpty()
             }.getOrDefault(emptyList())
     }
     LaunchedEffect(started) {
         if (!started) return@LaunchedEffect
-        val key = AppPreferences.tmdbKey
+        val key = AppPreferences.debrid.tmdbKey
         recommended =
             if (key.isBlank()) {
                 emptyList()
@@ -267,13 +294,13 @@ fun HomeScreen(
                             poster = DiscoveryFeeds.posterUrl(c.poster),
                             background = null,
                             releaseInfo = c.year,
-                            imdbRating = c.rating?.let { "%.1f".format(it) },
+                            imdbRating = c.rating?.figure,
                         )
                     }
                 }.getOrDefault(emptyList())
             }
     }
-    var place by remember(AppPreferences.weatherLat, AppPreferences.weatherLon) { mutableStateOf(Place.current()) }
+    var place by remember(AppPreferences.weather.weatherLat, AppPreferences.weather.weatherLon) { mutableStateOf(Place.current()) }
     var forecast by remember(place.lat, place.lon) { mutableStateOf<Forecast?>(null) }
     var fallbackWeather by remember(place.lat, place.lon) { mutableStateOf<WeatherClient.Conditions?>(null) }
     LaunchedEffect(place.lat, place.lon, forecast == null, started) {
@@ -283,13 +310,13 @@ fun HomeScreen(
         }
         // Give the richer forecast a head start; only pay for the lightweight fallback when it fails.
         delay(3_000)
-        if (forecast == null) fallbackWeather = WeatherClient.cachedCurrent(place.lat, place.lon)
+        if (forecast == null) fallbackWeather = WeatherService.resolvedFallback(place.lat, place.lon)
     }
     LaunchedEffect(place.lat, place.lon, started) {
         if (!started) return@LaunchedEffect
         while (true) {
-            WeatherService.forecast(place.lat, place.lon)?.let { forecast = it }
-            delay(AppPreferences.weatherRefreshMin * 60_000L)
+            WeatherService.resolved(place.lat, place.lon)?.let { forecast = it }
+            delay(AppPreferences.weather.weatherRefreshMin * 60_000L)
         }
     }
     // Weather follows where the box is: its own Wi-Fi fix, else its IP, unless a city was picked by hand. The
@@ -297,7 +324,7 @@ fun HomeScreen(
     var country by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(started) {
         if (!started) return@LaunchedEffect
-        val auto = AppPreferences.weatherAuto
+        val auto = AppPreferences.weather.weatherAuto
         val here = suspendRunCatching { if (auto) WeatherService.locateAuto(ctx) else WeatherService.locateByIp() }.getOrNull()
         if (auto && here != null && !here.sameSpot(place)) {
             WeatherService.activate(here)
@@ -311,7 +338,7 @@ fun HomeScreen(
         remember(scores, crewTick, minuteMs) {
             bigEvents(
                 scores,
-                AppPreferences.sportsFavoriteLeague,
+                AppPreferences.sports.sportsFavoriteLeague,
                 minuteMs,
                 involvesCrew = { league, game -> KickoffAlertScheduler.involvesCrew(ctx, league, game) },
             )
@@ -322,7 +349,7 @@ fun HomeScreen(
     val holidays = remember(today, country) { Holidays.upcoming(today, Holidays.regionOf(country)) }
     // Re-read on resume (recentsHash bumps), so returning to the launcher is fresh.
     LaunchedEffect(recentsHash) {
-        watchNext = if (AppPreferences.showWatchNext) WatchNextRepository.load(ctx) else emptyList()
+        watchNext = if (AppPreferences.general.showWatchNext) WatchNextRepository.load(ctx) else emptyList()
     }
     // Channels and movies: on resume, then on a slow cadence while the launcher is on screen. A failed read keeps
     // what is already shown.
@@ -334,15 +361,20 @@ fun HomeScreen(
         }
         if (!started) return@LaunchedEffect
         while (true) {
-            suspendRunCatching { LiveChannels.all(c) }.onSuccess { channels = it }
-            suspendRunCatching { VodCatalogCache.all(c) }.onSuccess { movies = it }
+            // Side by side: two separate downloads, and one must not wait out the other. Each list lands as it
+            // arrives; librarySettled waits for both.
+            coroutineScope {
+                launch { suspendRunCatching { LiveChannels.all(c) }.onSuccess { channels = it } }
+                launch { suspendRunCatching { VodCatalogCache.all(c) }.onSuccess { movies = it } }
+            }
             librarySettled = true
             delay(10 * 60_000L)
         }
     }
-    // The names of the provider's film categories; without them Home falls back to a single Movies row.
+    // The names of the provider's film categories; without them Home falls back to a single Movies row. They come
+    // from the shared catalogue copy, so the rows Home already downloads are not asked for a second time.
     LaunchedEffect(provider) {
-        provider?.let { c -> suspendRunCatching { c.movieCategories() }.onSuccess { vodCategories = it } }
+        provider?.let { c -> suspendRunCatching { VodCatalogCache.categories(c) }.onSuccess { vodCategories = it } }
     }
     // The launcher stays composed behind other apps, so polling is tied to the Activity being started.
     LaunchedEffect(started) {
@@ -358,61 +390,69 @@ fun HomeScreen(
                         .toMap()
                 }
             scoresSettled = true
-            maxAge = com.carteltv.tv.data.espn.ScoreRefreshPolicy.SHARE_MS
+            maxAge = ScoreRefreshPolicy.SHARE_MS
             delay(
-                com.carteltv.tv.data.espn.ScoreRefreshPolicy
-                    .nextDelayMs(scores.values.flatten(), System.currentTimeMillis()),
+                ScoreRefreshPolicy.nextDelayMs(scores.values.flatten(), System.currentTimeMillis()),
             )
         }
     }
     // The Live now shelf's channels. PIN-locked groups stay off Home, as they stay out of the guide's lists.
     val ownChannels =
         remember(recentsHash, recentsV2) {
-            AppPreferences.favIds() + recentsV2.map { it.ref }.filter { it.startsWith("live:") }
+            AppPreferences.library.favIds() + recentsV2.map { it.ref }.filter { it.startsWith("live:") }
         }
     val liveChannels =
         remember(channels, recentsHash, recentsV2) {
-            val locked = AppPreferences.channelGroupConfig().locked
+            val locked = AppPreferences.provider.channelGroupConfig().locked
             ownChannelsFirst(
                 channels.filterNot { it.categoryId in locked },
-                favourites = AppPreferences.favIds(),
+                favourites = AppPreferences.library.favIds(),
                 recent = recentsV2.map { it.ref },
                 limit = LIVE_SHELF_CHANNELS,
             ) { "live:${it.streamId}" }
         }
-    // What each of them is airing now.
+    // What each of them is airing now, from the synced guide. The panel is asked only about channels the guide does
+    // not cover, and never while a player is open: Home stays composed behind the player, and a burst of guide calls
+    // to the panel that is serving the stream is what IPTV players are told to avoid during playback.
     var guide by remember { mutableStateOf<Map<Long, NowOn>>(emptyMap()) }
     val guideSlot = now.time / GUIDE_SLOT_MS
     LaunchedEffect(liveChannels, guideSlot) {
         val c = ProviderSession.current ?: return@LaunchedEffect
-        val freshGuide =
-            coroutineScope {
+        val stored =
+            withContext(Dispatchers.IO) {
+                val nowMs = System.currentTimeMillis()
+                val db = EpgIndexDatabase.get(ctx)
                 liveChannels
+                    .mapNotNull { s ->
+                        db
+                            .programsFor(s.streamId, nowMs)
+                            .firstOrNull()
+                            ?.let(::nowOn)
+                            ?.let { s.streamId to it }
+                    }.toMap()
+            }
+        if (ProviderSession.current === c) guide = stored
+        val missing = liveChannels.filter { it.streamId !in stored }
+        if (missing.isEmpty()) return@LaunchedEffect
+        BackgroundWorkScheduler.awaitNoPlayback()
+        val fetched =
+            coroutineScope {
+                missing
                     .map { s ->
                         async {
-                            val e = suspendRunCatching { c.shortEpg(s.streamId, 2).firstOrNull() }.getOrNull()
-                            val title = e?.title?.takeIf { it.isNotBlank() } ?: return@async null
-                            val from = e.startTs?.toLongOrNull()
-                            val to = e.stopTs?.toLongOrNull()
-                            val nowS = System.currentTimeMillis() / 1000
-                            val p =
-                                if (from != null && to != null &&
-                                    to > from
-                                ) {
-                                    ((nowS - from).toFloat() / (to - from)).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                            s.streamId to NowOn(GuideModel.cleanTitle(title), p)
+                            suspendRunCatching { c.shortEpg(s.streamId, 2).firstOrNull() }
+                                .getOrNull()
+                                ?.let(::nowOn)
+                                ?.let { s.streamId to it }
                         }
                     }.awaitAll()
                     .filterNotNull()
                     .toMap()
             }
-        if (ProviderSession.current === c) guide = freshGuide
+        if (ProviderSession.current === c) guide = stored + fetched
     }
 
-    var onboard by remember { mutableStateOf(if (AppPreferences.onboardingDone()) -1 else 0) }
+    var onboard by remember { mutableStateOf(if (AppPreferences.home.onboardingDone()) -1 else 0) }
     val overlayActive = onboard >= 0 || activeMenu != null || activePin != null
     // Back, and the Home key's reset, return to the top of Home: the list home and the hero holding the floor.
     BackHandler(enabled = !overlayActive) { topTick++ }
@@ -424,7 +464,7 @@ fun HomeScreen(
         }
     }
 
-    val apps = InstalledAppsCache.apps
+    val apps = InstalledAppsCache.apps.filter { !it.system }
     val weather =
         remember(place, forecast, fallbackWeather, now) {
             // Weather from the full forecast, or from the lightweight fallback when the forecast failed.
@@ -446,7 +486,7 @@ fun HomeScreen(
                         isDay = isDay,
                         phase = dayPhaseOf(localNow, day?.sunrise, day?.sunset, isDay),
                         place = placeName,
-                        localTime = VenueWeather.localTime(now.time, f.utcOffsetSec, AppPreferences.clock24),
+                        localTime = VenueWeather.localTime(now.time, f.utcOffsetSec, AppPreferences.general.clock24),
                         highC = day?.maxC,
                         lowC = day?.minC,
                         detail =
@@ -461,11 +501,12 @@ fun HomeScreen(
                         isDay = w.isDay,
                         phase = if (w.isDay) DayPhase.DAY else DayPhase.NIGHT,
                         place = placeName,
-                        localTime = VenueWeather.localTime(now.time, w.utcOffsetSec, AppPreferences.clock24),
+                        localTime = VenueWeather.localTime(now.time, w.utcOffsetSec, AppPreferences.general.clock24),
                         highC = w.highC,
                         lowC = w.lowC,
                         detail =
-                            staleNote(ctx, now.time, w.fetchedAtMs, w.utcOffsetSec) ?: resources.getString(R.string.home_humidity, w.humidity),
+                            staleNote(ctx, now.time, w.fetchedAtMs, w.utcOffsetSec)
+                                ?: resources.getString(R.string.home_humidity, w.humidity),
                     )
                 }
             reading
@@ -554,7 +595,7 @@ fun HomeScreen(
                 entryEnabled = !overlayActive,
                 resetTick = homeResetTick + topTick,
                 onGameOptions = { league, game -> heroGame = league to game },
-                onEmpty = { SectionNav.go(AppSection.APPS) },
+                onEmpty = { SectionNav.openAppsMenu() },
             )
         }
         // Follow and alert changes from the sheet land with the next scores poll; nothing on Home needs them sooner.
@@ -563,65 +604,35 @@ fun HomeScreen(
         }
 
         val pulseMs = NotificationMirror.lastPulseMs
+        val noticeWindowMs = 6_000L
         var showNotice by remember(pulseMs) {
-            mutableStateOf(pulseMs > 0 && System.currentTimeMillis() - pulseMs < 5_000L)
+            mutableStateOf(pulseMs > 0 && System.currentTimeMillis() - pulseMs < noticeWindowMs)
         }
+        var drain by remember(pulseMs) { mutableFloatStateOf(1f) }
         LaunchedEffect(pulseMs) {
-            if (pulseMs > 0) {
-                val remaining = 5_000L - (System.currentTimeMillis() - pulseMs)
-                if (remaining > 0) {
-                    showNotice = true
-                    delay(remaining)
-                }
-                showNotice = false
+            if (pulseMs <= 0) return@LaunchedEffect
+            val start = System.currentTimeMillis()
+            showNotice = true
+            while (true) {
+                val elapsed = System.currentTimeMillis() - start
+                if (elapsed >= noticeWindowMs) break
+                drain = 1f - elapsed / noticeWindowMs.toFloat()
+                delay(50)
             }
+            showNotice = false
         }
-        // The notice this pulse raised. It outlives the mirror list, so the banner still has one to fade out on.
-        val notice = remember(pulseMs) { NotificationMirror.items.firstOrNull() }
+        // The notice this pulse raised, tracked live in the mirror so an update to the same notification
+        // lands in the banner while it shows. The snapshot outlives removal, so there is one to fade out on.
+        val pulsed = remember(pulseMs) { NotificationMirror.items.firstOrNull() }
+        val notice = pulsed?.let { p -> NotificationMirror.items.firstOrNull { it.key == p.key } ?: p }
         notice?.let { n ->
-            // Fades and rises together on the house mid curve instead of popping in and out.
-            AnimatedVisibility(
+            NoticeBanner(
+                notice = n,
                 visible = showNotice,
-                enter = fadeIn(ThemeSpec.Motion.tweenMid()) + slideInVertically(ThemeSpec.Motion.tweenMid()) { it / 2 },
-                exit = fadeOut(ThemeSpec.Motion.tweenMid()) + slideOutVertically(ThemeSpec.Motion.tweenMid()) { -it / 2 },
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                    Row(
-                        Modifier
-                            .padding(top = ThemeSpec.Layout.onboardingTopInset)
-                            .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(ThemeSemantics.surfaceModal.copy(alpha = 0.98f), ThemeSemantics.surfaceRaised.scaleAlpha(0.96f)),
-                                ),
-                            ).border(ThemeSpec.Glass.rimWidth, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.corner))
-                            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                n.title.ifBlank { n.pkg },
-                                fontSize = ThemeSpec.Type.meta,
-                                color = ThemeSemantics.textEmphatic,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 520.dp),
-                            )
-                            if (n.text.isNotBlank()) {
-                                Text(
-                                    n.text,
-                                    fontSize = ThemeSpec.Type.label,
-                                    color = ThemeSemantics.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 520.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+                drain = { drain },
+                nowMs = now.time,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
         }
 
         AppOverlayHost(
@@ -634,10 +645,84 @@ fun HomeScreen(
 
         if (onboard >= 0) {
             OnboardingVeil(step = onboard, onNext = { next -> onboard = next }) {
-                AppPreferences.setOnboardingDone()
+                AppPreferences.home.setOnboardingDone()
                 onboard = -1
             }
         }
+    }
+}
+
+/**
+ * Home on a reduced launch: the installed apps, the bar above it and nothing that needs a provider or the vault.
+ * Settings is still one Up away on the bar, as on any Home.
+ */
+@Composable
+private fun ReducedHome(resetTick: Int) {
+    val ctx = LocalContext.current
+    val heroFocus = remember { FocusRequester() }
+    val now = rememberClock()
+    var activeMenu by remember { mutableStateOf<HomeMenuSpec?>(null) }
+    var activePin by remember { mutableStateOf<HomePinSpec?>(null) }
+    val apps = InstalledAppsCache.apps.filter { !it.system }
+    val shelf =
+        remember(apps) {
+            appsShelf(ctx, apps, onAppMenu = { activeMenu = it }, onAppPin = { activePin = it }, onChanged = {})
+        }
+    Box(Modifier.fillMaxSize()) {
+        HomeDeck(
+            shelves = listOfNotNull(shelf),
+            weather = null,
+            holidays = emptyList(),
+            onHolidays = {},
+            zone = ZoneId.systemDefault(),
+            settled = true,
+            nowMs = now.time,
+            heroFocus = heroFocus,
+            entryEnabled = activeMenu == null && activePin == null,
+            resetTick = resetTick,
+            onGameOptions = { _, _ -> },
+            onEmpty = {},
+            reduced = true,
+        )
+        AppOverlayHost(
+            menu = activeMenu,
+            onMenuDismiss = { activeMenu = null },
+            pin = activePin,
+            onPinClose = { activePin = null },
+            onChanged = {},
+        )
+        ReducedModeNotice(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = ThemeSpec.Safe.horizontal, top = DeckBannerTop + ThemeSpec.Space.md),
+        )
+    }
+}
+
+/** Why this Home is bare. Not focusable: the remote never lands on a notice. */
+@Composable
+private fun ReducedModeNotice(modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .widthIn(max = 460.dp)
+            .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+            .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.md),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+    ) {
+        Text(
+            stringResource(R.string.home_reduced_title),
+            fontSize = ThemeSpec.Type.label,
+            fontFamily = ThemeSpec.Font.broadcast,
+            fontWeight = FontWeight.SemiBold,
+            color = ThemeSemantics.accent,
+            maxLines = 1,
+        )
+        Text(
+            stringResource(R.string.home_reduced_notice),
+            fontSize = ThemeSpec.Type.meta,
+            lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.35f),
+            color = ThemeSemantics.textSecondary,
+        )
     }
 }
 
@@ -649,37 +734,24 @@ private fun OnboardingVeil(
 ) {
     val lessons =
         listOf(
-            Triple(
-                "01",
-                stringResource(R.string.home_lesson_options_title),
-                stringResource(R.string.home_lesson_options_body),
-            ),
-            Triple(
-                "02",
-                stringResource(R.string.home_lesson_nav_title),
-                stringResource(R.string.home_lesson_nav_body),
-            ),
-            Triple(
-                "03",
-                stringResource(R.string.home_lesson_settings_title),
-                stringResource(R.string.home_lesson_settings_body),
-            ),
+            stringResource(R.string.home_lesson_options_title) to stringResource(R.string.home_lesson_options_body),
+            stringResource(R.string.home_lesson_nav_title) to stringResource(R.string.home_lesson_nav_body),
+            stringResource(R.string.home_lesson_settings_title) to stringResource(R.string.home_lesson_settings_body),
         )
-    val (glyph, head, body) = lessons[step.coerceIn(0, lessons.lastIndex)]
+    val (head, body) = lessons[step.coerceIn(0, lessons.lastIndex)]
     val ctaReq = remember { FocusRequester() }
     LaunchedEffect(Unit) { suspendRunCatching { ctaReq.awaitFocus() } }
-    androidx.activity.compose.BackHandler(enabled = true) { onFinish() }
+    BackHandler(enabled = true) { onFinish() }
 
     Box(
         Modifier
             .fillMaxSize()
             .trapFocus()
-            .background(ThemeSemantics.scrimModal)
-            .enterScene(),
+            .background(ThemeSemantics.scrimModal),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.width(ThemeSpec.Layout.onboardingWidth).padding(horizontal = ThemeSpec.Space.lg),
+            Modifier.width(ThemeSpec.Layout.pageWidth).padding(horizontal = ThemeSpec.Space.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
@@ -688,30 +760,11 @@ private fun OnboardingVeil(
                         Modifier
                             .width(if (i == step) 34.dp else 18.dp)
                             .height(5.dp)
-                            .background(
-                                if (i ==
-                                    step
-                                ) {
-                                    ThemeSemantics.accent
-                                } else {
-                                    ThemeSemantics.hairline
-                                },
-                                RoundedCornerShape(ThemeSpec.Card.cornerSm),
-                            ),
+                            .background(if (i == step) ThemeSemantics.accent else ThemeSemantics.hairline),
                     )
                 }
             }
-            Spacer(Modifier.height(42.dp))
-            // A deco numeral, not a selection: accent stays for the active step marker above it.
-            Text(
-                glyph,
-                fontSize = ThemeSpec.Type.display,
-                color = ThemeSemantics.textSecondary,
-                fontWeight = FontWeight.Thin,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(ThemeSpec.Space.lg))
+            Spacer(Modifier.height(ThemeSpec.Space.xl * 2))
             Text(
                 head,
                 fontSize = ThemeSpec.Type.display,
@@ -719,38 +772,30 @@ private fun OnboardingVeil(
                 color = ThemeSemantics.textEmphatic,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(ThemeSpec.Space.cozy))
-            Text(body, fontSize = ThemeSpec.Type.body, color = ThemeSemantics.textPrimary, textAlign = TextAlign.Center, lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.body, 1.4f))
-            Spacer(Modifier.height(46.dp))
-            var ctaFocused by remember { mutableStateOf(false) }
-            val isLast = step == lessons.lastIndex
             Text(
-                if (isLast) stringResource(R.string.home_get_started) else stringResource(R.string.home_continue),
-                fontSize = ThemeSpec.Type.meta,
-                fontWeight = FontWeight.Bold,
-                color = if (ctaFocused) ThemeSemantics.textInverse else ThemeSemantics.accent,
-                modifier =
-                    Modifier
-                        .focusRequester(ctaReq)
-                        .focusLift(focusScaleState(ctaFocused, ThemeSpec.Focus.liftCompact))
-                        .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                        .background(if (ctaFocused) ThemeSemantics.accent else Color.Transparent)
-                        .focusRing(ctaFocused, RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                        .onFocusChanged { ctaFocused = it.isFocused }
-                        .clickableNoIndication { if (isLast) onFinish() else onNext(step + 1) }
-                        .padding(horizontal = ThemeSpec.Layout.onboardingButtonPadding, vertical = ThemeSpec.Space.cozy),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                body,
+                fontSize = ThemeSpec.Type.body,
+                color = ThemeSemantics.textPrimary,
+                textAlign = TextAlign.Center,
+                lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.body, 1.4f),
             )
+            Spacer(Modifier.height(ThemeSpec.Space.xl * 2))
+            val isLast = step == lessons.lastIndex
+            DeckButton(
+                stringResource(if (isLast) R.string.home_go_home else R.string.home_continue),
+                primary = true,
+                modifier = Modifier.focusRequester(ctaReq),
+            ) { if (isLast) onFinish() else onNext(step + 1) }
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(
-                stringResource(com.carteltv.tv.R.string.home_continue_skip),
+                stringResource(R.string.home_continue_skip),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

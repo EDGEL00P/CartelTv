@@ -6,7 +6,6 @@ import com.carteltv.tv.engine.stability.SecretVault
 /**
  * EPG guide preferences: sync state, validators, custom XMLTV, catch-up.
  *
- * Extracted from [AppPreferences] — EPG data freshness has its own responsibility.
  * Reads/writes that fall back to the active provider delegate to [ProviderPreferences].
  */
 class EpgPreferences(
@@ -55,9 +54,9 @@ class EpgPreferences(
      */
     private fun vaulted(key: String): String {
         val raw = sp.getString(key, null) ?: return ""
-        val plain = SecretVault.decrypt(raw) ?: return ""
+        val plain = SecretVault.decrypt(raw, key) ?: return ""
         if (plain.isNotBlank() && plain == raw) {
-            val enc = SecretVault.encrypt(plain)
+            val enc = SecretVault.encrypt(plain, key)
             if (enc != null && enc != raw) sp.edit().putString(key, enc).apply()
         }
         return plain
@@ -83,7 +82,7 @@ class EpgPreferences(
             if (p != null) {
                 providerPreferences.upsertProvider(p.copy(extraEpg = clean))
             } else {
-                sp.edit().putString("extra_xmltv_urls", SecretVault.encrypt(clean.joinToString("\n"))).apply()
+                sp.edit().putString("extra_xmltv_urls", SecretVault.encrypt(clean.joinToString("\n"), "extra_xmltv_urls")).apply()
             }
         }
 
@@ -99,20 +98,8 @@ class EpgPreferences(
             if (p != null) {
                 providerPreferences.upsertProvider(p.copy(epgUrl = trimmed))
             } else {
-                sp.edit().putString("custom_xmltv_url", SecretVault.encrypt(trimmed)).apply()
+                sp.edit().putString("custom_xmltv_url", SecretVault.encrypt(trimmed, "custom_xmltv_url")).apply()
             }
         }
 
-    /** Catch-up: keep playing past the programme it was started on. */
-    var catchupKeepPlaying: Boolean
-        get() = sp.getBoolean("catchup_keep_playing", false)
-        set(v) = sp.edit().putBoolean("catchup_keep_playing", v).apply()
-
-    /** Catch-up playlists that ask the `.ts` link format. */
-    fun catchupTsPlaylists(): MutableSet<String> =
-        sp.getStringSet("catchup_ts_playlists", null)?.toMutableSet() ?: mutableSetOf()
-
-    fun setCatchupTsPlaylists(ids: Set<String>) {
-        sp.edit().putStringSet("catchup_ts_playlists", ids).apply()
-    }
 }

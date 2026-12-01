@@ -1,12 +1,14 @@
 package com.carteltv.tv.ui.sports
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,10 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,10 +46,12 @@ import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.espn.LeagueCatalog
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.nav.cardSurface
+import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.floatingPane
 
 @Composable
 internal fun DialogButton(
@@ -57,18 +63,16 @@ internal fun DialogButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
     Row(
         modifier
             .fillMaxWidth()
             .cardSurface(focused)
-            .clickableNoIndication(interaction, onClick)
+            .clickableTv(interaction, onClick = onClick)
             .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            com.carteltv.tv.ui.theme
-                .PhosphorIcon(icon, ThemeSemantics.textEmphatic, 20.dp)
+            PhosphorIcon(icon, ThemeSemantics.textEmphatic, 20.dp)
             Spacer(Modifier.width(ThemeSpec.Space.cozy))
         }
         Text(
@@ -92,6 +96,32 @@ internal fun DialogButton(
                 modifier = Modifier.padding(start = ThemeSpec.Space.cozy).widthIn(max = 220.dp),
             )
         }
+    }
+}
+
+/** Makes one league the board's favourite; the filled bookmark marks the one that is set. */
+@Composable
+private fun FavouriteToggle(
+    on: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .cardSurface(focused)
+            .clickableTv(interaction, onClick = onClick)
+            .semantics { selected = on }
+            .padding(horizontal = ThemeSpec.Space.md),
+        contentAlignment = Alignment.Center,
+    ) {
+        PhosphorIcon(
+            if (on) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
+            ThemeSemantics.textEmphatic,
+            20.dp,
+            label = stringResource(R.string.settings_favourite_league),
+        )
     }
 }
 
@@ -123,8 +153,7 @@ internal fun DialogFrame(
             Modifier
                 .widthIn(max = 680.dp)
                 .heightIn(max = 470.dp)
-                .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                .background(ThemeSemantics.surfaceModal)
+                .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                 .padding(ThemeSpec.Space.lg),
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
         ) {
@@ -175,9 +204,9 @@ fun LeaguePicker(
     onChanged: () -> Unit,
 ) {
     var enabled by remember {
-        mutableStateOf(LeagueCatalog.enabled(AppPreferences.activeLeagues).map { it.first }.toSet())
+        mutableStateOf(LeagueCatalog.enabled(AppPreferences.player.activeLeagues).map { it.first }.toSet())
     }
-    var fav by remember { mutableStateOf(AppPreferences.sportsFavoriteLeague) }
+    var fav by remember { mutableStateOf(AppPreferences.sports.sportsFavoriteLeague) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { suspendRunCatching { first.awaitFocus() } }
     val sports = remember { LeagueCatalog.BY_SPORT }
@@ -187,13 +216,13 @@ fun LeaguePicker(
             .second
             .first()
             .first
-    val fullSpan: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    val fullSpan: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     // The board needs at least one league, so the last one cannot be switched off.
     fun save(next: Set<String>) {
         if (next.isEmpty()) return
         enabled = next
-        AppPreferences.activeLeagues =
+        AppPreferences.player.activeLeagues =
             LeagueCatalog.ALL_LEAGUES
                 .map { it.first }
                 .filter { it in next }
@@ -221,28 +250,40 @@ fun LeaguePicker(
                 }
                 item(key = "all:" + sport.name, contentType = "feed") {
                     val all = on == keys.size
-                    DialogButton(label = stringResource(R.string.sports_all_sport, sport.title), detail = if (all) stringResource(R.string.sports_turn_off) else stringResource(R.string.sports_turn_on)) {
+                    DialogButton(
+                        label = stringResource(R.string.sports_all_sport, sport.title),
+                        detail = if (all) stringResource(R.string.sports_turn_off) else stringResource(R.string.sports_turn_on),
+                    ) {
                         save(if (all) enabled - keys.toSet() else enabled + keys)
                     }
                 }
                 items(leagues, key = { it.first }, contentType = { "feed" }) { (label, _) ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
                         DialogButton(
                             label = LeagueCatalog.displayName(label),
-                            detail = if (label in enabled) stringResource(R.string.sports_on) else stringResource(R.string.sports_off),
+                            detail =
+                                if (label in
+                                    enabled
+                                ) {
+                                    stringResource(R.string.settings_on)
+                                } else {
+                                    stringResource(R.string.settings_off_2)
+                                },
                             modifier = Modifier.weight(1f).let { if (label == firstLeague) it.focusRequester(first) else it },
                         ) {
                             save(if (label in enabled) enabled - label else enabled + label)
                         }
-                        DialogButton(if (fav == label) "★" else "☆", modifier = Modifier.width(72.dp)) {
+                        FavouriteToggle(on = fav == label) {
                             fav = if (fav == label) "" else label
-                            AppPreferences.sportsFavoriteLeague = fav
+                            AppPreferences.sports.sportsFavoriteLeague = fav
                             onChanged()
                         }
                     }
                 }
             }
-            item(key = "regions", span = fullSpan, contentType = "header") { PickerHeader(stringResource(R.string.sports_country_sets), stringResource(R.string.sports_replace_list)) }
+            item(key = "regions", span = fullSpan, contentType = "header") {
+                PickerHeader(stringResource(R.string.sports_country_sets), stringResource(R.string.sports_replace_list))
+            }
             items(LeagueCatalog.REGIONS, key = { "region:" + it.first }, contentType = { "feed" }) { (region, labels) ->
                 DialogButton(label = region, detail = stringResource(R.string.sports_league_count, labels.size)) { save(labels.toSet()) }
             }
@@ -258,7 +299,7 @@ private fun PickerHeader(
 ) {
     Row(Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.sm), verticalAlignment = Alignment.Bottom) {
         Text(
-            title.uppercase(java.util.Locale.ROOT),
+            title,
             fontSize = ThemeSpec.Type.label,
             fontFamily = ThemeSpec.Font.broadcast,
             fontWeight = FontWeight.Bold,

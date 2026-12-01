@@ -1,70 +1,82 @@
 package com.carteltv.tv.ui.search
 
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.discovery.DiscoveryFeeds
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.youtube.YouTubeApiClient
-import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.stremio.AddonLibrary
+import com.carteltv.tv.data.stremio.StremioClient
+import com.carteltv.tv.data.youtube.YouTubeCatalog
+import com.carteltv.tv.data.youtube.YouTubeSearchFilters
+import com.carteltv.tv.data.youtube.YouTubeSearchType
+import com.carteltv.tv.data.youtube.YouTubeVideo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import java.net.URLEncoder
+import java.util.Locale
 
-/**
- * Interface for looking up online results (TMDB / YouTube / Stremio) and returning
- * unified [SearchResult] rows. Callers extend SearchScreen state with [onlineResults] and
- * orchestrate the merge with local catalog hits.
- */
-interface OnlineSearchSource {
-    suspend fun search(query: String): List<SearchResult>
-}
-
-/**
- * Pulls online rows from the three providers. Every source degrades to an empty list when its
- * key is missing, the network is down, or the response cannot be parsed, so callers always get
- * a usable (possibly local-only) result set.
- */
-object DefaultOnlineSearchSource : OnlineSearchSource {
-    override suspend fun search(query: String): List<SearchResult> {
-        val q = query.trim().takeIf { it.length >= 2 } ?: return emptyList()
-        // Bound the whole online pass so a slow source can't hang the UI (design: 1.5s timeout).
-        val results = kotlinx.coroutines.withTimeoutOrNull(1_500L) {
-            coroutineScope {
-                val tmdb = async { suspendRunCatching { TmdbOnline.search(q) }.getOrDefault(emptyList()) }
-                val youtube = async { suspendRunCatching { YouTubeOnline.search(q) }.getOrDefault(emptyList()) }
-                val stremio = async { suspendRunCatching { StremioOnline.search(q) }.getOrDefault(emptyList()) }
-                merge(tmdb.await(), youtube.await(), stremio.await())
-            }
-        }
-        return results ?: emptyList()
+/** What the online sources found; [complete] is false when any of them failed or ran out of time. */
+data class OnlineResults(val rows: List<SearchResult>, val complete: Boolean) {
+    companion object {
+        val NONE = OnlineResults(emptyList(), complete = true)
     }
-
-    /** Merge + de-dupe online rows by normalized title. Exposed for unit testing. */
-    fun merge(vararg lists: List<SearchResult>): List<SearchResult> =
-        lists.flatMap { it }.distinctBy { it.dedupeKey() }
 }
 
-internal object TmdbOnline {
+/** Each request gets this long, so a slow one costs only its own rows. */
+private const val REQUEST_TIMEOUT_MS = 1_500L
+
+/** A request's answer, or null when it failed or ran out of time. */
+private suspend fun <T : Any> answer(request: suspend () -> T): T? =
+    withTimeoutOrNull(REQUEST_TIMEOUT_MS) { suspendRunCatching { request() }.getOrNull() }
+
+/**
+ * Pulls online rows (TMDB / YouTube / Stremio) as unified [SearchResult] rows; SearchScreen merges them with
+ * local catalog hits. A source without its key has nothing to add; one that cannot be asked leaves the answer
+ * incomplete, which the page says.
+ */
+object OnlineSearchSource {
+    suspend fun search(query: String): OnlineResults {
+        val q = query.trim()
+        if (q.length < 2) return OnlineResults.NONE
+        val answers =
+            coroutineScope {
+                val tmdb = async { answer { TmdbOnline.search(q) } }
+                val youtube = async { answer { YouTubeOnline.search(q) } }
+                val stremio = async { StremioOnline.search(q) }
+                listOf(tmdb.await(), youtube.await()) + stremio.await()
+            }
+        return OnlineResults(
+            rows = answers.flatMap { it.orEmpty() }.distinctBy { it.dedupeKey() },
+            complete = answers.none { it == null },
+        )
+    }
+}
+
+private object TmdbOnline {
     /** Search TMDB titles (movies and shows) for a text query; returns a list of [SearchResult] or empty. */
     suspend fun search(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
-        val key = AppPreferences.tmdbKey.trim()
+        val key = AppPreferences.debrid.tmdbKey.trim()
         if (key.isBlank()) return@withContext emptyList()
         // search/multi is the text endpoint; find/ expects an external id (tt…), not free text.
         val (url, headers) = DiscoveryFeeds.tmdbRequest(key, "search/multi")
         val joiner = if ('?' in url) '&' else '?'
-        val language = java.util.Locale.getDefault().toLanguageTag()
-        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val language = Locale.getDefault().toLanguageTag()
+        val encoded = URLEncoder.encode(query, "UTF-8")
         val body = HttpSupport.get("$url${joiner}include_adult=false&language=$language&query=$encoded", headers)
         parseSearch(body)
     }
 
     /** Parse a TMDB search/multi payload; people and rows without an id are left out. */
-    internal fun parseSearch(body: String): List<SearchResult> {
-        val root = runCatching { HttpSupport.lenientJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+    private fun parseSearch(body: String): List<SearchResult> {
+        val root = HttpSupport.lenientJson.parseToJsonElement(body).jsonObject
         val out = mutableListOf<SearchResult>()
         fun text(obj: JsonObject, key: String): String? = (obj[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
         fun poster(obj: JsonObject): String? = text(obj, "poster_path")?.let { "https://image.tmdb.org/t/p/w342$it" }
@@ -78,9 +90,9 @@ internal object TmdbOnline {
             val year = (if (type == "tv") text(hit, "first_air_date") else text(hit, "release_date"))?.take(4) ?: ""
             out += SearchResult(
                 id = id, title = name,
-                subtitle = year.takeIf { it.isNotBlank() }?.let { " ($it)" },
-                kind = if (type == "tv") "SERIES" else "MOVIE", thumbnailUrl = poster(hit),
-                source = "tmdb", displayName = name, url = "tmdb:$type:$id",
+                subtitle = year.takeIf { it.isNotBlank() },
+                thumbnailUrl = poster(hit),
+                source = "tmdb", url = "tmdb:$type:$id",
             )
         }
         return out
@@ -90,17 +102,16 @@ internal object TmdbOnline {
 private object YouTubeOnline {
     /** Search YouTube for a query and return [SearchResult] rows. */
     suspend fun search(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
-        val key = AppPreferences.youtubeKey.trim()
+        val key = AppPreferences.debrid.youtubeKey.trim()
         if (key.isBlank()) return@withContext emptyList()
-        YouTubeApiClient.search(query).map { v ->
+        val page = YouTubeCatalog.search(query, YouTubeSearchFilters(type = YouTubeSearchType.VIDEOS))
+        checkNotNull(page) { "YouTube search failed" }.items.filterIsInstance<YouTubeVideo>().map { v ->
             SearchResult(
                 id = v.videoId,
                 title = v.title,
                 subtitle = null,
-                kind = "YOUTUBE",
                 thumbnailUrl = v.thumb,
                 source = "youtube",
-                displayName = v.title,
                 url = v.videoId,
             )
         }
@@ -108,30 +119,34 @@ private object YouTubeOnline {
 }
 
 private object StremioOnline {
-    /** Browse Stremio addons for a query and return [SearchResult] rows. */
-    suspend fun search(query: String): List<SearchResult> = withContext(Dispatchers.IO) {
-        val addons = com.carteltv.tv.data.stremio.StremioAddons.refresh()
-        val out = mutableListOf<SearchResult>()
-        for (loaded in addons) {
-            for (cat in loaded.manifest.catalogs) {
-                val supportsSearch = cat.extra.any { it.name == "search" }
-                if (!supportsSearch) continue
-                val type = cat.type.takeIf { it.isNotBlank() } ?: "movie"
-                val metas = suspendRunCatching { loaded.client.catalog(type, cat.id, search = query) }.getOrDefault(emptyList())
-                for (m in metas) {
-                    out += SearchResult(
-                        id = m.id,
-                        title = m.name,
-                        subtitle = m.releaseInfo,
-                        kind = type.uppercase(),
-                        thumbnailUrl = m.poster,
-                        source = "stremio",
-                        displayName = "${m.name} · ${loaded.manifest.name}",
-                        url = "stremio:${type}:${m.id}",
-                    )
-                }
-            }
+    /** Asks every searchable add-on catalog at once; one answer for each, null where it could not be asked. */
+    suspend fun search(query: String): List<List<SearchResult>?> {
+        val addons = answer { withContext(Dispatchers.IO) { AddonLibrary.refresh() } } ?: return listOf(null)
+        return coroutineScope {
+            addons
+                .flatMap { loaded -> loaded.manifest.catalogs.filter { it.isSearchable }.map { loaded to it } }
+                .map { (loaded, cat) -> async { answer { hits(loaded, cat, query) } } }
+                .awaitAll()
         }
-        out
+    }
+
+    private suspend fun hits(
+        loaded: AddonLibrary.Loaded,
+        cat: StremioClient.Manifest.CatalogDecl,
+        query: String,
+    ): List<SearchResult> {
+        val catalogType = cat.type.takeIf { it.isNotBlank() } ?: "movie"
+        return loaded.client.catalog(catalogType, cat.id, search = query).map { m ->
+            // An anime catalog holds movies and series; each hit opens as its own type.
+            val type = m.type?.takeIf { it.isNotBlank() } ?: catalogType
+            SearchResult(
+                id = m.id,
+                title = m.name,
+                subtitle = m.releaseInfo,
+                thumbnailUrl = m.poster,
+                source = "stremio",
+                url = "stremio:${type}:${m.id}",
+            )
+        }
     }
 }

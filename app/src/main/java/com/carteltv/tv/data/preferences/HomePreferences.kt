@@ -4,8 +4,6 @@ import android.content.SharedPreferences
 
 /**
  * Home screen preferences: row order and visibility, hidden apps, launch counts, section visits, onboarding.
- *
- * Extracted from [AppPreferences] — home UI state has its own responsibility.
  */
 class HomePreferences(private val sp: SharedPreferences) {
 

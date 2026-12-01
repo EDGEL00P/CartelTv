@@ -1,6 +1,5 @@
 package com.carteltv.tv.data.youtube
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -68,11 +67,7 @@ object YouTubeChapters {
 
     private fun text(e: JsonElement?): String? {
         val o = e as? JsonObject ?: return (e as? JsonPrimitive)?.content
-        (o["simpleText"] as? JsonPrimitive)?.content?.let { return it }
-        return o.arr("runs")?.joinToString("") { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.content.orEmpty() }
+        o.str("simpleText")?.let { return it }
+        return o.arr("runs")?.joinToString("") { it.str("text").orEmpty() }
     }
-
-    private fun JsonObject.obj(k: String) = get(k) as? JsonObject
-    private fun JsonObject.arr(k: String) = get(k) as? JsonArray
-    private fun JsonObject.str(k: String) = (get(k) as? JsonPrimitive)?.content
 }

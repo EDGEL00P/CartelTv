@@ -1,6 +1,9 @@
 package com.carteltv.tv.data.espn
 
 import com.carteltv.tv.data.network.HttpSupport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -38,22 +41,38 @@ object TennisScoreboardClient {
 
     private val cache = ConcurrentHashMap<String, Entry>()
 
+    // One lock per tour, so two surfaces opening at once ask ESPN for a draw once.
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
     suspend fun cached(
         label: String,
         path: String,
         maxAgeMs: Long = TTL_MS,
     ): List<Match> {
-        val now = System.currentTimeMillis()
-        cache[path]?.let { if (now - it.atMs < maxAgeMs) return it.matches }
+        fresh(path, maxAgeMs)?.let { return it }
+        return locks.getOrPut(path) { Mutex() }.withLock {
+            fresh(path, maxAgeMs) ?: fetch(label, path)
+        }
+    }
+
+    private fun fresh(
+        path: String,
+        maxAgeMs: Long,
+    ): List<Match>? = cache[path]?.takeIf { System.currentTimeMillis() - it.atMs < maxAgeMs }?.matches
+
+    private suspend fun fetch(
+        label: String,
+        path: String,
+    ): List<Match> {
         val matches =
             try {
-                parse(label, HttpSupport.get("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard"))
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                parse(label, EspnApi.get("https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard"))
+            } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 cache[path]?.matches ?: emptyList()
             }
-        cache[path] = Entry(now, matches)
+        cache[path] = Entry(System.currentTimeMillis(), matches)
         return matches
     }
 

@@ -1,8 +1,11 @@
 package com.carteltv.tv.ui.player
+import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -10,7 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,7 +23,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -30,28 +31,39 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.carteltv.tv.R
+import com.carteltv.tv.alert.KickoffAlertScheduler
 import com.carteltv.tv.core.suspendRunCatching
-import com.carteltv.tv.ui.catalog.RatingBadge
+import com.carteltv.tv.data.discovery.Classifications
+import com.carteltv.tv.data.stremio.OnlineTitleInfo
+import com.carteltv.tv.data.stremio.OnlineTitleInfoLoader
+import com.carteltv.tv.engine.chapters.ChapterSkip
+import com.carteltv.tv.ui.components.StreamBadgeRow
+import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.live.NameLogo
 import com.carteltv.tv.ui.live.hhmm
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.focusElevation
 import com.carteltv.tv.ui.theme.focusLift
 import com.carteltv.tv.ui.theme.focusScaleState
-import com.carteltv.tv.ui.theme.focusSheen
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -59,15 +71,31 @@ import kotlin.math.roundToInt
 private const val SCRUB_STEP_MS = 10_000L
 
 /** The transport keys and the play button; every key keeps this footprint whether or not it has focus. */
-private val KeySize = 44.dp
+private val KeySize = ThemeSpec.Layout.control
 private val PlaySize = 56.dp
+private val PlayGlyphSize = 26.dp
+private val ControlRowHeight = 40.dp
+private val ControlGlyphSize = 18.dp
+private val TrackGlyphSize = 22.dp
+private val TrackBadgeOffset = 22.dp
+private val InfoTileWidth = 280.dp
+private val InfoTileHeight = 72.dp
+private val ChannelLogoSize = 72.dp
+private val ScrubRowHeight = 52.dp
+private val ScrubTrackFocused = 8.dp
+private val ScrubTrackIdle = 4.dp
+private val ScrubNeedleFocused = 26.dp
+private val ScrubNeedleIdle = 14.dp
+private val ChapterStripHeight = 26.dp
+private val ChapterMarkerFocused = 4.dp
+private val ChapterMarkerIdle = 3.dp
 
 /**
  * The deck: an editorial title block, a full-width timeline and a transport row, eased in from the
  * picture on a scrim rather than boxed in a card. The scrubber is its own focus target; while it has
  * focus left/right scrub and OK toggles playback. The settings tiles open a second, taller state.
  */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 internal fun PlayerControlBar(
     player: ExoPlayer,
@@ -84,13 +112,13 @@ internal fun PlayerControlBar(
     onCycleSubScale: () -> Unit,
     onPlayNext: (() -> Unit)?,
     onOpenSidePanel: (() -> Unit)? = null,
-    onOpenSchedule: (() -> Unit)? = null,
+    onOpenGuide: (() -> Unit)? = null,
     onSourceSwitch: (() -> Unit)? = null,
     onMultiview: (() -> Unit)? = null,
     onOpenPictureInPicture: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
-    onToggleComments: (() -> Unit)? = null,
-    commentsActive: Boolean = false,
+    hostPanels: List<PlayerHostPanel> = emptyList(),
+    loop: PlayerSwitch? = null,
     onLastChannel: (() -> Unit)? = null,
     onResetHide: () -> Unit,
     refocus: Int,
@@ -109,10 +137,10 @@ internal fun PlayerControlBar(
     sleepMinutes: Int? = null,
     onCycleSleep: () -> Unit = {},
     /** File chapters: breaks in the scrubber, and with two or more, the chapter row. */
-    chapters: List<com.carteltv.tv.engine.chapters.ChapterSkip.Chapter> = emptyList(),
+    chapters: List<ChapterSkip.Chapter> = emptyList(),
     /** The expanded deck shows the chapter row in place of the settings tiles. */
     chapterRow: Boolean = false,
-    chapterFrame: (suspend (Long) -> android.graphics.Bitmap?)? = null,
+    chapterFrame: (suspend (Long) -> Bitmap?)? = null,
     onChapters: () -> Unit = {},
 ) {
     val orderedChapters = remember(chapters) { chapters.sortedBy { it.startMs } }
@@ -137,9 +165,9 @@ internal fun PlayerControlBar(
     }
     LaunchedEffect(player) {
         while (true) {
-            position = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
-            duration = runCatching { player.duration }.getOrDefault(0L).coerceAtLeast(0L)
-            buffered = runCatching { player.bufferedPosition }.getOrDefault(0L).coerceAtLeast(0L)
+            position = suspendRunCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+            duration = suspendRunCatching { player.duration }.getOrDefault(0L).coerceAtLeast(0L)
+            buffered = suspendRunCatching { player.bufferedPosition }.getOrDefault(0L).coerceAtLeast(0L)
             nowMs = System.currentTimeMillis()
             delay(500)
         }
@@ -151,26 +179,24 @@ internal fun PlayerControlBar(
     ) {
         // The settings tiles take the room the strip has.
         if (!expanded && (meta.nextEpisodeLabel.isNotBlank() || meta.nextTitle.isNotBlank())) {
-            val nextOnline by produceState<com.carteltv.tv.data.stremio.OnlineTitleInfo?>(null, meta.nextRefId) {
+            val nextOnline by produceState<OnlineTitleInfo?>(null, meta.nextRefId) {
                 value =
                     if (meta.nextRefId.isBlank()) {
                         null
                     } else {
                         suspendRunCatching {
-                            com.carteltv.tv.data.stremio.OnlineTitleInfoLoader
-                                .load(meta.nextRefId)
+                            OnlineTitleInfoLoader.load(meta.nextRefId)
                         }.getOrNull()
                     }
             }
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val resources = androidx.compose.ui.platform.LocalResources.current
+            val ctx = LocalContext.current
+            val resources = LocalResources.current
             val alertTitle = "${meta.channelName} · ${meta.nextTitle}"
             var alerted by remember(
                 alertTitle,
             ) {
                 mutableStateOf(
-                    com.carteltv.tv.alert.KickoffAlertScheduler
-                        .hasAlert(ctx, "guide", alertTitle),
+                    KickoffAlertScheduler.hasAlert(ctx, "guide", alertTitle),
                 )
             }
             val canRemind =
@@ -182,12 +208,11 @@ internal fun PlayerControlBar(
                         null
                     } else {
                         {
-                            val scheduler = com.carteltv.tv.alert.KickoffAlertScheduler
+                            val scheduler = KickoffAlertScheduler
                             if (alerted) {
                                 scheduler.cancelAlert(ctx, "guide", alertTitle)
                                 alerted = false
-                                com.carteltv.tv.ui.components.TransientStatus
-                                    .show(resources.getString(R.string.player_reminder_cancelled))
+                                TransientStatus.show(resources.getString(R.string.player_reminder_cancelled))
                             } else if (scheduler.armAlert(
                                     ctx,
                                     "guide",
@@ -199,12 +224,11 @@ internal fun PlayerControlBar(
                                 )
                             ) {
                                 alerted = true
-                                com.carteltv.tv.ui.components.TransientStatus.show(
-                                    resources.getString(R.string.player_reminder_set_for, com.carteltv.tv.ui.live.hhmm(meta.nextStartMs)),
+                                TransientStatus.show(
+                                    resources.getString(R.string.player_reminder_set_for, hhmm(meta.nextStartMs)),
                                 )
                             } else {
-                                com.carteltv.tv.ui.components.TransientStatus
-                                    .show(resources.getString(R.string.player_too_close_to_the_start_to))
+                                TransientStatus.show(resources.getString(R.string.player_too_close_to_the_start_to))
                             }
                         }
                     },
@@ -212,7 +236,6 @@ internal fun PlayerControlBar(
                 title = meta.nextEpisodeLabel.ifBlank { meta.nextTitle },
                 startMs = meta.nextStartMs,
                 durationMs = null,
-                onPlayNext = onPlayNext,
                 onResetHide = onResetHide,
             )
         }
@@ -229,8 +252,9 @@ internal fun PlayerControlBar(
                 ),
         ) {
             if (meta.isLive) {
-                // The settings tiles take the room the synopsis has.
-                Box(Modifier.deckRise(0)) { PlayerLiveHeading(meta, nowMs, descriptionLines = if (expanded) 0 else 2) }
+                // The settings tiles take the room the synopsis has. One line over the picture: two ran a paragraph of
+                // programme blurb across live video, and the full text is in the info pane.
+                Box(Modifier.deckRise(0)) { PlayerLiveHeading(meta, nowMs, descriptionLines = if (expanded) 0 else 1) }
             } else {
                 Box(Modifier.deckRise(0)) { PlayerVodHeading(meta, position, duration, currentSpeed, compact = expanded) }
                 if (duration > 0L) {
@@ -283,14 +307,16 @@ internal fun PlayerControlBar(
                     onCycleVolume()
                     onResetHide()
                 },
-                onToggleComments =
-                    onToggleComments?.let { toggle ->
-                        {
-                            toggle()
-                            onResetHide()
-                        }
+                hostPanels =
+                    hostPanels.map { panel ->
+                        panel.copy(
+                            onToggle = {
+                                panel.onToggle()
+                                onResetHide()
+                            },
+                        )
                     },
-                commentsActive = commentsActive,
+                onOpenGuide = onOpenGuide,
             )
 
             if (chaptersOpen) {
@@ -317,7 +343,7 @@ internal fun PlayerControlBar(
                         onToggleNightMode = onToggleNightMode,
                         onCycleSubScale = onCycleSubScale,
                         onOpenSidePanel = onOpenSidePanel,
-                        onOpenSchedule = onOpenSchedule,
+                        onOpenGuide = onOpenGuide,
                         onSourceSwitch = onSourceSwitch,
                         onMultiview = onMultiview,
                         onOpenPictureInPicture = onOpenPictureInPicture,
@@ -330,6 +356,15 @@ internal fun PlayerControlBar(
                         sleepMinutes = sleepMinutes,
                         onCycleSleep = onCycleSleep,
                         onInfo = onInfo,
+                        loop =
+                            loop?.let { switch ->
+                                switch.copy(
+                                    onToggle = {
+                                        switch.onToggle()
+                                        onResetHide()
+                                    },
+                                )
+                            },
                         isLive = meta.isLive,
                     )
                 }
@@ -338,7 +373,7 @@ internal fun PlayerControlBar(
     }
 }
 
-/** A small tracked capital line above a title: the series, the channel, the section. */
+/** A small line above a title: the series, the channel, the section. */
 @Composable
 internal fun PlayerEyebrow(
     text: String,
@@ -346,10 +381,9 @@ internal fun PlayerEyebrow(
     color: Color = PlayerChrome.inkMuted,
 ) {
     Text(
-        text.uppercase(),
+        text,
         fontSize = ThemeSpec.Type.micro,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = ThemeSpec.Type.trackCaps,
         color = color,
         style = PlayerTabular,
         maxLines = 1,
@@ -372,6 +406,36 @@ private fun DeckTitle(text: String) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+/** The title's age rating in a hairline box: its code, then the board that gave it. */
+@Composable
+private fun RatingBadge(cert: Classifications.Rating) {
+    val shape = ThemeSpec.Card.tagShape
+    Row(
+        Modifier
+            .border(ThemeSpec.Focus.idleWidth, PlayerChrome.inkMuted, shape)
+            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+    ) {
+        Text(
+            cert.code,
+            fontSize = ThemeSpec.Type.label,
+            fontWeight = FontWeight.Bold,
+            color = PlayerChrome.ink,
+            style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
+            maxLines = 1,
+        )
+        Text(
+            cert.board,
+            fontSize = ThemeSpec.Type.label,
+            color = PlayerChrome.inkMuted,
+            style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /**
@@ -398,7 +462,7 @@ internal fun PlayerVodHeading(
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.BottomStart,
                     onError = { logoFailed = true },
-                    modifier = Modifier.width(280.dp).height(72.dp),
+                    modifier = Modifier.width(InfoTileWidth).height(InfoTileHeight),
                 )
             } else {
                 DeckTitle(name)
@@ -410,12 +474,13 @@ internal fun PlayerVodHeading(
                         meta.facts,
                         fontSize = ThemeSpec.Type.label,
                         color = PlayerChrome.inkMuted,
-                        style = TextStyle(shadow = PlayerChrome.textLift),
+                        style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            if (!compact && meta.badges.isNotEmpty()) StreamBadgeRow(meta.badges)
         }
         if (duration > 0L) {
             val leftMs = ((duration - position) / currentSpeed.coerceAtLeast(0.25f)).toLong()
@@ -457,7 +522,7 @@ internal fun PlayerLiveHeading(
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xl),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
-            NameLogo(channel, 72.dp, meta.logoUrl)
+            NameLogo(channel, DpSize(ChannelLogoSize, ChannelLogoSize), meta.logoUrl)
             if (meta.channelNumber > 0) {
                 Text(
                     meta.channelNumber.toString(),
@@ -488,6 +553,9 @@ internal fun PlayerLiveHeading(
  * time above it; left/right move by ten seconds and OK toggles playback. A held key reports [onScrubbing]
  * so the player can follow the run of seeks.
  */
+/** A held scrub key reaches the player at most this often; the release commits the rest. */
+private const val SCRUB_SEEK_GAP_MS = 300L
+
 @Composable
 internal fun PlayerScrubber(
     position: Long,
@@ -500,13 +568,12 @@ internal fun PlayerScrubber(
     /** Previews and screenshots render the focus look without a real focus owner. */
     focusedOverride: Boolean? = null,
 ) {
-    val timelineCtx = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+    val resources = LocalResources.current
     val interaction = remember { MutableInteractionSource() }
     val focusState by interaction.collectIsFocusedAsState()
     val focused = focusedOverride ?: focusState
-    val trackHeight by animateDpAsState(if (focused) 8.dp else 4.dp, label = "scrubTrack")
-    val needleHeight by animateDpAsState(if (focused) 26.dp else 14.dp, label = "scrubNeedle")
+    val trackHeight by animateDpAsState(if (focused) ScrubTrackFocused else ScrubTrackIdle, label = "scrubTrack")
+    val needleHeight by animateDpAsState(if (focused) ScrubNeedleFocused else ScrubNeedleIdle, label = "scrubNeedle")
 
     // A run of presses adds up from the point the scrubber was focused at, so held right is not stuck
     // re-seeking the same second while the player clock catches up.
@@ -518,9 +585,18 @@ internal fun PlayerScrubber(
     val scrubbing by rememberUpdatedState(onScrubbing)
     DisposableEffect(focused) { onDispose { scrubbing(false) } }
 
+    // A held key repeats faster than a decoder can follow: the target moves on every press, the seek lands at most
+    // once per [SCRUB_SEEK_GAP_MS], and the release lands on the target the run ended on.
+    var lastSent by remember { mutableLongStateOf(-1L) }
+    var sentAt by remember { mutableLongStateOf(0L) }
+
     fun step(direction: Int) {
         if (duration <= 0L) return
         target = (target + direction * SCRUB_STEP_MS).coerceIn(0L, duration)
+        val now = SystemClock.elapsedRealtime()
+        if (now - sentAt < SCRUB_SEEK_GAP_MS) return
+        sentAt = now
+        lastSent = target
         onSeek(target)
     }
 
@@ -535,7 +611,7 @@ internal fun PlayerScrubber(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(ScrubRowHeight)
                 .onKeyEvent { ev ->
                     val direction =
                         when (ev.key) {
@@ -544,6 +620,11 @@ internal fun PlayerScrubber(
                             else -> 0
                         }
                     if (ev.type == KeyEventType.KeyUp && direction != 0) {
+                        // The last presses of the run may not have reached the player yet.
+                        if (target != lastSent) {
+                            lastSent = target
+                            onSeek(target)
+                        }
                         onScrubbing(false)
                         return@onKeyEvent true
                     }
@@ -563,8 +644,10 @@ internal fun PlayerScrubber(
                             false
                         }
                     }
-                }.semantics { contentDescription = resources.getString(R.string.player_timeline_of, deckClock(position), deckClock(duration)) }
-                .clickableNoIndication(interaction) { onTogglePlay() },
+                }.semantics {
+                    contentDescription =
+                        resources.getString(R.string.player_timeline_of, deckClock(position), deckClock(duration))
+                }.clickableTv(interaction) { onTogglePlay() },
         ) {
             if (focused) {
                 Text(
@@ -578,17 +661,16 @@ internal fun PlayerScrubber(
                         Modifier
                             .align(Alignment.TopStart)
                             .atFraction(headFrac)
-                            .playerHalo(true, CircleShape)
-                            .clip(CircleShape)
+                            .clip(ThemeSpec.Card.tagShape)
                             .background(PlayerChrome.focusFill)
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.xs),
                 )
             }
-            Canvas(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(26.dp)) {
+            Canvas(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(ChapterStripHeight)) {
                 val w = size.width
                 val cy = size.height / 2f
                 val h = trackHeight.toPx()
-                val gap = 4.dp.toPx()
+                val gap = ThemeSpec.Space.sm.toPx()
                 val bounds = listOf(0f) + cuts + listOf(1f)
                 for (i in 0 until bounds.size - 1) {
                     val start = bounds[i] * w + if (i > 0) gap / 2f else 0f
@@ -600,22 +682,15 @@ internal fun PlayerScrubber(
                         color: Color,
                     ) {
                         val e = until.coerceIn(start, end)
-                        if (e > start) drawRoundRect(color, Offset(start, cy - h / 2f), Size(e - start, h), CornerRadius(h / 2f))
+                        if (e > start) drawRect(color, Offset(start, cy - h / 2f), Size(e - start, h))
                     }
                     run(end, PlayerChrome.track)
                     run(bufferedFrac * w, PlayerChrome.buffered)
                     run(playedFrac * w, light())
                 }
-                val nw = (if (focused) 4.dp else 3.dp).toPx()
+                val nw = (if (focused) ChapterMarkerFocused else ChapterMarkerIdle).toPx()
                 val nh = needleHeight.toPx()
                 val x = (headFrac * w).coerceIn(nw / 2f, w - nw / 2f)
-                if (focused) {
-                    drawCircle(
-                        Brush.radialGradient(listOf(light().copy(alpha = 0.5f), Color.Transparent), Offset(x, cy), 22.dp.toPx()),
-                        22.dp.toPx(),
-                        Offset(x, cy),
-                    )
-                }
                 drawRoundRect(PlayerChrome.ink, Offset(x - nw / 2f, cy - nh / 2f), Size(nw, nh), CornerRadius(nw / 2f))
             }
         }
@@ -623,7 +698,12 @@ internal fun PlayerScrubber(
             Text(deckClock(position), fontSize = ThemeSpec.Type.label, color = PlayerChrome.inkMuted, style = PlayerTabular, maxLines = 1)
             Spacer(Modifier.weight(1f))
             if (focused) {
-                Text(stringResource(R.string.player_seek_ok_play_pause), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, maxLines = 1)
+                Text(
+                    stringResource(R.string.player_seek_ok_play_pause),
+                    fontSize = ThemeSpec.Type.micro,
+                    color = PlayerChrome.inkDim,
+                    maxLines = 1,
+                )
                 Spacer(Modifier.weight(1f))
             }
             Text(deckClock(duration), fontSize = ThemeSpec.Type.label, color = PlayerChrome.inkMuted, style = PlayerTabular, maxLines = 1)
@@ -666,8 +746,9 @@ internal fun PlayerTransport(
     /** Shield-style remotes have no volume keys; this visible key is the reachable volume control. */
     volume: Float,
     onCycleVolume: () -> Unit,
-    onToggleComments: (() -> Unit)?,
-    commentsActive: Boolean,
+    hostPanels: List<PlayerHostPanel>,
+    /** Live: opens the TV guide; null where the channel has none. */
+    onOpenGuide: (() -> Unit)? = null,
 ) {
     // One light travels the play cluster, so moving between keys reads as motion, not a blink.
     val glide = remember { FocusGlide() }
@@ -700,20 +781,80 @@ internal fun PlayerTransport(
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             if (isLive) {
+                onOpenGuide?.let { Pill(PlayerGlyph.SCHEDULE, stringResource(R.string.nav_guide), onClick = it) }
                 onLastChannel?.let { Pill(PlayerGlyph.HISTORY, stringResource(R.string.player_last_channel), onClick = it) }
             } else {
-                onChapters?.let { Pill(PlayerGlyph.CHAPTERS, stringResource(R.string.player_chapters), active = chaptersOpen, onClick = it) }
+                onChapters?.let {
+                    Pill(
+                        PlayerGlyph.CHAPTERS,
+                        stringResource(R.string.player_chapters),
+                        active = chaptersOpen,
+                        onClick = it,
+                    )
+                }
                 Pill(PlayerGlyph.SUBS, stringResource(R.string.player_subtitles)) { onShowTracks(TrackType.SUBTITLE) }
                 Pill(PlayerGlyph.TRACKS, stringResource(R.string.player_audio)) { onShowTracks(TrackType.AUDIO) }
             }
-            Pill(PlayerGlyph.AUDIO, stringResource(R.string.player_volume, (volume * 100).roundToInt()), active = volume <= 0f, onClick = onCycleVolume)
-            onToggleComments?.let { Pill(PlayerGlyph.COMMENTS, stringResource(R.string.player_comments), active = commentsActive, onClick = it) }
+            Pill(
+                PlayerGlyph.AUDIO,
+                stringResource(R.string.player_volume, (volume * 100).roundToInt()),
+                active = volume <= 0f,
+                onClick = onCycleVolume,
+            )
+            hostPanels.forEach { panel ->
+                when (panel.kind) {
+                    PlayerHostPanelKind.COMMENTS -> {
+                        Pill(
+                            PlayerGlyph.COMMENTS,
+                            stringResource(R.string.player_comments),
+                            panel.open,
+                            panel.onToggle,
+                        )
+                    }
+
+                    PlayerHostPanelKind.LIVE_CHAT -> {
+                        Pill(
+                            PlayerGlyph.LIVE_CHAT,
+                            stringResource(R.string.player_live_chat),
+                            panel.open,
+                            panel.onToggle,
+                        )
+                    }
+
+                    PlayerHostPanelKind.QUEUE -> {
+                        Pill(
+                            PlayerGlyph.QUEUE,
+                            stringResource(R.string.player_up_next),
+                            panel.open,
+                            panel.onToggle,
+                        )
+                    }
+
+                    PlayerHostPanelKind.GAMES -> {
+                        Pill(
+                            PlayerGlyph.GAMES,
+                            stringResource(R.string.player_games_on_now),
+                            panel.open,
+                            panel.onToggle,
+                        )
+                    }
+
+                    PlayerHostPanelKind.RED_ZONE -> {
+                        Pill(
+                            PlayerGlyph.RED_ZONE,
+                            stringResource(R.string.player_red_zone),
+                            panel.open,
+                            panel.onToggle,
+                        )
+                    }
+                }
+            }
             Pill(PlayerGlyph.SETTINGS, stringResource(R.string.nav_settings), active = settingsOpen, onClick = onSettings)
         }
     }
 }
 
-/** The transport's one large target: play/pause, a soft well at rest and the lit capsule on focus. */
+/** The transport's one large target: play/pause, clear at rest like the other keys and lit on focus. */
 @Composable
 private fun PlayerPrimaryButton(
     playing: Boolean,
@@ -728,15 +869,6 @@ private fun PlayerPrimaryButton(
     val focused = focusedOverride ?: focusState
     val pressed by interaction.collectIsPressedAsState()
     val selfLit = focused && glide == null
-    val well by animateColorAsState(
-        when {
-            selfLit -> PlayerChrome.focusFill
-            focused -> Color.Transparent
-            else -> PlayerChrome.wellStrong
-        },
-        ThemeSpec.Motion.tweenMid(),
-        label = "playWell",
-    )
     val ink by animateColorAsState(
         if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink,
         ThemeSpec.Motion.tweenMid(),
@@ -748,21 +880,19 @@ private fun PlayerPrimaryButton(
             .size(PlaySize)
             .glideTarget(glide, focused)
             .focusLift(focusScaleState(selfLit, ThemeSpec.Focus.liftIcon, pressed))
-            .playerHalo(selfLit, CircleShape)
-            .clip(CircleShape)
-            .background(well)
+            .playerKey(selfLit, active = false, PlayerKeyShape)
             .semantics { contentDescription = playDesc }
-            .clickableNoIndication(interaction) { onClick() },
+            .clickableTv(interaction) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        PlayerGlyphIcon(if (playing) PlayerGlyph.PAUSE else PlayerGlyph.PLAY, ink, 26.dp)
+        PlayerGlyphIcon(if (playing) PlayerGlyph.PAUSE else PlayerGlyph.PLAY, ink, PlayGlyphSize)
     }
 }
 
 /**
- * A transport key. At rest it is a bare glyph; focus lights it into a capsule with a halo and floats its
- * label beneath, outside its footprint, so the row never reflows. [alwaysLabel] makes it a labelled pill
- * instead, for places with room to name every action.
+ * A transport key. At rest it is a bare glyph; focus lights it with the focus shadow and floats its label beneath,
+ * outside its footprint, so the row never reflows. [alwaysLabel] makes it a labelled key instead, for places with
+ * room to name every action.
  */
 @Composable
 internal fun PlayerBarIconButton(
@@ -789,17 +919,16 @@ internal fun PlayerBarIconButton(
     if (alwaysLabel) {
         Row(
             modifier
-                .height(40.dp)
+                .height(ControlRowHeight)
                 .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-                .playerWell(focused, CircleShape)
-                .then(if (active && !focused) Modifier.background(PlayerChrome.wellStrong) else Modifier)
+                .playerKey(focused, active, PlayerKeyShape)
                 .semantics { contentDescription = label }
-                .clickableNoIndication(interaction) { onClick() }
+                .clickableTv(interaction) { onClick() }
                 .padding(horizontal = ThemeSpec.Space.lg),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy),
         ) {
-            PlayerGlyphIcon(glyph, content, 18.dp)
+            PlayerGlyphIcon(glyph, content, ControlGlyphSize)
             Text(label, fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.SemiBold, color = content, maxLines = 1)
         }
         return
@@ -810,27 +939,26 @@ internal fun PlayerBarIconButton(
             Modifier
                 .matchParentSize()
                 .focusLift(focusScaleState(selfLit, ThemeSpec.Focus.liftIcon, pressed))
-                .playerKey(selfLit, active && !focused, CircleShape)
+                .playerKey(selfLit, active && !focused, PlayerKeyShape)
                 .semantics { contentDescription = label }
-                .clickableNoIndication(interaction) { onClick() },
+                .clickableTv(interaction) { onClick() },
             contentAlignment = Alignment.Center,
         ) {
-            PlayerGlyphIcon(glyph, content, 22.dp)
+            PlayerGlyphIcon(glyph, content, TrackGlyphSize)
         }
         if (focused) {
             Text(
                 label,
                 fontSize = ThemeSpec.Type.micro,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = ThemeSpec.Type.trackCaps,
                 color = PlayerChrome.ink,
-                style = TextStyle(shadow = PlayerChrome.textLift),
+                style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
                 maxLines = 1,
                 modifier =
                     Modifier
                         .align(Alignment.BottomCenter)
                         .wrapContentWidth(unbounded = true)
-                        .offset(y = 22.dp),
+                        .offset(y = TrackBadgeOffset),
             )
         }
     }
@@ -844,7 +972,7 @@ private data class QuickControl(
     val onClick: () -> Unit,
 )
 
-/** The control centre: one soft card per setting, its current value under its name. */
+/** The control centre: one tile per setting, its current value under its name. */
 @Composable
 internal fun PlayerSettingsTiles(
     onShowTracks: (TrackType) -> Unit,
@@ -855,7 +983,7 @@ internal fun PlayerSettingsTiles(
     onToggleNightMode: () -> Unit,
     onCycleSubScale: () -> Unit,
     onOpenSidePanel: (() -> Unit)?,
-    onOpenSchedule: (() -> Unit)?,
+    onOpenGuide: (() -> Unit)?,
     onSourceSwitch: (() -> Unit)?,
     onMultiview: (() -> Unit)?,
     onOpenPictureInPicture: (() -> Unit)?,
@@ -868,14 +996,15 @@ internal fun PlayerSettingsTiles(
     sleepMinutes: Int?,
     onCycleSleep: () -> Unit,
     onInfo: () -> Unit,
+    loop: PlayerSwitch?,
     isLive: Boolean,
 ) {
     val controls =
         buildList {
-            // Live: the channel list and guide lead. Its transport has no audio or subtitle pills, so they sit here.
+            // Live: the channel list leads; the guide has its own key on the transport. That transport has no audio or
+            // subtitle pills, so they sit here.
             if (isLive) {
                 onOpenSidePanel?.let { add(QuickControl(PlayerGlyph.PANEL, stringResource(R.string.player_channels), "", it)) }
-                onOpenSchedule?.let { add(QuickControl(PlayerGlyph.SCHEDULE, stringResource(R.string.player_schedule), "", it)) }
                 add(QuickControl(PlayerGlyph.TRACKS, stringResource(R.string.player_audio), "") { onShowTracks(TrackType.AUDIO) })
                 add(QuickControl(PlayerGlyph.SUBS, stringResource(R.string.player_subtitles), "") { onShowTracks(TrackType.SUBTITLE) })
             }
@@ -883,8 +1012,19 @@ internal fun PlayerSettingsTiles(
             if (!isLive) {
                 val speed = "%.2f".format(currentSpeed).trimEnd('0').trimEnd('.') + "×"
                 add(QuickControl(PlayerGlyph.SPEED, stringResource(R.string.player_speed), speed, onCycleSpeed))
+                loop?.let {
+                    val state = stringResource(if (it.on) R.string.settings_on else R.string.settings_off_2)
+                    add(QuickControl(PlayerGlyph.REPEAT, stringResource(R.string.player_loop), state, it.onToggle))
+                }
             }
-            add(QuickControl(PlayerGlyph.VOICE, stringResource(R.string.player_dialogue), stringResource(DialogueBoost.levelName(boostLevel)), onCycleBoost))
+            add(
+                QuickControl(
+                    PlayerGlyph.VOICE,
+                    stringResource(R.string.player_dialogue),
+                    stringResource(DialogueBoost.levelName(boostLevel)),
+                    onCycleBoost,
+                ),
+            )
             val night = stringResource(if (nightMode) R.string.settings_on else R.string.settings_off_2)
             add(QuickControl(PlayerGlyph.AUDIO, stringResource(R.string.player_night_mode), night, onToggleNightMode))
             add(QuickControl(PlayerGlyph.SUBS_SIZE, stringResource(R.string.player_subs_size), "$subScale%", onCycleSubScale))
@@ -910,7 +1050,12 @@ internal fun PlayerSettingsTiles(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PlayerEyebrow(stringResource(R.string.nav_settings), color = PlayerChrome.inkDim)
             Spacer(Modifier.weight(1f))
-            Text(stringResource(R.string.player_ok_changes_back_closes), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, maxLines = 1)
+            Text(
+                stringResource(R.string.player_ok_changes_back_closes),
+                fontSize = ThemeSpec.Type.micro,
+                color = PlayerChrome.inkDim,
+                maxLines = 1,
+            )
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -919,7 +1064,7 @@ internal fun PlayerSettingsTiles(
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
             userScrollEnabled = false,
         ) {
-            items(controls) { control -> QuickControlTile(control, tileHeight) }
+            items(controls, contentType = { it.glyph.name }) { control -> QuickControlTile(control, tileHeight) }
         }
     }
 }
@@ -927,36 +1072,26 @@ internal fun PlayerSettingsTiles(
 @Composable
 private fun QuickControlTile(
     control: QuickControl,
-    height: androidx.compose.ui.unit.Dp,
+    height: Dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.corner + 4.dp)
+    val shape = RoundedCornerShape(ThemeSpec.Card.corner)
     val content = if (focused) PlayerChrome.onFocusFill else PlayerChrome.ink
     Row(
         Modifier
             .fillMaxWidth()
             .height(height)
             .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-            .playerWell(focused, shape)
-            .focusSheen(focused)
+            .playerKey(focused, active = false, shape)
             .semantics { contentDescription = listOf(control.title, control.value).filter { it.isNotBlank() }.joinToString(", ") }
-            .clickableNoIndication(interaction) { control.onClick() }
-            .padding(horizontal = ThemeSpec.Space.md),
+            .clickableTv(interaction) { control.onClick() }
+            .padding(horizontal = ThemeSpec.Space.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
     ) {
-        Box(
-            Modifier
-                .size(
-                    36.dp,
-                ).clip(CircleShape)
-                .background(if (focused) PlayerChrome.onFocusFill.copy(alpha = 0.08f) else PlayerChrome.well),
-            contentAlignment = Alignment.Center,
-        ) {
-            PlayerGlyphIcon(control.glyph, content, 18.dp)
-        }
+        PlayerGlyphIcon(control.glyph, content, TrackGlyphSize)
         Column(Modifier.weight(1f)) {
             Text(
                 control.title,

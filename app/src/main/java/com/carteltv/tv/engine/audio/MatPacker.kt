@@ -20,6 +20,7 @@
 package com.carteltv.tv.engine.audio
 
 import java.util.ArrayDeque
+import java.util.Arrays
 
 /**
  * Packs raw TrueHD access units into 61440-byte MAT frames suitable for wrapping in
@@ -179,7 +180,7 @@ class MatPacker {
 
     private fun writeHeader() {
         // buffer is already MAT_BUFFER_SIZE and zeroed on (re)alloc; reset contents.
-        java.util.Arrays.fill(buffer, 0.toByte())
+        Arrays.fill(buffer, 0.toByte())
 
         // reserve space for the IEC header, then the MAT start code
         val size = BURST_HEADER_SIZE + MAT_START_CODE.size

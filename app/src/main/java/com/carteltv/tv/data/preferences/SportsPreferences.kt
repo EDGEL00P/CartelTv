@@ -2,37 +2,12 @@ package com.carteltv.tv.data.preferences
 
 import android.content.SharedPreferences
 
+private const val MAX_SCORE_DELAY_SEC = 300
+
 /**
  * Sports preferences: card size, layout, odds, zones, alerts, league picks.
- *
- * Extracted from [AppPreferences] — sports UI state has its own responsibility.
  */
 class SportsPreferences(private val sp: SharedPreferences) {
-
-    /** Sports game card size: "large" | "medium" | "small". */
-    var sportsCardSize: String
-        get() = sp.getString("sports_card_size", "large")?.takeIf { it in listOf("large", "medium", "small") } ?: "large"
-        set(v) = sp.edit().putString("sports_card_size", v).apply()
-
-    /** Sports games layout: "cards" | "guide". */
-    var sportsLayout: String
-        get() = sp.getString("sports_layout", "cards")?.takeIf { it in listOf("cards", "guide") } ?: "cards"
-        set(v) = sp.edit().putString("sports_layout", v).apply()
-
-    /** Show betting odds on Sports game cards. */
-    var sportsShowOdds: Boolean
-        get() = sp.getBoolean("sports_show_odds", false)
-        set(v) = sp.edit().putBoolean("sports_show_odds", v).apply()
-
-    /** Hide red zone on sports cards. */
-    var sportsHideRedZone: Boolean
-        get() = sp.getBoolean("sports_hide_red_zone", false)
-        set(v) = sp.edit().putBoolean("sports_hide_red_zone", v).apply()
-
-    /** Sports league rail shows league names (expanded). */
-    var sportsRailExpanded: Boolean
-        get() = sp.getBoolean("sports_rail_expanded", false)
-        set(v) = sp.edit().putBoolean("sports_rail_expanded", v).apply()
 
     /** Auto-play reminded game on its channel when it starts. */
     var sportsAutoPlay: Boolean
@@ -79,10 +54,15 @@ class SportsPreferences(private val sp: SharedPreferences) {
         get() = sp.getBoolean("sports_prefer_quality", true)
         set(v) = sp.edit().putBoolean("sports_prefer_quality", v).apply()
 
-    /** Goal alert delay in seconds (0 = none; useful for HLS lag). */
-    var goalAlertDelay: Int
-        get() = sp.getInt("goal_alert_delay", 0).coerceIn(0, 120)
-        set(v) = sp.edit().putInt("goal_alert_delay", v.coerceIn(0, 120)).apply()
+    /** The score of the game on screen, over live TV. */
+    var sportsScoreBar: Boolean
+        get() = sp.getBoolean("sports_score_bar", true)
+        set(v) = sp.edit().putBoolean("sports_score_bar", v).apply()
+
+    /** How far behind live the app shows scores and sends score alerts, in seconds, to match a lagging stream. 0 is off. */
+    var scoreDelaySec: Int
+        get() = sp.getInt("score_delay", 0).coerceIn(0, MAX_SCORE_DELAY_SEC)
+        set(v) = sp.edit().putInt("score_delay", v.coerceIn(0, MAX_SCORE_DELAY_SEC)).apply()
 
     /** User's game/team → channel picks as JSON. */
     var sportsChannelPicks: String

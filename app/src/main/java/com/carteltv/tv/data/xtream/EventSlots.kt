@@ -1,5 +1,6 @@
 package com.carteltv.tv.data.xtream
 
+import com.carteltv.tv.data.espn.EspnDateMapper
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -13,10 +14,22 @@ import java.time.format.DateTimeFormatter
 object EventSlots {
     private val TIMED = Regex("""\[\s*([^\[\]]*?)\s*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\)\s*]\s*$""")
     private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-    private val ZONE: ZoneId = com.carteltv.tv.data.espn.EspnDateMapper.EASTERN
+    private val ZONE: ZoneId = EspnDateMapper.EASTERN
 
     /** The names carry no end time, so a slot is assumed to run this long. */
     const val DEFAULT_MS = 3 * 60 * 60_000L
+
+    /**
+     * How long past that assumption a slot still counts as on: extra innings, overtime, a rain delay and a
+     * shootout all run past three hours, and the slot must not vanish from the schedule mid-game.
+     */
+    const val OVERRUN_MS = 90 * 60_000L
+
+    /** Whether an event that started at [startMs] may still be on air at [nowMs]. */
+    fun onAir(
+        startMs: Long,
+        nowMs: Long,
+    ): Boolean = nowMs < startMs + DEFAULT_MS + OVERRUN_MS
 
     data class Event(val title: String, val startMs: Long)
 
@@ -31,7 +44,7 @@ object EventSlots {
 
     /** Slot channels whose event has not finished (by the assumed length), soonest start first: the live events schedule. */
     fun schedule(streams: List<XtreamClient.LiveStream>, nowMs: Long): List<XtreamClient.LiveStream> =
-        streams.mapNotNull { s -> parse(s.name)?.takeIf { it.startMs + DEFAULT_MS > nowMs }?.let { s to it.startMs } }
+        streams.mapNotNull { s -> parse(s.name)?.takeIf { onAir(it.startMs, nowMs) }?.let { s to it.startMs } }
             .sortedBy { it.second }
             .map { it.first }
 

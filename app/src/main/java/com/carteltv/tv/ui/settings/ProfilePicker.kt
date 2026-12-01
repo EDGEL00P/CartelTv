@@ -1,4 +1,5 @@
 package com.carteltv.tv.ui.settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,18 +15,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.preferences.Profile
 import com.carteltv.tv.data.preferences.Profiles
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.theme.ThemeSemantics
@@ -57,7 +60,7 @@ private fun Modifier.faceSurface(
 ): Modifier =
     this
         .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-        .glassSurface(focused, FaceTileShape, idle = if (active) ThemeSemantics.accent else Color.Transparent)
+        .focusSurface(focused, FaceTileShape, idle = if (active) ThemeSemantics.accent else Color.Transparent)
 
 @Composable
 fun ProfilePickerOverlay(onClose: (() -> Unit)? = null) {
@@ -65,12 +68,10 @@ fun ProfilePickerOverlay(onClose: (() -> Unit)? = null) {
     LaunchedEffect(Unit) { suspendRunCatching { firstRef.awaitFocus() } }
     Box(
         // The dialog fill, not the veil: Home's big title text would otherwise read through the faces.
-        // A soft vertical lift from the modal tone to the raised tone gives the sheet depth without
-        // turning translucent enough to let that title bleed through.
         Modifier
             .fillMaxSize()
             .trapFocus()
-            .background(Brush.verticalGradient(listOf(ThemeSemantics.surfaceModal, ThemeSemantics.surfaceRaised))),
+            .background(ThemeSemantics.surfaceModal),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -78,77 +79,56 @@ fun ProfilePickerOverlay(onClose: (() -> Unit)? = null) {
             Spacer(Modifier.height(ThemeSpec.Space.xl))
             Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.lg)) {
                 Profiles.state.value.forEachIndexed { i, p ->
-                    FaceTile(p, if (i == 0) firstRef else null, i)
+                    FaceTile(p, if (i == 0) firstRef else null)
                 }
                 if (Profiles.state.value.size < 6) {
-                    AddFaceTile(Profiles.state.value.size)
+                    AddFaceTile()
                 }
             }
             if (onClose != null) {
                 Spacer(Modifier.height(ThemeSpec.Space.xl))
                 // A hint, not a control: never a D-pad stop, so Back stays the only way to stay put.
                 Text(
-                    stringResource(R.string.settings_press_back_to_stay_on, Profiles.active()?.name ?: stringResource(R.string.settings_the_current_profile)),
+                    stringResource(
+                        R.string.settings_press_back_to_stay_on,
+                        Profiles.active()?.name ?: stringResource(R.string.settings_the_current_profile),
+                    ),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textSecondary,
                 )
             }
         }
     }
-    androidx.activity.compose.BackHandler { onClose?.invoke() }
+    BackHandler { onClose?.invoke() }
 }
 
 /** Centered lockup: an accent glyph tile over an eyebrow and the "Who's watching" title. */
 @Composable
 private fun ProfilePickerHeader() {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                .background(ThemeSemantics.accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            PhosphorIcon(com.carteltv.tv.R.drawable.ph_users, ThemeSemantics.textInverse, 26.dp)
-        }
-        Spacer(Modifier.height(ThemeSpec.Space.md))
         Text(
-            stringResource(R.string.settings_your_profiles),
-            fontSize = ThemeSpec.Type.label,
-            fontFamily = ThemeSpec.Font.broadcast,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = ThemeSpec.Type.trackCaps,
-            color = ThemeSemantics.accent,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(ThemeSpec.Space.xs))
-        Text(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.profile_whos_watching),
+            stringResource(R.string.profile_whos_watching),
             fontSize = ThemeSpec.Type.titleL,
             fontWeight = FontWeight.Bold,
             color = ThemeSemantics.textEmphatic,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         Text(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.profile_switch_hint),
+            stringResource(R.string.profile_switch_hint),
             fontSize = ThemeSpec.Type.label,
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
 private fun FaceTile(
-    p: com.carteltv.tv.data.preferences.Profile,
+    p: Profile,
     ref: FocusRequester?,
-    index: Int,
 ) {
     val active = p.id == Profiles.activeId
     val interaction = remember { MutableInteractionSource() }
@@ -159,9 +139,8 @@ private fun FaceTile(
         modifier =
             Modifier
                 .then(if (ref != null) Modifier.focusRequester(ref) else Modifier)
-                .enterScene(delayMs = ThemeSpec.Motion.STAGGER * (index + 1))
                 .faceSurface(f, pressed, active)
-                .clickableNoIndication(interaction) {
+                .clickableTv(interaction) {
                     if (p.pinSha.isBlank()) {
                         Profiles.switch(p.id)
                         Profiles.pickerShown = false
@@ -176,13 +155,12 @@ private fun FaceTile(
             Modifier
                 .size(FACE_SIZE)
                 .clip(CircleShape)
-                .background(
-                    if (active) {
-                        Brush.radialGradient(listOf(ThemeSemantics.accent.copy(alpha = 0.30f), ThemeSemantics.accent.copy(alpha = 0.12f)))
-                    } else {
-                        Brush.radialGradient(listOf(ThemeSemantics.surfaceRaised, ThemeSemantics.surfaceRest))
-                    },
-                ).border(if (active) 2.dp else 1.dp, if (active) ThemeSemantics.accent else ThemeSemantics.hairline, CircleShape),
+                .background(ThemeSemantics.surfaceRaised)
+                .border(
+                    if (active) ThemeSpec.Focus.ringWidth else ThemeSpec.Focus.idleWidth,
+                    if (active) ThemeSemantics.accent else ThemeSemantics.hairline,
+                    CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -205,7 +183,7 @@ private fun FaceTile(
             color = ThemeSemantics.textEmphatic,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             when {
@@ -216,7 +194,7 @@ private fun FaceTile(
             fontSize = ThemeSpec.Type.label,
             color = if (active) ThemeSemantics.accent else ThemeSemantics.textSecondary,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 
@@ -250,9 +228,8 @@ fun PendingFaceGate() {
 }
 
 @Composable
-private fun AddFaceTile(index: Int) {
-    val addCtx = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+private fun AddFaceTile() {
+    val resources = LocalResources.current
     val interaction = remember { MutableInteractionSource() }
     val f by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
@@ -260,15 +237,14 @@ private fun AddFaceTile(index: Int) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier =
             Modifier
-                .enterScene(delayMs = ThemeSpec.Motion.STAGGER * (index + 1))
                 .faceSurface(f, pressed)
-                .clickableNoIndication(interaction) {
+                .clickableTv(interaction) {
                     val n = Profiles.state.value.size + 1
                     Profiles.add(resources.getString(R.string.settings_profile, n), Profiles.FACES[n % Profiles.FACES.size], kids = false)
                 }.padding(ThemeSpec.Space.md),
     ) {
         Box(
-            Modifier.size(FACE_SIZE).clip(CircleShape).border(1.dp, ThemeSemantics.hairline, CircleShape),
+            Modifier.size(FACE_SIZE).clip(CircleShape).border(ThemeSpec.Focus.idleWidth, ThemeSemantics.hairline, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -276,17 +252,16 @@ private fun AddFaceTile(index: Int) {
                 fontSize = ThemeSpec.Type.display,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         Text(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.profile_new),
+            stringResource(R.string.profile_new),
             fontSize = ThemeSpec.Type.meta,
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -300,12 +275,19 @@ fun KidsVeil(
 ) {
     val (head, body) =
         when (block) {
-            Profiles.Block.Bedtime -> stringResource(R.string.settings_bedtime) to stringResource(R.string.settings_its_past_bedtime_tv_access_is)
-            Profiles.Block.Limit -> stringResource(R.string.settings_time_is_up) to stringResource(R.string.settings_the_daily_screen_time_limit_has)
+            Profiles.Block.Bedtime -> {
+                stringResource(R.string.settings_bedtime) to
+                    stringResource(R.string.settings_its_past_bedtime_tv_access_is)
+            }
+
+            Profiles.Block.Limit -> {
+                stringResource(R.string.settings_time_is_up) to
+                    stringResource(R.string.settings_the_daily_screen_time_limit_has)
+            }
         }
-    androidx.activity.compose.BackHandler { }
+    BackHandler { }
     Box(
-        Modifier.fillMaxSize().trapFocus().background(Brush.verticalGradient(listOf(ThemeSemantics.stage, ThemeSemantics.surfaceRaised))),
+        Modifier.fillMaxSize().trapFocus().background(ThemeSemantics.stage),
         contentAlignment = Alignment.Center,
     ) {
         val cta = remember { FocusRequester() }
@@ -318,23 +300,29 @@ fun KidsVeil(
                 fontSize = ThemeSpec.Type.titleL,
                 fontWeight = FontWeight.Bold,
                 color = ThemeSemantics.textEmphatic,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(ThemeSpec.Space.cozy))
             Text(
                 body,
                 fontSize = ThemeSpec.Type.meta,
                 color = ThemeSemantics.textPrimary,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                lineHeight = (ThemeSpec.Type.meta.value * 1.55f).sp,
+                textAlign = TextAlign.Center,
+                lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.55f),
             )
             Spacer(Modifier.height(ThemeSpec.Space.xl))
             var moreF by remember { mutableStateOf(false) }
             if (block == Profiles.Block.Limit) {
                 Text(
-                    if (parentPinArmed) stringResource(R.string.settings_extend_time_parent_pin_required) else stringResource(R.string.settings_extend_time),
+                    if (parentPinArmed) {
+                        stringResource(
+                            R.string.settings_extend_time_parent_pin_required,
+                        )
+                    } else {
+                        stringResource(R.string.settings_extend_time)
+                    },
                     fontSize = ThemeSpec.Type.meta,
                     fontWeight = FontWeight.Bold,
                     color = if (moreF) ThemeSemantics.textInverse else ThemeSemantics.accent,
@@ -343,9 +331,9 @@ fun KidsVeil(
                             .focusRequester(cta)
                             .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                             .background(if (moreF) ThemeSemantics.accent else Color.Transparent)
-                            .border(1.dp, ThemeSemantics.accent, RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                            .border(ThemeSpec.Focus.idleWidth, ThemeSemantics.accent, RoundedCornerShape(ThemeSpec.Card.cornerLg))
                             .onFocusChanged { moreF = it.isFocused }
-                            .clickableNoIndication {
+                            .clickableTv {
                                 if (!parentPinArmed) {
                                     Profiles.grantMore()
                                 } else {
@@ -353,7 +341,7 @@ fun KidsVeil(
                                 }
                             }.padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(ThemeSpec.Space.sm))
             }
@@ -369,10 +357,10 @@ fun KidsVeil(
                         .clip(RoundedCornerShape(ThemeSpec.Card.corner))
                         .background(if (swF) ThemeSemantics.textEmphatic.copy(alpha = 0.14f) else Color.Transparent)
                         .onFocusChanged { swF = it.isFocused }
-                        .clickableNoIndication { onSwitchFaces() }
+                        .clickableTv { onSwitchFaces() }
                         .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -382,8 +370,8 @@ fun KidsVeil(
 private fun VeilGlyph(block: Profiles.Block) {
     val icon =
         when (block) {
-            Profiles.Block.Bedtime -> com.carteltv.tv.R.drawable.ph_moon
-            Profiles.Block.Limit -> com.carteltv.tv.R.drawable.ph_clock
+            Profiles.Block.Bedtime -> R.drawable.ph_moon
+            Profiles.Block.Limit -> R.drawable.ph_clock
         }
     PhosphorIcon(icon, ThemeSemantics.accent, 56.dp)
 }

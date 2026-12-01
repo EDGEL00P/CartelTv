@@ -1,7 +1,11 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,12 +13,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -27,21 +27,35 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.badges.StreamBadge
+import com.carteltv.tv.data.discovery.Classifications
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.remap.KeyRemapService
+import com.carteltv.tv.data.stremio.OnlineTitleInfo
+import com.carteltv.tv.data.stremio.OnlineTitleInfoLoader
+import com.carteltv.tv.data.xtream.GuideModel
+import com.carteltv.tv.engine.chapters.ChapterSkip
 import com.carteltv.tv.system.SleepTimerState
 import com.carteltv.tv.ui.components.ClockFormat
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.dismissScrim
 import com.carteltv.tv.ui.components.rememberClock
@@ -49,19 +63,70 @@ import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.live.hhmm
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusLift
-import com.carteltv.tv.ui.theme.focusScaleState
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.abs
 
 /** The deck leaves itself on screen for this long after the last key. */
 private const val AUTO_HIDE_MS = 5_000L
 private const val ADVANCED_HIDE_MS = 12_000L
+private const val TEMP_SUBS_AFTER_SEEK_BACK_MS = 4_000L
+
+private fun Player.hasSelectedTextTrack(): Boolean =
+    currentTracks.groups.any { g -> g.type == C.TRACK_TYPE_TEXT && (0 until g.length).any { g.isTrackSelected(it) } }
+
+private fun pickTemporarySubtitle(
+    context: Context,
+    player: ExoPlayer,
+): TrackRow? {
+    val rows = getTrackList(context, player.currentTracks, TrackType.SUBTITLE) { context.getString(it) }
+    val candidates = rows.filter { !it.isOff }
+    if (candidates.isEmpty()) return null
+    val preferred =
+        sequenceOf(
+            subtitlePrefLanguage(AppPreferences.language.preferredSubtitleLanguage),
+            Locale
+                .getDefault()
+                .language,
+            "en",
+        ).mapNotNull { trackLanguage(it) }.distinct().toList()
+    return candidates.minByOrNull { row ->
+        val lang = trackLanguage(row.language)
+        val langRank = preferred.indexOf(lang).let { if (it < 0) preferred.size else it }
+        val forced = "FORCED" in row.badges
+        val extra = "COMMENTARY" in row.badges || "AD" in row.badges
+        val sdh = row.detail.contains("sign", ignoreCase = true) || row.detail.contains("song", ignoreCase = true)
+        langRank * 100 + (if (forced) 10 else 0) + (if (extra) 20 else 0) + (if (sdh) 20 else 0) + row.badges.size
+    }
+}
+
+private fun enableTemporarySubtitles(
+    context: Context,
+    player: ExoPlayer,
+): Boolean {
+    if (player.hasSelectedTextTrack()) return false
+    val pick = pickTemporarySubtitle(context, player) ?: return false
+    selectTrack(player, TrackType.SUBTITLE, pick)
+    return true
+}
+
+private fun restoreTemporarySubtitles(player: ExoPlayer) {
+    player.trackSelectionParameters =
+        player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+}
 
 /** The opening deck stays long enough to read the title. */
 private const val PEEK_HIDE_MS = 7_000L
 
 /** Clearance kept top-right so the status badges never run under the clock chip. */
 private val TopStatusClockClearance = 96.dp
+
+/** The live-offset pill sits this far up so it clears the control deck. */
+private val LivePillAboveDeck = 96.dp
 
 /** The deck rises by this fraction of the screen height as it fades in. */
 private const val DECK_RISE_FRACTION = 12
@@ -89,14 +154,43 @@ data class PlayerMeta(
     /** Live only: the number the channel goes by on the remote, 0 when unknown. */
     val channelNumber: Int = 0,
     val nowTitle: String = "",
-    val nowSlot: com.carteltv.tv.data.xtream.GuideModel.Slot? = null,
+    val nowSlot: GuideModel.Slot? = null,
     val nextStartMs: Long = 0L,
     /** Upcoming queue/programme titles (up to 3 shown in info panel). */
     val queueTitles: List<String> = emptyList(),
     /** VOD only: the title's own logo artwork, its year, runtime and genres, and its age rating. */
     val logoArtUrl: String? = null,
     val facts: String = "",
-    val cert: com.carteltv.tv.data.discovery.Classifications.Rating? = null,
+    val cert: Classifications.Rating? = null,
+    /** VOD only: the imported badge pack's artwork for what is playing. */
+    val badges: List<StreamBadge> = emptyList(),
+    /** The uploader's or publisher's own words about what is playing, shown in the Info panel. */
+    val description: String = "",
+)
+
+/**
+ * What a host keeps one press away on the transport row, named by what it holds: a side panel beside the video, or
+ * for live TV the games on now and the RedZone channel, which is lit while it plays.
+ */
+enum class PlayerHostPanelKind {
+    COMMENTS,
+    LIVE_CHAT,
+    QUEUE,
+    GAMES,
+    RED_ZONE,
+}
+
+/** The host's side panel as the transport row offers it: lit while [open]. */
+data class PlayerHostPanel(
+    val kind: PlayerHostPanelKind,
+    val open: Boolean,
+    val onToggle: () -> Unit,
+)
+
+/** A setting the host owns and the deck switches: lit while [on]. */
+data class PlayerSwitch(
+    val on: Boolean,
+    val onToggle: () -> Unit,
 )
 
 @Composable
@@ -112,20 +206,16 @@ internal fun PlayerTopStatus(
     ) {
         if (meta.isLive) {
             Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(ThemeSemantics.live)
-                    .padding(horizontal = ThemeSpec.Space.md + ThemeSpec.Space.xs, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.cozy),
             ) {
-                LiveDot()
+                LiveDot(color = ThemeSemantics.live)
                 Text(
-                    stringResource(R.string.settings_live),
+                    stringResource(R.string.common_live),
                     fontSize = ThemeSpec.Type.micro,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = ThemeSpec.Type.trackCaps,
                     color = PlayerChrome.ink,
+                    style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
                     maxLines = 1,
                 )
             }
@@ -141,22 +231,16 @@ internal fun PlayerTopStatus(
     }
 }
 
-/** The stream's format in one quiet capsule: "4K · DOLBY VISION · 5.1". */
+/** The stream's format in one quiet line on the picture: "4K · Dolby Vision · 5.1". */
 @Composable
 private fun PlayerQualityStrip(labels: List<String>) {
     Text(
-        labels.joinToString("  ·  ") { it.uppercase() },
+        labels.joinToString("  ·  "),
         fontSize = ThemeSpec.Type.micro,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = ThemeSpec.Type.trackCaps,
         color = PlayerChrome.inkMuted,
-        style = PlayerTabular,
+        style = PlayerTabular.copy(shadow = PlayerChrome.textLift),
         maxLines = 1,
-        modifier =
-            Modifier
-                .clip(CircleShape)
-                .background(PlayerChrome.chip)
-                .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.sm),
     )
 }
 
@@ -171,20 +255,21 @@ fun PlayerOverlay(
     /** Aspect and subtitle size, owned by the host because both change what it renders. */
     geometry: VideoGeometry,
     /** Where a new speed is kept. Per title by default, as the main player always has. */
-    onSpeedChange: (Float) -> Unit = { speed -> if (meta.refId.isNotBlank()) AppPreferences.setTitleSpeed(meta.refId, speed) },
+    onSpeedChange: (Float) -> Unit = { speed -> if (meta.refId.isNotBlank()) AppPreferences.playback.setTitleSpeed(meta.refId, speed) },
     /** Dialogue boost or night mode changed and is already saved. Renderers are fixed when a player is built, so the host rebuilds it. */
     onAudioChainChange: () -> Unit = {},
     onOpenSidePanel: (() -> Unit)? = null,
-    onOpenSchedule: (() -> Unit)? = null,
+    onOpenGuide: (() -> Unit)? = null,
     onSourceSwitch: (() -> Unit)? = null,
     onMultiview: (() -> Unit)? = null,
     onOpenPictureInPicture: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
     /** Offers the pause-after timer. Only for hosts that act on [SleepTimerState.mediaStopAtMs]. */
     sleepTimer: Boolean = false,
-    /** Optional extra deck action (e.g. comments). */
-    onToggleComments: (() -> Unit)? = null,
-    commentsActive: Boolean = false,
+    /** The host's own side panels, opened from the transport row. */
+    hostPanels: List<PlayerHostPanel> = emptyList(),
+    /** Replays the item when it ends, for a host that offers it. Null: no Loop tile. */
+    loop: PlayerSwitch? = null,
     /** Optional external right-side panel owned by the host (e.g. comments). */
     extraSidePanelOpen: Boolean = false,
     onDismissExtraSidePanel: () -> Unit = {},
@@ -192,9 +277,9 @@ fun PlayerOverlay(
     /** Non-modal overlay content drawn above video and below modal panels. */
     overlayContent: (@Composable BoxScope.() -> Unit)? = null,
     /** File chapters: breaks on the deck's scrubber and the cards of its chapter row. */
-    chapters: List<com.carteltv.tv.engine.chapters.ChapterSkip.Chapter> = emptyList(),
+    chapters: List<ChapterSkip.Chapter> = emptyList(),
     /** A still for a position, for the chapter cards. Null: no stills. */
-    chapterFrame: (suspend (Long) -> android.graphics.Bitmap?)? = null,
+    chapterFrame: (suspend (Long) -> Bitmap?)? = null,
     /** The surface the picture renders into, read for the deck's ambient light. Null: no ambient. */
     /** Subtitle timing and audio delay, for a host whose player was built on them. Null: the track pickers offer neither. */
     timing: PlayerTiming? = null,
@@ -211,8 +296,12 @@ fun PlayerOverlay(
     // What the expanded deck holds: the chapter row, or else the settings tiles.
     var chapterRow by remember { mutableStateOf(false) }
     var deckFocusTick by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     var volume by remember { mutableFloatStateOf(player.volume.coerceIn(0f, 1f)) }
     var lastVolume by remember { mutableFloatStateOf(if (player.volume > 0f) player.volume else 1f) }
+    var tempSubsForced by remember { mutableStateOf(false) }
+    var tempSubsSeekUntil by remember { mutableLongStateOf(0L) }
+    var tempSubsUserOverride by remember { mutableStateOf(false) }
     val modalOpen = showTrackPicker != null || showDataPool || showInfo || extraSidePanelOpen
     LaunchedEffect(state, hideTick, modalOpen) {
         if (state != PlayerControlState.HIDDEN && !modalOpen) {
@@ -231,17 +320,57 @@ fun PlayerOverlay(
         hideTick++
     }
 
+    val syncTemporarySubtitlesRef =
+        remember {
+            object {
+                var run: (allowEnable: Boolean) -> Unit = {}
+            }
+        }
+    syncTemporarySubtitlesRef.run = { allowEnable ->
+        val muted = player.volume <= 0f
+        val seekActive = SystemClock.elapsedRealtime() < tempSubsSeekUntil
+        val shouldShow = muted || seekActive
+        if (!shouldShow) {
+            tempSubsUserOverride = false
+            if (tempSubsForced) {
+                restoreTemporarySubtitles(player)
+                tempSubsForced = false
+            }
+        } else if (!tempSubsUserOverride && !tempSubsForced && allowEnable && !player.hasSelectedTextTrack()) {
+            if (enableTemporarySubtitles(context, player)) tempSubsForced = true
+        }
+    }
+
     fun setVolume(next: Float) {
         val v = next.coerceIn(0f, 1f)
         volume = v
         if (v > 0f) lastVolume = v
         player.volume = v
         resetHide()
+        syncTemporarySubtitlesRef.run(true)
     }
 
     fun showBar() {
         deck.value = PlayerControlState.BAR
         resetHide()
+    }
+
+    // Listen for player controls request from the accessibility remap service (e.g., Shield Home button).
+    DisposableEffect(context) {
+        val receiver =
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(
+                    ctx: android.content.Context?,
+                    intent: android.content.Intent?,
+                ) {
+                    if (intent?.action == KeyRemapService.ACTION_PLAYER_CONTROLS) {
+                        showBar()
+                    }
+                }
+            }
+        val filter = android.content.IntentFilter(KeyRemapService.ACTION_PLAYER_CONTROLS)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { suspendRunCatching { context.unregisterReceiver(receiver) } }
     }
 
     fun showOptions() {
@@ -283,14 +412,6 @@ fun PlayerOverlay(
         }
     }
 
-    fun onUp() {
-        if (deck.value == PlayerControlState.HIDDEN) showBar()
-    }
-
-    fun onDown() {
-        if (deck.value == PlayerControlState.HIDDEN) showBar()
-    }
-
     /** MENU: a dialog of the deck closes, a shown deck hides, a hidden deck shows. */
     fun onMenu() {
         when {
@@ -312,10 +433,6 @@ fun PlayerOverlay(
                 override fun show() = showBar()
 
                 override fun back() = onBack()
-
-                override fun up() = onUp()
-
-                override fun down() = onDown()
 
                 override fun toggle() = onMenu()
 
@@ -393,8 +510,42 @@ fun PlayerOverlay(
         onDispose { player.removeListener(l) }
     }
 
+    DisposableEffect(player) {
+        val l =
+            object : Player.Listener {
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    val seek =
+                        reason == Player.DISCONTINUITY_REASON_SEEK ||
+                            reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+                    if (seek && newPosition.positionMs < oldPosition.positionMs - 1_000L) {
+                        tempSubsSeekUntil = SystemClock.elapsedRealtime() + TEMP_SUBS_AFTER_SEEK_BACK_MS
+                        tempSubsUserOverride = false
+                        syncTemporarySubtitlesRef.run(true)
+                    }
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    syncTemporarySubtitlesRef.run(true)
+                }
+            }
+        player.addListener(l)
+        onDispose { player.removeListener(l) }
+    }
+
+    LaunchedEffect(tempSubsSeekUntil) {
+        val remaining = tempSubsSeekUntil - SystemClock.elapsedRealtime()
+        if (remaining > 0) {
+            delay(remaining)
+            syncTemporarySubtitlesRef.run(true)
+        }
+    }
+
     /** Aspect is owned by the host (it changes what the surface renders), so this overlay only labels it. */
-    @androidx.compose.runtime.Composable
+    @Composable
     fun aspectName(m: Int) =
         when (m) {
             0 -> stringResource(R.string.player_fit)
@@ -408,7 +559,7 @@ fun PlayerOverlay(
     val currentSpeed = remember(speedTick) { player.playbackParameters.speed }
 
     fun cycleSpeed() {
-        val idx = speeds.indexOfFirst { kotlin.math.abs(it - currentSpeed) < 0.01f }
+        val idx = speeds.indexOfFirst { abs(it - currentSpeed) < 0.01f }
         val next = speeds[(idx + 1) % speeds.size]
         player.setPlaybackSpeed(next)
         onSpeedChange(next)
@@ -416,24 +567,24 @@ fun PlayerOverlay(
     }
 
     var boostTick by remember { mutableIntStateOf(0) }
-    val boostLevel = remember(boostTick) { AppPreferences.dialogueBoost }
+    val boostLevel = remember(boostTick) { AppPreferences.playback.dialogueBoost }
 
     fun cycleBoost() {
-        AppPreferences.dialogueBoost = (AppPreferences.dialogueBoost + 1) % DialogueBoost.LEVELS
+        AppPreferences.playback.dialogueBoost = (AppPreferences.playback.dialogueBoost + 1) % DialogueBoost.LEVELS
         boostTick++
         onAudioChainChange()
     }
 
-    var nightMode by remember { mutableStateOf(AppPreferences.nightMode) }
+    var nightMode by remember { mutableStateOf(AppPreferences.playback.nightMode) }
 
     fun toggleNightMode() {
         nightMode = !nightMode
-        AppPreferences.nightMode = nightMode
+        AppPreferences.playback.nightMode = nightMode
         onAudioChainChange()
     }
 
     var dataPoolTick by remember { mutableIntStateOf(0) }
-    val dataCtx = androidx.compose.ui.platform.LocalContext.current
+    val dataCtx = LocalContext.current
     val dataPoolInfo = remember(dataPoolTick) { buildDataPoolInfo(player, meta, dataCtx::getString) }
 
     val now = rememberClock()
@@ -443,24 +594,24 @@ fun PlayerOverlay(
     Box(modifier.fillMaxSize()) {
         // buffering shares the stage with transient seek/live HUDs: one status pill at a time
         val transientHud = remote.seekTarget != null || remote.liveOffset != null
-        if (buffering && !transientHud) BufferingPill(Modifier.align(Alignment.Center))
+        if (buffering && !transientHud) BufferingIndicator(Modifier.align(Alignment.Center))
 
         // the seek HUD sits under the deck, so a deck opened mid-seek covers it
         remote.seekTarget?.let { target ->
             SeekHud(
                 target,
-                runCatching { player.duration }.getOrDefault(0L),
+                suspendRunCatching { player.duration }.getOrDefault(0L),
                 remote.host.seekThumb(),
                 Modifier.align(Alignment.BottomStart),
             )
         }
         if (remote.live()) {
             remote.liveOffset?.let { behind ->
-                LiveOffsetPill(behind, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+                LiveOffsetPill(behind, Modifier.align(Alignment.BottomCenter).padding(bottom = LivePillAboveDeck))
             }
         }
 
-        // deck: compact in B, settings tiles added in C. It fades in with a small rise and sinks away.
+        // The control deck fades in with a small rise and sinks away.
         val deckShown = state != PlayerControlState.HIDDEN
         val ambient = LocalPlayerLight.current?.value ?: Color.Transparent
         AnimatedVisibility(
@@ -513,9 +664,9 @@ fun PlayerOverlay(
                         ),
                 )
 
-                if (AppPreferences.playerClock) {
+                if (AppPreferences.player.playerClock) {
                     Text(
-                        ClockFormat.time(now.time, AppPreferences.clock24),
+                        ClockFormat.time(now.time, AppPreferences.general.clock24),
                         fontSize = ThemeSpec.Type.cardTitle,
                         fontWeight = FontWeight.SemiBold,
                         color = PlayerChrome.ink,
@@ -585,13 +736,13 @@ fun PlayerOverlay(
                     },
                     onPlayNext = onPlayNext,
                     onOpenSidePanel = onOpenSidePanel,
-                    onOpenSchedule = onOpenSchedule,
+                    onOpenGuide = onOpenGuide,
                     onSourceSwitch = onSourceSwitch,
                     onMultiview = onMultiview,
                     onOpenPictureInPicture = onOpenPictureInPicture,
                     onSearch = onSearch,
-                    onToggleComments = onToggleComments,
-                    commentsActive = commentsActive,
+                    hostPanels = hostPanels,
+                    loop = loop,
                     onLastChannel = remote.host.onLast?.let { last -> { last() } },
                     onResetHide = { resetHide() },
                     refocus = deckFocusTick,
@@ -682,13 +833,32 @@ fun PlayerOverlay(
                 },
                 timing = timing,
                 online = onlineSubtitles,
+                onUserSelection = {
+                    if (type == TrackType.SUBTITLE) {
+                        tempSubsForced = false
+                        tempSubsSeekUntil = 0L
+                        tempSubsUserOverride = true
+                    }
+                },
+                // Kept against the series, so the next episode opens on the same track instead of the rule's pick.
+                onRemember = { row ->
+                    val key = trackKeyRef(meta.refId)
+                    if (key.isNotBlank()) {
+                        val signature = if (row.groupIndex < 0) TRACK_OFF else row.trackSignature()
+                        if (type == TrackType.AUDIO) {
+                            AppPreferences.playback.setTitleAudioTrack(key, signature)
+                        } else {
+                            AppPreferences.playback.setTitleSubtitleTrack(key, signature)
+                        }
+                    }
+                },
             )
         }
     }
 }
 
 /** Display name for a stat this card measured; provider-supplied keys have none. */
-@androidx.annotation.StringRes
+@StringRes
 private fun dataPoolLabel(key: String): Int? =
     when (key) {
         "Video class" -> R.string.player_stat_video_class
@@ -715,7 +885,7 @@ private fun DataPoolCard(info: Map<String, String>) {
     Column(
         Modifier
             .widthIn(max = 520.dp)
-            .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg + 4.dp), heavy = true)
+            .playerPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
             // Dense streams push dozens of rows past the screen; cap the plate and scroll inside it.
             .heightIn(max = 560.dp)
             .verticalScroll(rememberScrollState())
@@ -730,7 +900,7 @@ private fun DataPoolCard(info: Map<String, String>) {
                 fontFamily = ThemeSpec.Font.broadcast,
                 color = PlayerChrome.ink,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Text(stringResource(R.string.player_back_closes), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, maxLines = 1)
@@ -743,7 +913,7 @@ private fun DataPoolCard(info: Map<String, String>) {
                     color = PlayerChrome.inkDim,
                     modifier = Modifier.width(130.dp),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     value,
@@ -751,18 +921,17 @@ private fun DataPoolCard(info: Map<String, String>) {
                     color = PlayerChrome.ink,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (info.isEmpty()) {
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.player_no_stats),
+                stringResource(R.string.player_no_stats),
                 fontSize = ThemeSpec.Type.label,
                 color = PlayerChrome.inkDim,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -795,13 +964,12 @@ internal fun channelLayout(channels: Int): String =
 
 /** Dynamic range family: Dolby Vision (dvhe/dvh1/dvav/dva1/dav1 codec tag) over HDR10 (PQ) over HLG, else SDR. */
 internal fun hdrClass(
-    colorInfo: androidx.media3.common.ColorInfo?,
+    colorInfo: ColorInfo?,
     codecs: String? = null,
 ): String {
-    val tag = codecs?.lowercase().orEmpty()
     val c = colorInfo
     return when {
-        "dvh1" in tag || "dvhe" in tag || "dvav" in tag || "dva1" in tag || "dav1" in tag -> "Dolby Vision"
+        isDolbyVision(codecs) -> "Dolby Vision"
         c?.hdrStaticInfo != null && c.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10 (PQ)"
         c?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10 (PQ)"
         c?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
@@ -809,7 +977,7 @@ internal fun hdrClass(
     }
 }
 
-internal fun colorimetry(colorInfo: androidx.media3.common.ColorInfo?): String {
+internal fun colorimetry(colorInfo: ColorInfo?): String {
     val c = colorInfo ?: return ""
     val space =
         when (c.colorSpace) {
@@ -875,60 +1043,48 @@ internal fun buildDataPoolInfo(
     info["Buffered"] = deckClock(player.bufferedPosition)
     info["Speed"] = "%.2f×".format(player.playbackParameters.speed)
 
-    val boost = AppPreferences.dialogueBoost
+    val boost = AppPreferences.playback.dialogueBoost
     if (boost > 0) info["Dialogue boost"] = text(DialogueBoost.levelName(boost))
-    if (AppPreferences.nightMode) info["Night mode"] = text(R.string.settings_on)
+    if (AppPreferences.playback.nightMode) info["Night mode"] = text(R.string.settings_on)
 
     return info
 }
 
+/**
+ * What follows on the picture above the deck: its art, start and title, read and not focused. The one key is the
+ * reminder, while the next show is still to come; playing the next item is the transport's.
+ */
 @Composable
 internal fun NextUpStrip(
     title: String,
     startMs: Long,
     durationMs: Long?,
-    onPlayNext: (() -> Unit)?,
     onResetHide: () -> Unit,
     thumbUrl: String? = null,
     onSetReminder: (() -> Unit)? = null,
     reminderSet: Boolean = false,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.cornerLg)
     Row(
         Modifier
             .padding(horizontal = ThemeSpec.Safe.horizontal, vertical = ThemeSpec.Space.sm)
-            .widthIn(max = 720.dp)
-            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftCompact, pressed))
-            .playerHalo(focused, shape)
-            .playerGlass(shape)
-            .clickableNoIndication(interaction) {
-                expanded = !expanded
-                onResetHide()
-            }.padding(ThemeSpec.Space.md),
+            .widthIn(max = ThemeSpec.Layout.pageWidth)
+            .background(PlayerChrome.sheet.copy(alpha = 0.72f), RoundedCornerShape(ThemeSpec.Card.corner))
+            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.lg),
     ) {
-        Box(
-            Modifier
-                .size(width = 96.dp, height = 54.dp)
-                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                .background(PlayerChrome.well),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (thumbUrl.isNullOrBlank()) {
-                PlayerGlyphIcon(PlayerGlyph.SKIP_NEXT, PlayerChrome.inkMuted, 22.dp)
-            } else {
-                coil3.compose.AsyncImage(
-                    model = thumbUrl,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        // No art, no frame: an empty box on the picture would read as a key.
+        if (!thumbUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = thumbUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier =
+                    Modifier
+                        .size(width = 96.dp, height = 54.dp)
+                        .clip(RoundedCornerShape(ThemeSpec.Card.corner))
+                        .background(PlayerChrome.well),
+            )
         }
         Column(Modifier.weight(1f, fill = false)) {
             val eyebrow =
@@ -937,59 +1093,55 @@ internal fun NextUpStrip(
                     if (startMs > 0L) add(hhmm(startMs))
                     durationMs?.takeIf { it > 0L }?.let { add(deckClock(it)) }
                 }.joinToString("  ·  ")
-            PlayerEyebrow(eyebrow, color = if (focused) ThemeSemantics.accentBright else PlayerChrome.inkMuted)
+            Text(
+                eyebrow,
+                fontSize = ThemeSpec.Type.micro,
+                fontWeight = FontWeight.SemiBold,
+                color = PlayerChrome.inkMuted,
+                style = PlayerTabular.copy(shadow = PlayerChrome.textLift),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 title,
                 fontSize = ThemeSpec.Type.title,
                 fontWeight = FontWeight.SemiBold,
                 color = PlayerChrome.ink,
+                style = TextStyle(fontFamily = ThemeSpec.Font.broadcast, shadow = PlayerChrome.textLift),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (expanded) {
-            onPlayNext?.let {
-                PlayerBarIconButton(PlayerGlyph.PLAY, stringResource(R.string.catalog_play), alwaysLabel = true, onClick = {
+        onSetReminder?.let {
+            PlayerBarIconButton(
+                if (reminderSet) PlayerGlyph.BOOKMARK_ON else PlayerGlyph.SCHEDULE,
+                if (reminderSet) stringResource(R.string.player_cancel_reminder) else stringResource(R.string.player_remind_me),
+                alwaysLabel = true,
+                active = reminderSet,
+                onClick = {
                     it()
                     onResetHide()
-                })
-            }
-            onSetReminder?.let {
-                PlayerBarIconButton(
-                    if (reminderSet) PlayerGlyph.BOOKMARK_ON else PlayerGlyph.SCHEDULE,
-                    if (reminderSet) stringResource(R.string.player_cancel_reminder) else stringResource(R.string.player_remind_me),
-                    alwaysLabel = true,
-                    active = reminderSet,
-                    onClick = {
-                        it()
-                        onResetHide()
-                    },
-                )
-            }
-        } else if (focused) {
-            Text(
-                stringResource(R.string.player_ok_for_options),
-                fontSize = ThemeSpec.Type.micro,
-                color = PlayerChrome.inkDim,
-                maxLines = 1,
-                modifier = Modifier.padding(end = ThemeSpec.Space.sm),
+                },
             )
         }
     }
 }
+
+/** Enough of a description to tell what the video is, short of a page of reading. */
+private const val DESCRIPTION_LINES = 8
 
 @Composable
 private fun PlayerInfoPanel(
     meta: PlayerMeta,
     onDismiss: () -> Unit,
 ) {
-    val online by produceState<com.carteltv.tv.data.stremio.OnlineTitleInfo?>(null, meta.refId) {
+    val online by produceState<OnlineTitleInfo?>(null, meta.refId) {
         value =
             if (meta.isLive) {
                 null
             } else {
                 suspendRunCatching {
-                    com.carteltv.tv.data.stremio.OnlineTitleInfoLoader.load(
+                    OnlineTitleInfoLoader.load(
                         meta.refId,
                     )
                 }.getOrNull()
@@ -1004,7 +1156,7 @@ private fun PlayerInfoPanel(
                 .padding(end = ThemeSpec.Safe.horizontal)
                 .fillMaxHeight()
                 .width(340.dp)
-                .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true)
+                .playerPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                 .verticalScroll(rememberScrollState())
                 .padding(ThemeSpec.Space.lg),
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
@@ -1016,7 +1168,6 @@ private fun PlayerInfoPanel(
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.accentBright,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = ThemeSpec.Type.trackCaps,
                 )
             }
             Text(
@@ -1030,8 +1181,21 @@ private fun PlayerInfoPanel(
                 overflow = TextOverflow.Ellipsis,
             )
             online?.let { OnlineInfoBlock(it) }
+            if (meta.description.isNotBlank()) {
+                Text(
+                    meta.description,
+                    fontSize = ThemeSpec.Type.label,
+                    color = PlayerChrome.inkMuted,
+                    maxLines = DESCRIPTION_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (meta.nowTitle.isNotBlank()) {
-                Text(stringResource(R.string.player_now), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, letterSpacing = ThemeSpec.Type.trackCaps)
+                Text(
+                    stringResource(R.string.player_now),
+                    fontSize = ThemeSpec.Type.micro,
+                    color = PlayerChrome.inkDim,
+                )
                 Text(
                     meta.nowTitle,
                     fontSize = ThemeSpec.Type.label,
@@ -1045,7 +1209,11 @@ private fun PlayerInfoPanel(
                     .ifEmpty { listOf(meta.nextTitle, meta.nextEpisodeLabel).filter { it.isNotBlank() }.distinct() }
                     .take(3)
             if (queue.isNotEmpty()) {
-                Text(stringResource(R.string.player_up_next), fontSize = ThemeSpec.Type.micro, color = PlayerChrome.inkDim, letterSpacing = ThemeSpec.Type.trackCaps)
+                Text(
+                    stringResource(R.string.player_up_next),
+                    fontSize = ThemeSpec.Type.micro,
+                    color = PlayerChrome.inkDim,
+                )
             }
             queue.forEach { item ->
                 Text(
@@ -1063,19 +1231,19 @@ private fun PlayerInfoPanel(
 }
 
 @Composable
-private fun OnlineInfoBlock(info: com.carteltv.tv.data.stremio.OnlineTitleInfo) {
+private fun OnlineInfoBlock(info: OnlineTitleInfo) {
     (info.episodeThumb ?: info.poster)?.let { art ->
-        coil3.compose.AsyncImage(
+        AsyncImage(
             model = art,
             contentDescription = null,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            contentScale = ContentScale.Crop,
             modifier =
                 (if (info.episodeThumb != null) Modifier.fillMaxWidth() else Modifier.width(110.dp))
                     .aspectRatio(if (info.episodeThumb != null) 16f / 9f else 2f / 3f)
                     .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)),
         )
     }
-    val facts = listOfNotNull(info.year, info.rating?.let { "\u2605 $it" }, info.runtime).joinToString("  \u00b7  ")
+    val facts = listOfNotNull(info.year, info.rating?.label, info.runtime).joinToString("  \u00b7  ")
     if (facts.isNotBlank()) Text(facts, fontSize = ThemeSpec.Type.label, color = ThemeSemantics.accentBright, maxLines = 1)
     if (info.genres.isNotEmpty()) {
         Text(

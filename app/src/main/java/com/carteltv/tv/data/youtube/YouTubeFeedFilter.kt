@@ -2,13 +2,16 @@ package com.carteltv.tv.data.youtube
 
 import com.carteltv.tv.data.preferences.AppPreferences
 
-/** Feed clean-up for home and search: Shorts-length clips, watched videos, blocked words and channels, duplicates. */
+/**
+ * Feed clean-up for every YouTube listing: clips under the minimum length (Shorts with them), watched and "Not
+ * interested" videos, blocked words and channels, and duplicates.
+ */
 object YouTubeFeedFilter {
-
     data class Rules(
         val minSeconds: Int = 0,
         val hideWatched: Boolean = false,
         val watchedIds: Set<String> = emptySet(),
+        val notInterestedIds: Set<String> = emptySet(),
         val blockedWords: List<String> = emptyList(),
         val blockedChannels: List<String> = emptyList(),
     )
@@ -20,37 +23,76 @@ object YouTubeFeedFilter {
         return parts.fold(0) { acc, p -> acc * 60 + (p.toIntOrNull()?.takeIf { it >= 0 } ?: return null) }
     }
 
-    internal fun parseList(raw: String): List<String> =
-        raw.split('\n', ',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    internal fun parseList(raw: String): List<String> = raw.split('\n', ',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
-    fun current(): Rules = Rules(
-        minSeconds = AppPreferences.youTubeMinSeconds,
-        hideWatched = AppPreferences.youTubeHideWatched,
-        watchedIds = if (AppPreferences.youTubeHideWatched) YouTubeLibrary.history().mapTo(HashSet()) { it.videoId } else emptySet(),
-        blockedWords = parseList(AppPreferences.youTubeBlockWords),
-        blockedChannels = parseList(AppPreferences.youTubeBlockChannels),
-    )
-
-    fun keep(v: YouTubeApiClient.YouTubeVideo, r: Rules): Boolean {
-        val secs = seconds(v.duration)
-        if (secs != null && secs < r.minSeconds) return false
-        if (r.hideWatched && v.videoId in r.watchedIds) return false
-        val title = v.title.lowercase()
-        if (r.blockedWords.any { title.contains(it) }) return false
-        val ch = v.channel?.lowercase()
-        if (ch != null && r.blockedChannels.any { ch == it }) return false
-        return true
+    fun current(): Rules {
+        val prefs = AppPreferences.youtubeMods
+        return Rules(
+            minSeconds = prefs.youTubeMinSeconds,
+            hideWatched = prefs.youTubeHideWatched,
+            watchedIds = if (prefs.youTubeHideWatched) YouTubeLibrary.history().mapTo(HashSet()) { it.videoId } else emptySet(),
+            notInterestedIds = YouTubeLibrary.notInterested(),
+            blockedWords = parseList(prefs.youTubeBlockWords),
+            blockedChannels = parseList(prefs.youTubeBlockChannels),
+        )
     }
 
-    fun videos(list: List<YouTubeApiClient.YouTubeVideo>, r: Rules = current()): List<YouTubeApiClient.YouTubeVideo> =
-        list.filter { keep(it, r) }.distinctBy { it.videoId }
+    fun keep(
+        item: YouTubeItem,
+        r: Rules,
+    ): Boolean =
+        when (item) {
+            is YouTubeVideo -> {
+                val secs = seconds(item.duration)
+                (secs == null || secs >= r.minSeconds) && keepVideo(item.videoId, item.title, item.channel, r)
+            }
 
-    /** Filters each shelf, drops emptied shelves, and keeps a video only in the first shelf that shows it. */
-    fun shelves(list: List<YouTubeApiClient.YouTubeShelf>, r: Rules = current()): List<YouTubeApiClient.YouTubeShelf> {
+            // A minimum length is there to keep clips out, and every Short is one.
+            is YouTubeShort -> {
+                r.minSeconds == 0 && keepVideo(item.videoId, item.title, item.channel, r)
+            }
+
+            is YouTubePlaylist -> {
+                keepText(item.title, item.owner, r)
+            }
+
+            is YouTubeChannel -> {
+                keepText(null, item.name, r)
+            }
+        }
+
+    fun <T : YouTubeItem> items(
+        list: List<T>,
+        r: Rules = current(),
+    ): List<T> = list.filter { keep(it, r) }.distinctBy { it.key }
+
+    /** Filters each shelf, drops emptied shelves, and keeps an item only in the first shelf that shows it. */
+    fun shelves(
+        list: List<YouTubeShelf>,
+        r: Rules = current(),
+    ): List<YouTubeShelf> {
         val seen = HashSet<String>()
         return list.mapNotNull { s ->
-            val kept = s.videos.filter { keep(it, r) && seen.add(it.videoId) }
-            if (kept.isEmpty()) null else s.copy(videos = kept)
+            val kept = s.items.filter { keep(it, r) && seen.add(it.key) }
+            if (kept.isEmpty()) null else s.copy(items = kept)
         }
+    }
+
+    private fun keepVideo(
+        videoId: String,
+        title: String?,
+        channel: String?,
+        r: Rules,
+    ): Boolean = videoId !in r.notInterestedIds && !(r.hideWatched && videoId in r.watchedIds) && keepText(title, channel, r)
+
+    private fun keepText(
+        title: String?,
+        channel: String?,
+        r: Rules,
+    ): Boolean {
+        val words = title?.lowercase()
+        if (words != null && r.blockedWords.any { words.contains(it) }) return false
+        val name = channel?.lowercase()
+        return name == null || r.blockedChannels.none { name == it }
     }
 }

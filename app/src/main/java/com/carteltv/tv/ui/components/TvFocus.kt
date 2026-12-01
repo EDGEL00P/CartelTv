@@ -1,6 +1,9 @@
 package com.carteltv.tv.ui.components
+
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -9,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -16,12 +20,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
-import com.carteltv.tv.ui.apps.AllAppsOverlayState
-import com.carteltv.tv.ui.apps.CleanerOverlayState
+import com.carteltv.tv.BuildConfig
 import com.carteltv.tv.nav.AppLauncher
+import com.carteltv.tv.ui.apps.CleanerOverlayState
 import com.carteltv.tv.ui.nav.ShellChrome
 
 /*
@@ -31,6 +34,18 @@ import com.carteltv.tv.ui.nav.ShellChrome
  *  - A screen that wants initial focus marks exactly one node with [entryFocus].
  *  - A modal marks its root with [trapFocus]; focus can neither leave it nor start under it.
  */
+
+/**
+ * Temporary: focus tracing for two unexplained D-pad findings — Home showing no ring at launch and after Back, and
+ * an Up in the live player leaving it for the channel list. One tag, so every line is removed with the tag.
+ */
+internal object FocusAudit {
+    /** Debug only: this traces every focus change, which is noise in a release log and costs a line per move. */
+    private val enabled = BuildConfig.DEBUG
+    fun log(message: String) {
+        if (enabled) Log.d("FocusAudit", message)
+    }
+}
 
 /** Requests focus. Returns false while the target is not attached to the focus tree yet. */
 fun FocusRequester.tryFocus(): Boolean =
@@ -62,20 +77,39 @@ fun Modifier.entryFocus(
 ): Modifier {
     val focusManager = LocalFocusManager.current
     LaunchedEffect(key, enabled) {
-        if (enabled && !requester.awaitFocus()) focusManager.moveFocus(FocusDirection.Enter)
+        if (!enabled) return@LaunchedEffect
+        val took = requester.awaitFocus()
+        FocusAudit.log("entry key=$key requested=$took id=${System.identityHashCode(requester)}")
+        if (!took) focusManager.moveFocus(FocusDirection.Enter)
     }
     return this
-        .onFocusChanged { if (it.hasFocus) ShellChrome.lastContentFocus = requester }
+        .onFocusChanged {
+            if (it.hasFocus) {
+                FocusAudit.log("entry gained id=${System.identityHashCode(requester)}")
+                ShellChrome.lastContentFocus = requester
+            }
+        }
         .focusRequester(requester)
+}
+
+/**
+ * Remembers this control as the shell's content focus, so a dialog or overlay that closes returns
+ * here. Put it before the control's `clickable`/`focusable`.
+ */
+@Composable
+fun Modifier.contentFocus(): Modifier {
+    val self = remember { FocusRequester() }
+    return this
+        .focusRequester(self)
+        .onFocusChanged { if (it.hasFocus) ShellChrome.lastContentFocus = self }
 }
 
 /**
  * Re-entering a horizontal row from above or below lands on the item focused last, not on the first one.
  * Before anything there has been focused, entry lands on [first] when given (the selected chip), else geometrically.
  */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-fun Modifier.restoreRowFocus(first: androidx.compose.ui.focus.FocusRequester? = null): Modifier =
-    this.focusRestorer(first ?: androidx.compose.ui.focus.FocusRequester.Default)
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.restoreRowFocus(first: FocusRequester? = null): Modifier = this.focusRestorer(first ?: FocusRequester.Default)
 
 /*
  * Identity-based focus memory. `focusRestorer` only survives while the composition lives;
@@ -89,7 +123,10 @@ object FocusMemoryStore {
     private val last = mutableMapOf<String, String>()
 
     /** Ignores null so callers can pass lookup results straight through. */
-    fun remember(zone: String, key: String?) {
+    fun remember(
+        zone: String,
+        key: String?,
+    ) {
         if (key != null) last[zone] = key
     }
 
@@ -125,14 +162,18 @@ fun Modifier.keyFocusTarget(
                 FocusMemoryStore.remember(zone, key)
                 ShellChrome.lastContentFocus = requester
             }
-        }
-        .focusRequester(requester)
+        }.focusRequester(requester)
 }
 
 /**
- * Restores focus by content identity: scrolls [seek] to the remembered key's index in [keys],
- * waits for layout attachment, then focuses it. Returns false when nothing was remembered or
- * the item is gone from the current data (deterministic fallback: the screen's entry focus).
+ * Restores focus by content identity: scrolls [seek] to the remembered key's index in [keys], waits for the target
+ * to be composed, then focuses it. Returns false when nothing was remembered, the item is gone from the current
+ * data, or the target never attaches (deterministic fallback: the screen's entry focus).
+ *
+ * The wait is on the registry, not on a frame count. `scrollToItem` settles the scroll, but a lazy list registers
+ * the target item a measure pass later, and a list whose data lands in the same frame can compose it later still;
+ * polling the registry for the key is the difference between focusing the remembered card and silently falling
+ * back to the top of the row.
  */
 suspend fun restoreKeyFocus(
     zone: String,
@@ -144,11 +185,17 @@ suspend fun restoreKeyFocus(
     val index = keys.indexOf(key)
     if (index < 0) return false
     seek(index)
-    // Two frames: the first settles the scroll, the second attaches the focused node.
+    // One frame for the measure pass the seek scheduled, then the item's requester exists to be focused.
     withFrameNanos { }
-    withFrameNanos { }
-    return registry[key]?.awaitFocus() ?: false
+    repeat(ATTACH_FRAMES) {
+        if (registry[key]?.tryFocus() == true) return true
+        withFrameNanos { }
+    }
+    return false
 }
+
+/** Frames a restored item may take to attach before the restore gives up and the entry focus wins. */
+private const val ATTACH_FRAMES = 8
 
 /** Arbitration for modal surfaces. Blocking ones (kids veil, profile picker, PIN gate) always win. */
 object OverlayCoordinator {
@@ -161,12 +208,9 @@ object OverlayCoordinator {
     /** In-page modals on screen; the shell takes the top bar down while there is one. */
     var modals by mutableStateOf(0)
 
-    fun canOpenTransient(): Boolean = !locked
-
-    fun anyOpen(): Boolean = locked || AllAppsOverlayState.open || CleanerOverlayState.open || TvDialogs.current != null || AppLauncher.lockedOpen != null
+    fun anyOpen(): Boolean = locked || CleanerOverlayState.open || TvDialogs.current != null || AppLauncher.lockedOpen != null
 
     fun closeTransient() {
-        AllAppsOverlayState.hide()
         CleanerOverlayState.hide()
         AppLauncher.dismissLockedOpen()
     }
@@ -176,7 +220,7 @@ object OverlayCoordinator {
 private val focusTraps = mutableListOf<Any>()
 
 /** Keeps D-pad focus inside a modal and asks the shell to restore content focus when it closes. */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Modifier.trapFocus(): Modifier {
     val everFocused = remember { booleanArrayOf(false) }
@@ -196,11 +240,13 @@ fun Modifier.trapFocus(): Modifier {
 }
 
 /** Full-screen tap-to-dismiss backdrop. Uses pointer input, not clickable, so `canFocus = false`
-    never lands on this node — that flag would inherit down and make the whole dialog subtree
-    unfocusable (the bug that left TV dialogs deaf to the D-pad). */
-fun Modifier.dismissScrim(onDismiss: () -> Unit): Modifier = this
-    .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+ never lands on this node — that flag would inherit down and make the whole dialog subtree
+ unfocusable (the bug that left TV dialogs deaf to the D-pad). */
+fun Modifier.dismissScrim(onDismiss: () -> Unit): Modifier =
+    this
+        .pointerInput(Unit) { detectTapGestures { onDismiss() } }
 
 /** Swallows taps on panel content so they never reach the backdrop behind it. */
-fun Modifier.swallowTaps(): Modifier = this
-    .pointerInput(Unit) { detectTapGestures { } }
+fun Modifier.swallowTaps(): Modifier =
+    this
+        .pointerInput(Unit) { detectTapGestures { } }

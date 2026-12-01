@@ -44,16 +44,6 @@ object VenueWeather {
         } ?: places.firstOrNull()
     }
 
-    /** "UTC-5", "UTC+5:30", or "UTC" for an offset in seconds. */
-    fun utcLabel(offsetSec: Int): String {
-        if (offsetSec == 0) return "UTC"
-        val sign = if (offsetSec < 0) "-" else "+"
-        val minutes = kotlin.math.abs(offsetSec) / 60
-        val h = minutes / 60
-        val m = minutes % 60
-        return "UTC$sign$h" + if (m == 0) "" else ":%02d".format(m)
-    }
-
     /** The wall-clock time at the venue, in the device's 12/24-hour style. */
     fun localTime(nowMs: Long, offsetSec: Int, clock24: Boolean): String {
         val pattern = if (clock24) "HH:mm" else "h:mm a"

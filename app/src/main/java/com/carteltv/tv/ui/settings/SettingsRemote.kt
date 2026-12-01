@@ -1,7 +1,18 @@
 package com.carteltv.tv.ui.settings
 
+import android.view.KeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.carteltv.tv.R
+import com.carteltv.tv.data.remap.KeyRemap
+import com.carteltv.tv.data.remap.KeyRemapService
+import com.carteltv.tv.data.watch.WatchNextRepository
+import com.carteltv.tv.engine.stability.HomeAuthority
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.core.suspendRunCatching
 
@@ -52,8 +63,8 @@ private fun homeRowName(
 
 /** Home's rows in their order; picking one offers to show, hide or move it. */
 private fun pickHomeRow(ctx: Context) {
-    val order = AppPreferences.homeRows()
-    val hidden = AppPreferences.hiddenHomeRows()
+    val order = AppPreferences.home.homeRows()
+    val hidden = AppPreferences.home.hiddenHomeRows()
     val names =
         order.map { id ->
             val name = homeRowName(ctx, id)
@@ -66,7 +77,7 @@ private fun editHomeRow(
     ctx: Context,
     id: String,
 ) {
-    val hidden = AppPreferences.hiddenHomeRows()
+    val hidden = AppPreferences.home.hiddenHomeRows()
     val actions =
         listOf(
             ctx.getString(if (id in hidden) R.string.settings_show else R.string.settings_hide),
@@ -75,13 +86,13 @@ private fun editHomeRow(
         )
     TvDialogs.menu(homeRowName(ctx, id), actions, onCancel = { pickHomeRow(ctx) }) { pick ->
         if (pick == 0) {
-            AppPreferences.setHiddenHomeRows(if (id in hidden) hidden - id else hidden + id)
+            AppPreferences.home.setHiddenHomeRows(if (id in hidden) hidden - id else hidden + id)
         } else {
-            val order = AppPreferences.homeRows().toMutableList()
+            val order = AppPreferences.home.homeRows().toMutableList()
             val from = order.indexOf(id)
             val to = (from + if (pick == 1) -1 else 1).coerceIn(order.indices)
             order.add(to, order.removeAt(from))
-            AppPreferences.setHomeRows(order)
+            AppPreferences.home.setHomeRows(order)
         }
         pickHomeRow(ctx)
     }
@@ -89,36 +100,36 @@ private fun editHomeRow(
 
 internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUiState) {
     scope.item {
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        val resources = androidx.compose.ui.platform.LocalResources.current
-        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        val ctx = LocalContext.current
+        val resources = LocalResources.current
+        val lifecycleOwner = LocalLifecycleOwner.current
 
-        var sinkOn by remember { mutableStateOf(com.carteltv.tv.data.remap.KeyRemapService.isEnabled(ctx)) }
-        var overrideHome by remember { mutableStateOf(AppPreferences.overrideHomeButton) }
-        var enhancedHome by remember { mutableStateOf(AppPreferences.enhancedHomeDetection) }
-        var overrideBack by remember { mutableStateOf(AppPreferences.overrideBackButton) }
-        var startOnBoot by remember { mutableStateOf(AppPreferences.startOnBoot) }
-        var showWatchNext by remember { mutableStateOf(AppPreferences.showWatchNext) }
+        var sinkOn by remember { mutableStateOf(KeyRemapService.isEnabled(ctx)) }
+        var overrideHome by remember { mutableStateOf(AppPreferences.general.overrideHomeButton) }
+        var enhancedHome by remember { mutableStateOf(AppPreferences.general.enhancedHomeDetection) }
+        var overrideBack by remember { mutableStateOf(AppPreferences.general.overrideBackButton) }
+        var startOnBoot by remember { mutableStateOf(AppPreferences.general.startOnBoot) }
+        var showWatchNext by remember { mutableStateOf(AppPreferences.general.showWatchNext) }
 
-        val canWrite = remember { com.carteltv.tv.engine.stability.HomeAuthority.canWriteSecure(ctx) }
+        val canWrite = remember { HomeAuthority.canWriteSecure(ctx) }
         var grantLine by remember { mutableStateOf<String?>(null) }
         var bindTick by remember { mutableIntStateOf(0) }
 
         DisposableEffect(lifecycleOwner) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
                     val wasOn = sinkOn
-                    val nowOn = com.carteltv.tv.data.remap.KeyRemapService.isEnabled(ctx)
+                    val nowOn = KeyRemapService.isEnabled(ctx)
                     sinkOn = nowOn
-                    if (nowOn && (!wasOn || !AppPreferences.accessibilityDefaultsConfigured)) {
-                        AppPreferences.accessibilityDefaultsConfigured = true
-                        AppPreferences.overrideHomeButton = true
-                        AppPreferences.overrideBackButton = true
-                        AppPreferences.startOnBoot = true
+                    if (nowOn && (!wasOn || !AppPreferences.general.accessibilityDefaultsConfigured)) {
+                        AppPreferences.general.accessibilityDefaultsConfigured = true
+                        AppPreferences.general.overrideHomeButton = true
+                        AppPreferences.general.overrideBackButton = true
+                        AppPreferences.general.startOnBoot = true
                         overrideHome = true
                         overrideBack = true
                         startOnBoot = true
-                        com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
+                        KeyRemapService.notifyPrefsChanged(ctx)
                     }
                 }
             }
@@ -143,28 +154,28 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         ) {
             if (!sinkOn && canWrite) {
                 val svc = "com.carteltv.tv/com.carteltv.tv.data.remap.KeyRemapService"
-                val cur = android.provider.Settings.Secure.getString(
+                val cur = Settings.Secure.getString(
                     ctx.contentResolver,
-                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                 ) ?: ""
-                runCatching {
-                    android.provider.Settings.Secure.putString(
+                suspendRunCatching {
+                    Settings.Secure.putString(
                         ctx.contentResolver,
-                        android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                         if (cur.isBlank()) svc else "$cur:$svc",
                     )
-                    android.provider.Settings.Secure.putInt(
-                        ctx.contentResolver, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1,
+                    Settings.Secure.putInt(
+                        ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1,
                     )
                     sinkOn = true
-                    AppPreferences.accessibilityDefaultsConfigured = true
-                    AppPreferences.overrideHomeButton = true
+                    AppPreferences.general.accessibilityDefaultsConfigured = true
+                    AppPreferences.general.overrideHomeButton = true
                     overrideHome = true
-                    com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
+                    KeyRemapService.notifyPrefsChanged(ctx)
                     grantLine = resources.getString(R.string.settings_the_accessibility_service_is_on)
                 }
             } else {
-                com.carteltv.tv.data.remap.KeyRemapService.openAccessibilitySettings(ctx)
+                KeyRemapService.openAccessibilitySettings(ctx)
             }
         }
         grantLine?.let { Result(it) }
@@ -180,8 +191,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
                 return@ToggleRow
             }
             overrideHome = !overrideHome
-            AppPreferences.overrideHomeButton = overrideHome
-            com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
+            AppPreferences.general.overrideHomeButton = overrideHome
+            KeyRemapService.notifyPrefsChanged(ctx)
         }
 
         ToggleRow(
@@ -195,8 +206,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
                 return@ToggleRow
             }
             enhancedHome = !enhancedHome
-            AppPreferences.enhancedHomeDetection = enhancedHome
-            com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
+            AppPreferences.general.enhancedHomeDetection = enhancedHome
+            KeyRemapService.notifyPrefsChanged(ctx)
         }
         Caption(stringResource(R.string.settings_enhanced_home_detection_may_affect_the))
 
@@ -207,7 +218,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             focus = null,
         ) {
             overrideBack = !overrideBack
-            AppPreferences.overrideBackButton = overrideBack
+            AppPreferences.general.overrideBackButton = overrideBack
         }
 
         ToggleRow(
@@ -217,7 +228,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             focus = null,
         ) {
             startOnBoot = !startOnBoot
-            AppPreferences.startOnBoot = startOnBoot
+            AppPreferences.general.startOnBoot = startOnBoot
         }
 
         ToggleRow(
@@ -227,8 +238,8 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             focus = null,
         ) {
             showWatchNext = !showWatchNext
-            AppPreferences.showWatchNext = showWatchNext
-            com.carteltv.tv.data.watch.WatchNextRepository.invalidate()
+            AppPreferences.general.showWatchNext = showWatchNext
+            WatchNextRepository.invalidate()
         }
 
         ValueRow(
@@ -239,23 +250,23 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
             pickHomeRow(ctx)
         }
 
-        // "Navigation Sounds" removed: the real click-sound gate is AppPreferences.focusSounds
+        // "Navigation Sounds" removed: the real click-sound gate is AppPreferences.general.focusSounds
         // (read in Theme.kt); navSounds never had a reader.
 
         Section(stringResource(R.string.settings_assigned_keys))
-        val binds = remember(bindTick, st.capturePending) { AppPreferences.remapBindings() }
+        val binds = remember(bindTick, st.capturePending) { AppPreferences.general.remapBindings() }
         if (binds.isEmpty()) {
             Caption(stringResource(R.string.settings_no_keys_are_assigned_yet))
         } else {
             binds.forEach { b ->
                 ValueRow(
-                    title = "${com.carteltv.tv.data.remap.KeyRemap.keyLabel(b.keyCode)} · " +
-                        if (b.flavor == com.carteltv.tv.data.remap.KeyRemap.Flavor.PLAIN) stringResource(R.string.settings_press) else stringResource(R.string.settings_hold),
-                    desc = com.carteltv.tv.data.remap.KeyRemap.actionById(b.action)?.label ?: b.action,
+                    title = "${KeyRemap.keyLabel(b.keyCode)} · " +
+                        if (b.flavor == KeyRemap.Flavor.PLAIN) stringResource(R.string.settings_press) else stringResource(R.string.settings_hold),
+                    desc = KeyRemap.actionById(b.action)?.label ?: b.action,
                     value = stringResource(R.string.settings_clear), focus = null,
                 ) {
-                    AppPreferences.clearRemapBinding(b)
-                    com.carteltv.tv.data.remap.KeyRemapService.notifyPrefsChanged(ctx)
+                    AppPreferences.general.clearRemapBinding(b)
+                    KeyRemapService.notifyPrefsChanged(ctx)
                     bindTick++
                 }
             }
@@ -264,7 +275,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         Section(stringResource(R.string.settings_new_assignment))
         Caption(stringResource(R.string.settings_select_an_action_then_assign_a))
         var pickedAction by remember { mutableStateOf<String?>(null) }
-        com.carteltv.tv.data.remap.KeyRemap.ACTIONS.forEach { a ->
+        KeyRemap.ACTIONS.forEach { a ->
             ChoiceRow(
                 title = a.label,
                 selected = pickedAction == a.id,
@@ -278,7 +289,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         ) {
             pickedAction?.let {
                 st.actionForCapture = it
-                st.capturePending = com.carteltv.tv.data.remap.KeyRemap.Flavor.PLAIN
+                st.capturePending = KeyRemap.Flavor.PLAIN
             }
         }
         ValueRow(
@@ -288,7 +299,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
         ) {
             pickedAction?.let {
                 st.actionForCapture = it
-                st.capturePending = com.carteltv.tv.data.remap.KeyRemap.Flavor.LONG
+                st.capturePending = KeyRemap.Flavor.LONG
             }
         }
         if (pickedAction == null) Caption(stringResource(R.string.settings_select_an_action_first))
@@ -297,7 +308,7 @@ internal fun remotePage(scope: LazyListScope, focus: FocusRequester, st: RemapUi
 
 @Composable
 internal fun KeyCaptureOverlay(
-    onCaptured: (com.carteltv.tv.data.remap.KeyRemap.Flavor, Int) -> Unit,
+    onCaptured: (KeyRemap.Flavor, Int) -> Unit,
     onCancel: () -> Unit,
 ) {
     var downMs by remember { mutableLongStateOf(0L) }
@@ -312,7 +323,7 @@ internal fun KeyCaptureOverlay(
             .onPreviewKeyEvent { ev ->
                 when {
                     ev.type == KeyEventType.KeyDown -> {
-                        if (ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                        if (ev.key.nativeKeyCode == KeyEvent.KEYCODE_BACK) {
                             onCancel(); true
                         } else {
                             if (downMs == 0L) downMs = System.currentTimeMillis()
@@ -323,8 +334,8 @@ internal fun KeyCaptureOverlay(
                         val held = System.currentTimeMillis() - downMs
                         downMs = 0L
                         val flavor = if (held >= 800)
-                            com.carteltv.tv.data.remap.KeyRemap.Flavor.LONG
-                        else com.carteltv.tv.data.remap.KeyRemap.Flavor.PLAIN
+                            KeyRemap.Flavor.LONG
+                        else KeyRemap.Flavor.PLAIN
                         onCaptured(flavor, ev.key.nativeKeyCode)
                         true
                     }
@@ -334,10 +345,10 @@ internal fun KeyCaptureOverlay(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.settings_press_a_key), fontSize = ThemeSpec.Type.title, fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(stringResource(R.string.settings_press_a_key), fontSize = ThemeSpec.Type.title, fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(stringResource(R.string.settings_press_or_hold_the_key_you),
-                fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

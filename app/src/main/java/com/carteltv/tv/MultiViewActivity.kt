@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import com.carteltv.tv.engine.stability.BackgroundWorkScheduler
 import com.carteltv.tv.ui.components.TvDialogHost
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.multiview.MultiViewScreen
@@ -23,6 +24,7 @@ class MultiViewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycle.addObserver(BackgroundWorkScheduler.playerLifecycle)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             CartelTheme {

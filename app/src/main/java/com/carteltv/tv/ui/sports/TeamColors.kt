@@ -5,6 +5,7 @@ import androidx.compose.ui.res.stringResource
 import com.carteltv.tv.R
 import com.carteltv.tv.data.espn.EspnDateMapper
 import com.carteltv.tv.data.espn.EspnScoreboardClient
+import com.carteltv.tv.data.espn.ScoreboardModel
 import com.carteltv.tv.data.espn.SportsTimeZone
 
 /** A team plate's two ends: [outer] sits behind the logo, [inner] fades toward the centre of the bug. */
@@ -72,12 +73,12 @@ internal fun clockLabel(game: EspnScoreboardClient.Score): String {
             else -> stringResource(R.string.sports_period_nth, game.period)
         } + " $clock"
     } else {
-        (status ?: game.detail).uppercase()
+        status ?: game.detail
     }
 }
 
 /**
- * The game's state in words for tiles and shelves: "LIVE 2ND 9:33" while running, "LIVE IN 12 MIN"
+ * The game's state in words for tiles and shelves: "Live 2nd 9:33" while running, "Live in 12 min"
  * once a game is close, the start clock further out, and the feed's final word when done.
  */
 @Composable
@@ -87,7 +88,13 @@ internal fun stateLabel(
 ): String =
     when (game.state) {
         "in" -> {
-            "${stringResource(R.string.sports_live_badge)} ${clockLabel(game)}"
+            // A game stopped for weather or a suspension is on the schedule, not on the air: calling it "Live"
+            // beside a frozen clock is the one thing a viewer cannot tell from a stuck feed.
+            if (ScoreboardModel.suspended(game)) {
+                game.shortDetail?.takeIf { it.isNotBlank() } ?: game.detail
+            } else {
+                "${stringResource(R.string.common_live)} ${clockLabel(game)}"
+            }
         }
 
         "pre" -> {

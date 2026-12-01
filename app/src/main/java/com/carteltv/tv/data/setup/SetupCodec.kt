@@ -1,6 +1,8 @@
 package com.carteltv.tv.data.setup
 
+import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.PlaybackPreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.ByteArrayInputStream
@@ -40,28 +42,28 @@ object SetupCodec {
         val showWatchNext: Boolean = true,
     )
 
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.json
+    private val json get() = HttpSupport.json
 
     /** Current configuration as a snapshot. */
     fun capture(): Snapshot = Snapshot(
-        homeRows = AppPreferences.homeRows(),
-        hiddenHomeRows = AppPreferences.hiddenHomeRows().toList(),
-        hiddenApps = AppPreferences.hiddenApps().toList(),
-        favouriteApps = AppPreferences.favouriteApps(),
-        countdownTargetMs = AppPreferences.countdownTargetMs,
-        cwHideTitles = AppPreferences.cwHideTitles,
-        cwColumns = AppPreferences.cwColumns,
-        bufferPreset = AppPreferences.bufferPreset.name,
-        ambience = AppPreferences.ambienceEnabled,
-        city = AppPreferences.cityName,
-        lat = AppPreferences.weatherLat,
-        lon = AppPreferences.weatherLon,
-        debridProvider = AppPreferences.debridProvider,
-        overrideHomeButton = AppPreferences.overrideHomeButton,
-        enhancedHomeDetection = AppPreferences.enhancedHomeDetection,
-        overrideBackButton = AppPreferences.overrideBackButton,
-        startOnBoot = AppPreferences.startOnBoot,
-        showWatchNext = AppPreferences.showWatchNext,
+        homeRows = AppPreferences.home.homeRows(),
+        hiddenHomeRows = AppPreferences.home.hiddenHomeRows().toList(),
+        hiddenApps = AppPreferences.home.hiddenApps().toList(),
+        favouriteApps = AppPreferences.home.favouriteApps(),
+        countdownTargetMs = AppPreferences.watchHistory.countdownTargetMs,
+        cwHideTitles = AppPreferences.playback.cwHideTitles,
+        cwColumns = AppPreferences.playback.cwColumns,
+        bufferPreset = AppPreferences.playback.bufferPreset.name,
+        ambience = AppPreferences.playback.ambienceEnabled,
+        city = AppPreferences.weather.cityName,
+        lat = AppPreferences.weather.weatherLat,
+        lon = AppPreferences.weather.weatherLon,
+        debridProvider = AppPreferences.debrid.debridProvider,
+        overrideHomeButton = AppPreferences.general.overrideHomeButton,
+        enhancedHomeDetection = AppPreferences.general.enhancedHomeDetection,
+        overrideBackButton = AppPreferences.general.overrideBackButton,
+        startOnBoot = AppPreferences.general.startOnBoot,
+        showWatchNext = AppPreferences.general.showWatchNext,
     )
 
     /** Snapshot → CARTEL-….code (gzip + Crockford base32, dashed for reading aloud). */
@@ -96,28 +98,28 @@ object SetupCodec {
     /** Returns the pre-apply snapshot so the caller can offer UNDO. */
     fun apply(s: Snapshot): String {
         val before = capture()
-        if (s.homeRows.isNotEmpty()) AppPreferences.setHomeRows(s.homeRows)
-        if (s.hiddenHomeRows.isNotEmpty()) AppPreferences.setHiddenHomeRows(s.hiddenHomeRows.toSet())
-        AppPreferences.setHiddenApps(s.hiddenApps.toSet())
-        AppPreferences.setFavouriteApps(s.favouriteApps)
-        if (s.countdownTargetMs > 0) AppPreferences.countdownTargetMs = s.countdownTargetMs
-        AppPreferences.cwHideTitles = s.cwHideTitles
-        AppPreferences.cwColumns = s.cwColumns
-        AppPreferences.BufferPreset.entries.firstOrNull { it.name == s.bufferPreset }
-            ?.let { AppPreferences.bufferPreset = it }
-        AppPreferences.ambienceEnabled = s.ambience
-        if (s.city.isNotBlank()) AppPreferences.cityName = s.city
-        if (s.lat != 0.0 || s.lon != 0.0) { AppPreferences.weatherLat = s.lat; AppPreferences.weatherLon = s.lon }
-        AppPreferences.debridProvider = s.debridProvider
-        AppPreferences.overrideHomeButton = s.overrideHomeButton
-        AppPreferences.enhancedHomeDetection = s.enhancedHomeDetection
-        AppPreferences.overrideBackButton = s.overrideBackButton
-        AppPreferences.startOnBoot = s.startOnBoot
-        AppPreferences.showWatchNext = s.showWatchNext
+        if (s.homeRows.isNotEmpty()) AppPreferences.home.setHomeRows(s.homeRows)
+        if (s.hiddenHomeRows.isNotEmpty()) AppPreferences.home.setHiddenHomeRows(s.hiddenHomeRows.toSet())
+        AppPreferences.home.setHiddenApps(s.hiddenApps.toSet())
+        AppPreferences.home.setFavouriteApps(s.favouriteApps)
+        if (s.countdownTargetMs > 0) AppPreferences.watchHistory.countdownTargetMs = s.countdownTargetMs
+        AppPreferences.playback.cwHideTitles = s.cwHideTitles
+        AppPreferences.playback.cwColumns = s.cwColumns
+        PlaybackPreferences.BufferPreset.entries.firstOrNull { it.name == s.bufferPreset }
+            ?.let { AppPreferences.playback.bufferPreset = it }
+        AppPreferences.playback.ambienceEnabled = s.ambience
+        if (s.city.isNotBlank()) AppPreferences.weather.cityName = s.city
+        if (s.lat != 0.0 || s.lon != 0.0) { AppPreferences.weather.weatherLat = s.lat; AppPreferences.weather.weatherLon = s.lon }
+        AppPreferences.debrid.debridProvider = s.debridProvider
+        AppPreferences.general.overrideHomeButton = s.overrideHomeButton
+        AppPreferences.general.enhancedHomeDetection = s.enhancedHomeDetection
+        AppPreferences.general.overrideBackButton = s.overrideBackButton
+        AppPreferences.general.startOnBoot = s.startOnBoot
+        AppPreferences.general.showWatchNext = s.showWatchNext
         return encode(before)
     }
 
-    /* ── Crockford base32 (no I/L/O/U confusion when spoken aloud) ── */
+    // Crockford base32: no I/L/O/U confusion when spoken aloud.
     private const val ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
     fun base32Encode(data: ByteArray): String {

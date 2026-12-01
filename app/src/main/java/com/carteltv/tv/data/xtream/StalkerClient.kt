@@ -1,13 +1,25 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.data.xtream
 
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
+import com.carteltv.tv.AppScope
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.provider.ProviderType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.TimeZone
@@ -17,6 +29,9 @@ import java.util.TimeZone
  * Live channels, groups, the portal's short guide and the portal's movies and series are supported.
  * Stream links are requested from the portal when playback starts, so [liveUrl] returns a `stalker://` address
  * that [Resolver] turns into the real link inside the player.
+ *
+ * The channel and genre lists are one snapshot, saved to disk: a launch opens that instead of crawling the portal,
+ * and a snapshot past [TTL_MS] is crawled again behind the screen that asked for it.
  */
 class StalkerClient(
     portal: String,
@@ -75,11 +90,11 @@ class StalkerClient(
                 last = e
             }
         }
-        throw IllegalStateException("Could not reach the portal${last?.message?.let { ": ${HttpSupport.redact(it)}" } ?: ""}")
+        throw IOException("Could not reach the portal", last)
     }
 
     /** A portal call; a plain-text auth failure (their way of saying the token lapsed) triggers one fresh login. */
-    private fun call(query: String): kotlinx.serialization.json.JsonElement? {
+    private fun call(query: String): JsonElement {
         var ep = endpoint ?: login()
         repeat(2) { attempt ->
             val body = get(ep, query, true)
@@ -90,43 +105,47 @@ class StalkerClient(
                 ep = login()
             }
         }
-        return null
+        throw IOException("The portal did not answer")
     }
 
     override suspend fun authenticate(): Pair<UserInfo?, ServerInfo?> {
         if (!StalkerParser.macValid(mac)) throw IllegalStateException("MAC address must look like 00:1A:79:12:34:56")
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { login() }
+        withContext(Dispatchers.IO) { login() }
         return UserInfo(username = mac.trim().uppercase()) to null
     }
 
     private fun filterCats(cats: List<Category>): List<Category> =
-        if (AppPreferences.englishOnly) cats.filter { LanguageFilter.keep(it.category_name, AppPreferences.contentLanguages) } else cats
+        if (AppPreferences.language.englishOnly) {
+            cats.filter {
+                LanguageFilter.keep(it.category_name, AppPreferences.language.contentLanguages)
+            }
+        } else {
+            cats
+        }
 
     override suspend fun liveCategories(): List<Category> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            filterCats(StalkerParser.genres(call("type=itv&action=get_genres")))
+        withContext(Dispatchers.IO) {
+            filterCats(listing().genres)
         }
 
     override suspend fun liveStreams(categoryId: String?): List<LiveStream> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val all = StalkerParser.channels(call("type=itv&action=get_all_channels")).ifEmpty { crawl() }
-            channels = all.associateBy { it.longId }
-            val cats = StalkerParser.genres(call("type=itv&action=get_genres"))
+        withContext(Dispatchers.IO) {
+            val listing = listing()
             val blocked =
-                if (AppPreferences.englishOnly) {
+                if (AppPreferences.language.englishOnly) {
                     LanguageFilter.blockedCategoryIds(
-                        cats,
-                        AppPreferences.contentLanguages,
+                        listing.genres,
+                        AppPreferences.language.contentLanguages,
                     )
                 } else {
                     emptySet()
                 }
-            all
+            listing.channels
                 .asSequence()
                 .filter { categoryId == null || it.genreId == categoryId }
                 .filter {
-                    !AppPreferences.englishOnly ||
-                        (it.genreId !in blocked && LanguageFilter.keep(it.name, AppPreferences.contentLanguages))
+                    !AppPreferences.language.englishOnly ||
+                        (it.genreId !in blocked && LanguageFilter.keep(it.name, AppPreferences.language.contentLanguages))
                 }.map {
                     LiveStream(
                         num = it.number,
@@ -138,6 +157,117 @@ class StalkerClient(
                     )
                 }.toList()
         }
+
+    /**
+     * The portal's channel and genre lists as one snapshot. Saved to disk, so a launch reads them instead of asking
+     * the portal for every channel again (a portal without `get_all_channels` costs up to sixty paged requests).
+     */
+    private class Listing(
+        val channels: List<StalkerParser.Channel>,
+        val genres: List<Category>,
+    )
+
+    private val listingDisk = CatalogDiskCache("stalker_live.json", StalkerParser.Channel.serializer())
+    private val genresDisk = CatalogDiskCache("stalker_genres.json", Category.serializer())
+
+    private val listingLock = Mutex()
+
+    @Volatile private var held: Listing? = null
+
+    @Volatile private var heldAt = 0L
+
+    @Volatile private var crawling = false
+
+    /**
+     * The snapshot every live screen reads. A held one is served until [TTL_MS] passes. On a cold start the saved
+     * copy is served at once, and a copy past [TTL_MS] crawls behind the caller instead of in front of it; only a
+     * caller with nothing saved waits for the portal. The lock covers the snapshot, never a crawl, so a second
+     * screen is not queued behind sixty paged requests.
+     */
+    private suspend fun listing(): Listing = listingLock.withLock { readable() } ?: install(fetch())
+
+    /** The held snapshot, else the saved one, with a crawl started behind the caller when either is past [TTL_MS]. */
+    private suspend fun readable(): Listing? {
+        val now = System.currentTimeMillis()
+        val kept = held
+        if (kept != null && now - heldAt < TTL_MS) return kept
+        if (kept != null) {
+            adopt(kept, now)
+            crawlBehind()
+            return kept
+        }
+        val saved = saved(now) ?: return null
+        adopt(saved.listing, now)
+        if (now - saved.savedAt >= TTL_MS) crawlBehind()
+        return saved.listing
+    }
+
+    /** Takes [fresh] as the snapshot every screen and playback resolver reads, and saves it. */
+    private suspend fun install(fresh: Listing): Listing =
+        listingLock.withLock {
+            val now = System.currentTimeMillis()
+            held = fresh
+            heldAt = now
+            channels = fresh.channels.associateBy { it.longId }
+            save(fresh, now)
+            fresh
+        }
+
+    /** Sets the snapshot without re-saving a copy that came off the disk. */
+    private fun adopt(
+        listing: Listing,
+        at: Long,
+    ) {
+        held = listing
+        heldAt = at
+        channels = listing.channels.associateBy { it.longId }
+    }
+
+    /** The portal's own lists, fetched now; the caller waits only because it had nothing to show. */
+    private suspend fun fetch(): Listing =
+        Listing(
+            channels = StalkerParser.channels(call("type=itv&action=get_all_channels")).ifEmpty { crawl() },
+            genres = StalkerParser.genres(call("type=itv&action=get_genres")),
+        )
+
+    private fun crawlBehind() {
+        if (crawling) return
+        crawling = true
+        AppScope.io.launch {
+            try {
+                // A portal that refuses leaves the held snapshot standing; the next expiry tries again.
+                suspendRunCatching { install(fetch()) }
+            } finally {
+                crawling = false
+            }
+        }
+    }
+
+    private class Saved(val listing: Listing, val savedAt: Long)
+
+    private suspend fun saved(now: Long): Saved? {
+        val dir = CatalogDiskCache.dir ?: return null
+        val key = CatalogDiskCache.accountKey(this)
+        return withContext(Dispatchers.IO) {
+            val channelRows = listingDisk.read(dir, key, now) ?: return@withContext null
+            val genreRows = genresDisk.read(dir, key, now) ?: return@withContext null
+            Saved(Listing(channelRows.streams, genreRows.streams), channelRows.savedAt)
+        }
+    }
+
+    private fun save(
+        listing: Listing,
+        at: Long,
+    ) {
+        val dir = CatalogDiskCache.dir ?: return
+        val key = CatalogDiskCache.accountKey(this)
+        AppScope.io.launch {
+            withContext(Dispatchers.IO) {
+                listingDisk.write(dir, key, at, listing.channels)
+                genresDisk.write(dir, key, at, listing.genres)
+            }
+        }
+    }
 
     /** Portals without `get_all_channels` page through `get_ordered_list` instead. */
     private fun crawl(): List<StalkerParser.Channel> {
@@ -155,19 +285,19 @@ class StalkerClient(
         streamId: Long,
         limit: Int,
     ): List<EpgEntry> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val ch = channels[streamId] ?: return@withContext emptyList()
             val js = runCatching { call("type=itv&action=get_short_epg&ch_id=${ch.id}&size=$limit") }.getOrNull()
             // Portals return the list as a bare array, or wrapped as js.epg / js.data; accept all three.
             val arr =
-                (js as? kotlinx.serialization.json.JsonArray)
-                    ?: (js as? kotlinx.serialization.json.JsonObject)
-                        ?.let { o -> (o["epg"] ?: o["data"]) as? kotlinx.serialization.json.JsonArray }
+                (js as? JsonArray)
+                    ?: (js as? JsonObject)
+                        ?.let { o -> (o["epg"] ?: o["data"]) as? JsonArray }
                     ?: emptyList()
             arr.mapNotNull { e ->
-                val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val o = e as? JsonObject ?: return@mapNotNull null
 
-                fun s(vararg keys: String) = keys.firstNotNullOfOrNull { k -> (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                fun s(vararg keys: String) = keys.firstNotNullOfOrNull { k -> (o[k] as? JsonPrimitive)?.content }
                 EpgEntry(
                     title = s("name", "title"),
                     description = s("descr", "description", "desc"),
@@ -185,15 +315,16 @@ class StalkerClient(
 
     @Volatile private var episodes: Map<String, StalkerParser.Episode> = emptyMap()
 
-    private fun keepVod(name: String): Boolean = !AppPreferences.englishOnly || LanguageFilter.keep(name, AppPreferences.contentLanguages)
+    private fun keepVod(name: String): Boolean =
+        !AppPreferences.language.englishOnly || LanguageFilter.keep(name, AppPreferences.language.contentLanguages)
 
     override suspend fun movieCategories(): List<Category> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             filterCats(StalkerParser.genres(call("type=vod&action=get_categories")))
         }
 
     override suspend fun vodStreams(categoryId: String?): List<VodStream> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val q = categoryId?.let { "&category=$it" } ?: ""
             val all =
                 StalkerParser
@@ -230,10 +361,10 @@ class StalkerClient(
     override suspend fun vodInfo(vodId: Long): VodInfo? {
         val cached = movies[vodId]
         val js = runCatching { call("type=vod&action=get_info&item_id=${cached?.id ?: vodId}") }.getOrNull()
-        val o = js as? kotlinx.serialization.json.JsonObject
-        val info = (o?.get("info") as? kotlinx.serialization.json.JsonObject) ?: o
+        val o = js as? JsonObject
+        val info = (o?.get("info") as? JsonObject) ?: o
 
-        fun s(k: String) = (info?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content
+        fun s(k: String) = (info?.get(k) as? JsonPrimitive)?.content
         // Remember the playable command so movie playback can ask the portal for a fresh link.
         val cmd = s("cmd")?.ifBlank { null } ?: s("video_url")?.ifBlank { null }
         if (cmd != null) {
@@ -258,12 +389,12 @@ class StalkerClient(
     }
 
     override suspend fun seriesCategories(): List<Category> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             filterCats(StalkerParser.genres(call("type=series&action=get_categories")))
         }
 
     override suspend fun series(categoryId: String?): List<Series> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val q = categoryId?.let { "&category=$it" } ?: ""
             val all = StalkerParser.seriesList(call("type=series&action=get_items$q"))
             seriesMeta = all.associateBy { it.longId }
@@ -282,16 +413,19 @@ class StalkerClient(
                 }.toList()
         }
 
-    override suspend fun seriesEpisodes(seriesId: Long): Map<Int, List<Episode>> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    /** The portal's hierarchy carries episodes only; the show's details are the listing's own. */
+    override suspend fun seriesDetails(seriesId: Long): SeriesDetails =
+        withContext(Dispatchers.IO) {
             val sid = seriesMeta[seriesId]?.id ?: seriesId.toString()
             val eps = StalkerParser.episodes(call("type=series&action=get_hierarchy&series_id=$sid"))
             episodes = eps.associateBy { it.id }
-            eps.groupBy { it.season }.mapValues { (_, list) ->
-                list.map { e ->
-                    Episode(id = e.id, title = e.name, episodeNum = e.num, ext = null)
+            val seasons =
+                eps.groupBy { it.season }.mapValues { (_, list) ->
+                    list.map { e ->
+                        Episode(id = e.id, title = e.name, episodeNum = e.num, ext = null)
+                    }
                 }
-            }
+            SeriesDetails(null, seasons)
         }
 
     override fun liveUrl(
@@ -333,9 +467,9 @@ class StalkerClient(
             m.cmd
                 .ifBlank {
                     val info = runCatching { call("type=vod&action=get_info&item_id=${m.id}") }.getOrNull()
-                    val o = info as? kotlinx.serialization.json.JsonObject
-                    val inner = (o?.get("info") as? kotlinx.serialization.json.JsonObject) ?: o
-                    ((inner?.get("cmd") ?: inner?.get("video_url")) as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    val o = info as? JsonObject
+                    val inner = (o?.get("info") as? JsonObject) ?: o
+                    ((inner?.get("cmd") ?: inner?.get("video_url")) as? JsonPrimitive)?.content
                 }?.ifBlank { null } ?: throw IOException("The portal gave no command for ${m.name}")
         val js = call("type=vod&action=create_link&cmd=${URLEncoder.encode(cmd, "UTF-8")}&forced_storage=undefined&disable_ad=0&download=0")
         return StalkerParser.vodLink(js) ?: StalkerParser.playable(cmd).takeIf { it.contains("://") }
@@ -393,5 +527,8 @@ class StalkerClient(
 
     companion object {
         const val SCHEME = "stalker"
+
+        /** How long a held channel and genre snapshot stands before the portal is asked again. */
+        private const val TTL_MS = 10 * 60_000L
     }
 }

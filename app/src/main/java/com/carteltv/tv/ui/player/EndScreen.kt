@@ -40,6 +40,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.net.URLEncoder
 
 private const val END_TAIL_MS = 30_000L
 
@@ -81,14 +82,14 @@ private suspend fun tmdbMovieId(
     year: String?,
 ): String? =
     withContext(Dispatchers.IO) {
-        val key = AppPreferences.tmdbKey.trim()
+        val key = AppPreferences.debrid.tmdbKey.trim()
         if (key.isBlank() || name.isBlank()) return@withContext null
         suspendRunCatching {
             val yearParam = year?.let { "&primary_release_year=$it" }.orEmpty()
             val (url, headers) =
                 DiscoveryFeeds.tmdbRequest(
                     key,
-                    "search/movie?query=${java.net.URLEncoder.encode(name, "UTF-8")}$yearParam&include_adult=false",
+                    "search/movie?query=${URLEncoder.encode(name, "UTF-8")}$yearParam&include_adult=false",
                 )
             Json
                 .parseToJsonElement(HttpSupport.getBlocking(url, headers))
@@ -111,6 +112,7 @@ internal fun EndShelf(
     onGone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (picks.isEmpty()) return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { suspendRunCatching { first.awaitFocus() } }
     DisposableEffect(Unit) { onDispose { onGone() } }
@@ -141,7 +143,7 @@ internal fun EndShelf(
                     height = 168.dp,
                     imageUrl = pick.poster,
                     title = pick.name,
-                    subtitle = listOfNotNull(pick.year, pick.rating).joinToString(" · "),
+                    subtitle = listOfNotNull(pick.year, pick.rating?.label).joinToString(" · "),
                     modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     onClick = { onPick(pick) },
                 )

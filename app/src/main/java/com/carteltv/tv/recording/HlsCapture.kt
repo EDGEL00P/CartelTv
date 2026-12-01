@@ -1,19 +1,25 @@
 package com.carteltv.tv.recording
 
+import android.os.Build
 import com.carteltv.tv.data.network.HttpSupport
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import com.carteltv.tv.data.network.isHttpUrl
+import com.carteltv.tv.data.xtream.LimitedInputStream
 import com.carteltv.tv.engine.stability.PlaybackFailure
 import com.carteltv.tv.engine.stability.StreamReconnectPolicy
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONObject
+import kotlin.coroutines.cancellation.CancellationException
 
 private val BANDWIDTH_ATTR = Regex("BANDWIDTH=(\\d+)")
 
@@ -22,7 +28,7 @@ private val BANDWIDTH_ATTR = Regex("BANDWIDTH=(\\d+)")
  * upgraded with RecorderService anatomy — batches 7 & 8):
  * poll the media playlist; every NEW segment URI gets fetched and appended
  * to one container via a [CaptureSink]. Ends on timeout / size-cap /
- * storage-low / cancelled / stream-lost / ENDLIST.
+ * storage-low / stopped / stream-lost / ENDLIST.
  *
  * Improvements folded in (defpackage/v51.java + h50/og1/hm0):
  *  - sink abstraction: SMB target with local fallback (v51.d)
@@ -45,49 +51,75 @@ class HlsCapture(
     constructor(playlistUrl: String, outFile: File) :
         this(playlistUrl, LocalCaptureSink(outFile) as CaptureSink)
 
-    @Volatile var cancelled = false; private set
+    /** Completed by [stop]; every wait in the capture ends early on it. */
+    private val stopRequest = CompletableDeferred<Unit>()
+    private val stopRequested: Boolean get() = stopRequest.isCompleted
+
     /** True when the network target failed at open and the capture continued on local storage. */
-    @Volatile var fellBack = false; private set
-    @Volatile var lastError: String? = null; private set
-    @Volatile var bytesWritten: Long = 0; private set
-    @Volatile var segmentsWritten = 0; private set
+    @Volatile var fellBack = false
+        private set
+
+    @Volatile var lastError: String? = null
+        private set
+
+    /** Set when the sink could not flush at teardown: the file on disk is shorter than the capture. */
+    @Volatile var flushFailed: String? = null
+        private set
+
+    @Volatile var bytesWritten: Long = 0
+        private set
+
+    @Volatile var segmentsWritten = 0
+        private set
     private val startedAt = System.currentTimeMillis()
     private var lastStatusFlush = 0L
+
     @Volatile private var limitMs = 0L
 
     /** Lengthens a running capture to [durationMs] from its start; it never shortens one. */
-    fun extendTo(durationMs: Long) { limitMs = maxOf(limitMs, durationMs) }
+    fun extendTo(durationMs: Long) {
+        limitMs = maxOf(limitMs, durationMs)
+    }
 
     suspend fun run(
         maxDurationMs: Long = 60_000L,
         minFreeBytes: Long = 500L * 1024L * 1024L,
         maxBytes: Long = 0L,
         stallTimeoutMs: Long = 10_000,
-    ): CaptureEnd = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        extendTo(maxDurationMs)
-        flushStatus("recording")
-        try {
-            val stream = openSink() ?: return@withContext CaptureEnd.NetworkFallback
-            if (isRawStreamUrl(playlistUrl)) {
-                return@withContext runRawStream(stream, start, minFreeBytes, maxBytes)
+    ): CaptureEnd =
+        withContext(Dispatchers.IO) {
+            val start = System.currentTimeMillis()
+            extendTo(maxDurationMs)
+            flushStatus("recording")
+            try {
+                val stream = openSink() ?: return@withContext CaptureEnd.NetworkFallback
+                if (isRawStreamUrl(playlistUrl)) {
+                    return@withContext runRawStream(stream, start, minFreeBytes, maxBytes)
+                }
+                val window = SegmentWindow()
+                while (!stopRequested && System.currentTimeMillis() - start < limitMs) {
+                    pollOnce(stream, window, minFreeBytes, maxBytes, stallTimeoutMs)?.let { return@withContext it }
+                }
+                windowEnd()
+            } catch (e: CancellationException) {
+                flushStatus("stopped")
+                throw e
+            } catch (e: Exception) {
+                // Sinks fail with their library's own types (SMBJ's are unchecked); each one ends the capture as a write error.
+                lastError = e.message
+                flushStatus("error")
+                CaptureEnd.WriteError(e.message ?: "capture failed")
+            } finally {
+                runCatching { sink.close() }
+                // A flush that failed at teardown leaves a short file, so the sidecar and the final notification
+                // have to say so instead of reporting a clean save.
+                sink.closeError?.let { why ->
+                    lastError = "file not flushed: $why"
+                    flushFailed = why
+                    flushStatus("error")
+                }
             }
-            val window = SegmentWindow()
-            while (!cancelled && System.currentTimeMillis() - start < limitMs) {
-                pollOnce(stream, window, minFreeBytes, maxBytes, stallTimeoutMs)?.let { return@withContext it }
-            }
-            flushStatus("finished")
-            return@withContext CaptureEnd.Finished(
-                System.currentTimeMillis() - startedAt, bytesWritten, segmentsWritten)
-        } catch (t: Throwable) {
-            lastError = t.message
-            flushStatus(if (cancelled) "stopped" else "error")
-            return@withContext if (cancelled) CaptureEnd.Stopped
-            else CaptureEnd.WriteError(t.message ?: "capture failed")
-        } finally {
-            runCatching { sink.close() }
         }
-    }
 
     /** Segment bookkeeping for one capture: what was written or given up on, and when data last arrived. */
     private class SegmentWindow {
@@ -97,21 +129,24 @@ class HlsCapture(
     }
 
     /** Opens the sink; null means a network folder failed and the caller should fall back to the device. */
-    private fun openSink(): OutputStream? = try {
-        sink.open()
-    } catch (t: Throwable) {
-        if (sink !is SmbCaptureSink) throw t
-        lastError = "network folder failed, recording on this device"
-        lastStatusFlush = 0   // force the notice into the sidecar
-        flushStatus("fallback_local")
-        val local = localFallback?.invoke()
-        if (local == null) null else {
-            runCatching { sink.close() }
-            sink = local
-            fellBack = true
-            local.open()
+    private fun openSink(): OutputStream? =
+        try {
+            sink.open()
+        } catch (t: Throwable) {
+            if (sink !is SmbCaptureSink) throw t
+            lastError = "network folder failed, recording on this device"
+            lastStatusFlush = 0 // force the notice into the sidecar
+            flushStatus("fallback_local")
+            val local = localFallback?.invoke()
+            if (local == null) {
+                null
+            } else {
+                runCatching { sink.close() }
+                sink = local
+                fellBack = true
+                local.open()
+            }
         }
-    }
 
     /** One governor check + playlist fetch + segment append. Returns the end state, or null to keep polling. */
     private suspend fun pollOnce(
@@ -129,14 +164,15 @@ class HlsCapture(
                 flushStatus("stream_lost")
                 return CaptureEnd.StreamLost
             }
-            kotlinx.coroutines.delay(1500)
+            pause(1500)
             return null
         }
         flushStatus("recording")
         if (pl.encrypted) {
-            lastError = "encrypted HLS not supported"
+            val reason = "encrypted HLS not supported"
+            lastError = reason
             flushStatus("error")
-            return CaptureEnd.WriteError(lastError!!)
+            return CaptureEnd.WriteError(reason)
         }
         val newData = appendNewSegments(pl, stream, window)
         // Segments that left the live window never return; keep the bookkeeping to the window.
@@ -150,13 +186,17 @@ class HlsCapture(
         }
         if (!newData) {
             // Cadence: half the target duration, clamped sane
-            kotlinx.coroutines.delay(pl.targetDurationMs.coerceIn(1500L, 15_000L) / 2)
+            pause(pl.targetDurationMs.coerceIn(1500L, 15_000L) / 2)
         }
         return null
     }
 
     /** Fetches and appends every unseen segment in order. Returns whether any data was written. */
-    private fun appendNewSegments(pl: Playlist, stream: OutputStream, window: SegmentWindow): Boolean {
+    private fun appendNewSegments(
+        pl: Playlist,
+        stream: OutputStream,
+        window: SegmentWindow,
+    ): Boolean {
         var newData = false
         for (sg in pl.segments) {
             if (sg in window.seen) continue
@@ -168,7 +208,7 @@ class HlsCapture(
                 segmentsWritten++
                 newData = true
                 window.lastData = System.currentTimeMillis()
-            } else if (window.failures.merge(sg, 1, Int::plus)!! < MAX_SEGMENT_ATTEMPTS) {
+            } else if ((window.failures.merge(sg, 1, Int::plus) ?: 1) < MAX_SEGMENT_ATTEMPTS) {
                 // Retry next poll; later segments wait so the container stays in order.
                 break
             } else {
@@ -208,7 +248,8 @@ class HlsCapture(
         val policy = StreamReconnectPolicy(jitter = 0.25)
         val buf = ByteArray(64 * 1024)
         var lastSpaceCheck = 0L
-        fun live() = !cancelled && System.currentTimeMillis() - start < limitMs
+
+        fun live() = !stopRequested && System.currentTimeMillis() - start < limitMs
         while (live()) {
             val conn = URL(playlistUrl).openConnection() as HttpURLConnection
             try {
@@ -252,21 +293,40 @@ class HlsCapture(
                 runCatching { conn.disconnect() }
             }
             if (!live()) break
-            val wait = policy.nextDelayMs() ?: run {
-                flushStatus("stream_lost")
-                return CaptureEnd.StreamLost
-            }
-            delay(wait)
+            val wait =
+                policy.nextDelayMs() ?: run {
+                    flushStatus("stream_lost")
+                    return CaptureEnd.StreamLost
+                }
+            pause(wait)
         }
-        flushStatus(if (cancelled) "stopped" else "finished")
-        return if (cancelled) CaptureEnd.Stopped
-        else CaptureEnd.Finished(System.currentTimeMillis() - startedAt, bytesWritten, segmentsWritten)
+        return windowEnd()
+    }
+
+    /** How a capture ends when its window runs out or [stop] is called. */
+    private fun windowEnd(): CaptureEnd {
+        val stopped = stopRequested
+        flushStatus(if (stopped) "stopped" else "finished")
+        return if (stopped) {
+            CaptureEnd.Stopped
+        } else {
+            CaptureEnd.Finished(System.currentTimeMillis() - startedAt, bytesWritten, segmentsWritten)
+        }
+    }
+
+    /** Waits [ms], returning early once [stop] is called. */
+    private suspend fun pause(ms: Long) {
+        withTimeoutOrNull(ms) { stopRequest.await() }
     }
 
     /** Local write failure: fatal, must not be mistaken for a network drop. */
-    private class SinkFailure(cause: java.io.IOException) : RuntimeException(cause.message, cause)
+    private class SinkFailure(
+        cause: IOException,
+    ) : RuntimeException(cause.message, cause)
 
-    fun stop() { cancelled = true }
+    fun stop() {
+        stopRequest.complete(Unit)
+    }
 
     /** Atomic status sidecar: tmp-write + rename, ≥5 s cadence. */
     private fun flushStatus(state: String) {
@@ -274,15 +334,16 @@ class HlsCapture(
         if (state == "recording" && now - lastStatusFlush < 5_000) return
         lastStatusFlush = now
         try {
-            val obj = buildJsonObject {
-                put("state", state)
-                put("bytes", bytesWritten)
-                put("segments", segmentsWritten)
-                put("startedAt", startedAt)
-                put("updatedAt", now)
-                put("error", lastError ?: "")
-                put("path", sink.displayPath)
-            }.toString()
+            val obj =
+                buildJsonObject {
+                    put("state", state)
+                    put("bytes", bytesWritten)
+                    put("segments", segmentsWritten)
+                    put("startedAt", startedAt)
+                    put("updatedAt", now)
+                    put("error", lastError ?: "")
+                    put("path", sink.displayPath)
+                }.toString()
             val sidecar = statusFile(sink) ?: return
             sidecar.parentFile?.mkdirs()
             val tmp = File(sidecar.path + ".tmp")
@@ -290,7 +351,9 @@ class HlsCapture(
             val dst = File(sidecar.path)
             if (dst.exists()) dst.delete()
             tmp.renameTo(dst)
-        } catch (_: Exception) { /* sidecar is advisory; never kill a capture */ }
+        } catch (_: Exception) {
+            // sidecar is advisory; never kill a capture
+        }
     }
 
     private class Playlist(
@@ -303,13 +366,19 @@ class HlsCapture(
     /** Playlist text with metadata. Master playlists (#EXT-X-STREAM-INF)
      *  resolve by recursing into the HIGHEST-BANDWIDTH variant (
      *  first-variant recursion could land on a 480p rendition). Depth-capped. */
-    private fun fetchPlaylist(url: String, depth: Int = 0): Playlist? {
+    private val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
+
+    private fun fetchPlaylist(
+        url: String,
+        depth: Int = 0,
+    ): Playlist? {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
-            conn.connectTimeout = 10_000; conn.readTimeout = HttpSupport.READ_MS
+            conn.connectTimeout = 10_000
+            conn.readTimeout = HttpSupport.READ_MS
             conn.setRequestProperty("User-Agent", USER_AGENT)
             if (conn.responseCode != 200) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = LimitedInputStream(conn.inputStream, MAX_PLAYLIST_BYTES).bufferedReader().use { it.readText() }
             if (depth < 2 && body.contains("#EXT-X-STREAM-INF")) {
                 val picked = pickVariant(body.lines()) ?: body.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }
                 return picked?.let { fetchPlaylist(resolve(url, it), depth + 1) }
@@ -321,31 +390,44 @@ class HlsCapture(
             for (l in body.lines()) {
                 val t = l.trim()
                 when {
-                    t.startsWith("#EXT-X-TARGETDURATION:") ->
+                    t.startsWith("#EXT-X-TARGETDURATION:") -> {
                         t.substringAfter(':').toLongOrNull()?.let { targetMs = it * 1000 }
-                    t == "#EXT-X-ENDLIST" -> endList = true
-                    t.startsWith("#EXT-X-KEY") && !t.contains("METHOD=NONE") -> encrypted = true
+                    }
+
+                    t == "#EXT-X-ENDLIST" -> {
+                        endList = true
+                    }
+
+                    t.startsWith("#EXT-X-KEY") && !t.contains("METHOD=NONE") -> {
+                        encrypted = true
+                    }
                 }
             }
-            val segs = body.lines().asSequence()
-                .map(String::trim)
-                .filterNot { it.isEmpty() || it.startsWith("#") }
-                .map { if (it.isHttpUrl()) it else resolve(base, it) }
-                .toList()
+            val segs =
+                body
+                    .lines()
+                    .asSequence()
+                    .map(String::trim)
+                    .filterNot { it.isEmpty() || it.startsWith("#") }
+                    .map { if (it.isHttpUrl()) it else resolve(base, it) }
+                    .toList()
             return Playlist(segs, targetMs, endList, encrypted)
         } catch (_: Exception) {
             return null
-        } finally { conn.disconnect() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun fetchSegment(segUrl: String): ByteArray? {
         val conn = URL(segUrl).openConnection() as HttpURLConnection
         try {
-            conn.connectTimeout = HttpSupport.CONNECT_MS; conn.readTimeout = HttpSupport.READ_MS
+            conn.connectTimeout = HttpSupport.CONNECT_MS
+            conn.readTimeout = HttpSupport.READ_MS
             conn.setRequestProperty("User-Agent", USER_AGENT)
             if (conn.responseCode != 200) return null
             return conn.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
+                val out = ByteArrayOutputStream()
                 val buf = ByteArray(64 * 1024)
                 var total = 0L
                 while (true) {
@@ -359,25 +441,39 @@ class HlsCapture(
             }
         } catch (_: Exception) {
             return null
-        } finally { conn.disconnect() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     companion object {
         private const val MAX_SEGMENT_ATTEMPTS = 3
         private const val MAX_SEGMENT_BYTES = 64L * 1024 * 1024
-        private const val MAX_TRACKED_SEGMENTS = 1_000
 
         /** v51.c spoofs ExoPlayer's UA — provider portals whitelist it. */
-        val USER_AGENT: String = "CartelTV (Linux;Android " +
-            android.os.Build.VERSION.RELEASE + ") ExoPlayerLib/1.4.1"
+        val USER_AGENT: String =
+            "CartelTV (Linux;Android " +
+                Build.VERSION.RELEASE + ") ExoPlayerLib/1.4.1"
 
-        fun statusFile(sink: CaptureSink): File? = when (sink) {
-            is LocalCaptureSink -> File(sink.displayPath + ".status")
-            else -> null   // SMB sidecars would need a second share round-trip; skip
+        fun statusFile(sink: CaptureSink): File? =
+            when (sink) {
+                is LocalCaptureSink -> File(sink.displayPath + ".status")
+                else -> null // SMB sidecars would need a second share round-trip; skip
+            }
+
+        /**
+         * True when the capture that wrote [recording] ended in error, which includes a teardown flush that never
+         * reached the disk. Reads the sidecar [flushStatus] writes, and answers false when there is none: files from
+         * before it existed, and every SAF/SMB target, which writes none.
+         */
+        fun endedInError(recording: File): Boolean {
+            val sidecar = File(recording.path + ".status")
+            if (!sidecar.isFile) return false
+            return runCatching { JSONObject(sidecar.readText()).optString("state") == "error" }.getOrDefault(false)
         }
 
-        /** Pure: pick the highest-BANDWIDTH variant URI from master-playlist lines.
-         *  (unit-tested; falls back to first URI when BANDWIDTH is absent) */
+        /** Pure: pick the highest-BANDWIDTH variant URI from master-playlist lines
+         *  (falls back to the first URI when BANDWIDTH is absent). */
         fun pickVariant(lines: List<String>): String? {
             val bandWidth = BANDWIDTH_ATTR
             var best: Pair<Int, String>? = null
@@ -385,7 +481,12 @@ class HlsCapture(
                 val l = lines[i]
                 if (l.contains("#EXT-X-STREAM-INF")) {
                     val uri = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
-                    val bw = bandWidth.find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val bw =
+                        bandWidth
+                            .find(l)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.toIntOrNull() ?: 0
                     if (best == null || bw > best.first) best = bw to uri
                 }
             }
@@ -393,20 +494,27 @@ class HlsCapture(
         }
 
         /** Pure: naive URL join (RFC-ish: strips the base's trailing FILENAME
-         *  segment so relatives resolve as playlist siblings — unit-tested). */
-        fun resolve(base: String, path: String): String =
-            if (path.isHttpUrl()) path
-            else if (path.startsWith("/")) {
+         *  segment so relatives resolve as playlist siblings). */
+        fun resolve(
+            base: String,
+            path: String,
+        ): String =
+            if (path.isHttpUrl()) {
+                path
+            } else if (path.startsWith("/")) {
                 val rootEnd = base.indexOf('/', base.indexOf("//") + 2)
                 if (rootEnd < 0) base + path else base.substring(0, rootEnd) + path
             } else {
                 val trimmedBase =
-                    if (base.endsWith('/')) base
-                    else {
+                    if (base.endsWith('/')) {
+                        base
+                    } else {
                         val li = base.lastIndexOf('/')
-                        if (li > base.indexOf("//") + 1 && base.substring(li + 1).contains('.'))
+                        if (li > base.indexOf("//") + 1 && base.substring(li + 1).contains('.')) {
                             base.substring(0, li + 1)
-                        else "$base/"
+                        } else {
+                            "$base/"
+                        }
                     }
                 trimmedBase + path
             }
@@ -414,11 +522,23 @@ class HlsCapture(
 }
 
 sealed interface CaptureEnd {
-    data class Finished(val durationMs: Long, val bytes: Long, val segments: Int) : CaptureEnd
-    data class WriteError(val message: String) : CaptureEnd
+    data class Finished(
+        val durationMs: Long,
+        val bytes: Long,
+        val segments: Int,
+    ) : CaptureEnd
+
+    data class WriteError(
+        val message: String,
+    ) : CaptureEnd
+
     data object StreamLost : CaptureEnd
+
     data object StorageFull : CaptureEnd
+
     data object SizeCapped : CaptureEnd
+
     data object NetworkFallback : CaptureEnd
+
     data object Stopped : CaptureEnd
 }

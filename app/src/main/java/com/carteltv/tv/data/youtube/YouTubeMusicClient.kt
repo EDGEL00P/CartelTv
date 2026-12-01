@@ -1,8 +1,7 @@
 package com.carteltv.tv.data.youtube
 
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -26,7 +25,7 @@ object YouTubeMusicClient {
     }
 
     /** Playable tracks of a playlist, in queue order. */
-    suspend fun queue(playlistId: String, videoId: String? = null): List<YouTubeApiClient.YouTubeVideo> {
+    suspend fun queue(playlistId: String, videoId: String? = null): List<YouTubeVideo> {
         val extra = buildString {
             append("\"playlistId\":${JsonPrimitive(playlistId)}")
             if (videoId != null) append(",\"videoId\":${JsonPrimitive(videoId)}")
@@ -38,7 +37,7 @@ object YouTubeMusicClient {
         return panel.mapNotNull { item ->
             val r = item.obj("playlistPanelVideoRenderer") ?: return@mapNotNull null
             val id = r.str("videoId") ?: return@mapNotNull null
-            YouTubeApiClient.YouTubeVideo(
+            YouTubeVideo(
                 videoId = id,
                 title = runs(r.obj("title")).ifBlank { return@mapNotNull null },
                 channel = r.obj("shortBylineText")?.let(::runs)?.ifBlank { null },
@@ -68,7 +67,7 @@ object YouTubeMusicClient {
         return Entry(title, r.obj("subtitle")?.let(::runs)?.ifBlank { null }, art, videoId, playlistId)
     }
 
-    private suspend fun call(route: String, extra: String): JsonObject? = runCatching {
+    private suspend fun call(route: String, extra: String): JsonObject? = suspendRunCatching {
         val body = "{\"context\":{\"client\":{\"clientName\":\"WEB_REMIX\",\"clientVersion\":\"$CLIENT_VERSION\",\"hl\":\"en\",\"gl\":\"US\"}},$extra}"
         val (code, text) = HttpSupport.request(
             url = "$API$route?prettyPrint=false", method = "POST", body = body, contentType = "application/json",
@@ -82,8 +81,4 @@ object YouTubeMusicClient {
 
     private fun lastThumb(o: JsonObject?): String? =
         o?.obj("thumbnail")?.arr("thumbnails")?.lastOrNull()?.str("url")
-
-    private fun JsonElement.obj(k: String): JsonObject? = (this as? JsonObject)?.get(k) as? JsonObject
-    private fun JsonElement.arr(k: String): List<JsonElement>? = ((this as? JsonObject)?.get(k) as? JsonArray)?.toList()
-    private fun JsonElement.str(k: String): String? = ((this as? JsonObject)?.get(k) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }

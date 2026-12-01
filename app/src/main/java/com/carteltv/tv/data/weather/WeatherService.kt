@@ -1,10 +1,16 @@
 package com.carteltv.tv.data.weather
+import android.content.Context
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.arr
+import com.carteltv.tv.data.network.num
+import com.carteltv.tv.data.network.str
 import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,14 +24,17 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** A named spot on the map. Persisted by [AppPreferences.weatherPlaces] and mirrored into the legacy city/lat/lon prefs. */
+/** A named spot on the map. Persisted by [com.carteltv.tv.data.preferences.WeatherPreferences.weatherPlaces] and mirrored into the legacy city/lat/lon prefs. */
 data class Place(
     val name: String,
     val region: String,
@@ -41,7 +50,7 @@ data class Place(
             .joinToString(", ")
     val shortLabel: String get() = if (region.isNotBlank() && region != name) "$name, $region" else name
 
-    fun sameSpot(o: Place) = kotlin.math.abs(lat - o.lat) < 0.02 && kotlin.math.abs(lon - o.lon) < 0.02
+    fun sameSpot(o: Place) = abs(lat - o.lat) < 0.02 && abs(lon - o.lon) < 0.02
 
     fun encode(): String = listOf(name, region, country).joinToString("|") { it.replace('|', ' ').replace('\n', ' ') } + "|$lat|$lon"
 
@@ -54,7 +63,7 @@ data class Place(
             return Place(p[0], p[1], p[2], lat, lon)
         }
 
-        fun current() = Place(AppPreferences.cityName, "", "", AppPreferences.weatherLat, AppPreferences.weatherLon)
+        fun current() = Place(AppPreferences.weather.cityName, "", "", AppPreferences.weather.weatherLat, AppPreferences.weather.weatherLon)
     }
 }
 
@@ -117,6 +126,20 @@ enum class Sky(
                 97 -> R.string.weather_sky_heavy_thunderstorm
                 99 -> R.string.weather_sky_thunderstorm_heavy_hail
                 else -> R.string.weather_sky_unknown
+            }
+
+        /**
+         * A cloud-cover percentage in words, by the nearest okta and the bands a station report uses (FEW, SCT,
+         * BKN, OVC). The cover can be measured while the weather code stays the model's, so it is described on its own.
+         */
+        @StringRes
+        fun coverRes(cloudPct: Int): Int =
+            when ((cloudPct * 8 + 50) / 100) {
+                0 -> R.string.weather_sky_clear_sky
+                1, 2 -> R.string.weather_sky_mainly_clear
+                3, 4 -> R.string.weather_sky_partly
+                5, 6, 7 -> R.string.weather_sky_mostly_cloudy
+                else -> R.string.weather_sky_overcast
             }
     }
 }
@@ -206,11 +229,10 @@ data class Forecast(
 
     companion object {
         fun dateToUtcMs(date: String): Long =
-            java.text
-                .SimpleDateFormat(
-                    "yyyy-MM-dd",
-                    java.util.Locale.US,
-                ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            SimpleDateFormat(
+                "yyyy-MM-dd",
+                Locale.US,
+            ).apply { timeZone = TimeZone.getTimeZone("UTC") }
                 .parse(date)
                 ?.time
                 ?: 0L
@@ -235,14 +257,14 @@ enum class WindUnit(
 /** Display conversions, all driven by the current Weather prefs. */
 object WeatherUnits {
     /** Read inside composition by every formatter, so flipping a unit pref repaints whatever shows it. */
-    private var version by androidx.compose.runtime.mutableIntStateOf(0)
+    private var version by mutableIntStateOf(0)
 
     fun changed() {
         version++
     }
 
-    private val windUnit get() = version.let { WindUnit.of(AppPreferences.weatherWindUnit) }
-    private val imperial get() = version.let { AppPreferences.weatherFahrenheit }
+    private val windUnit get() = version.let { WindUnit.of(AppPreferences.weather.weatherWindUnit) }
+    private val imperial get() = version.let { AppPreferences.weather.weatherFahrenheit }
 
     fun tempValue(c: Double): Int = (if (imperial) c * 9 / 5 + 32 else c).roundToInt()
 
@@ -253,7 +275,7 @@ object WeatherUnits {
 
     /** Hero-size reading: honours the "one decimal" option. */
     fun tempExact(c: Double): String =
-        if (version.let { AppPreferences.weatherDecimals }) "%.1f°".format(if (imperial) c * 9 / 5 + 32 else c) else temp(c)
+        if (version.let { AppPreferences.weather.weatherDecimals }) "%.1f°".format(if (imperial) c * 9 / 5 + 32 else c) else temp(c)
 
     val tempSymbol: String get() = if (imperial) "°F" else "°C"
 
@@ -263,9 +285,17 @@ object WeatherUnits {
 
     fun pressure(hpa: Double): String = if (imperial) "%.2f inHg".format(hpa * 0.02953) else "${hpa.roundToInt()} hPa"
 
-    fun visibility(m: Double): String = if (windUnit == WindUnit.MPH) "%.0f mi".format(m / 1609.34) else "%.0f km".format(m / 1000.0)
+    /** Distances follow the wind unit: whoever reads wind in mph reads miles. */
+    private val miles get() = windUnit == WindUnit.MPH
 
-    fun distance(km: Double): String = if (windUnit == WindUnit.MPH) "%.0f mi".format(km * 0.621371) else "%.0f km".format(km)
+    val distanceSymbol: String get() = if (miles) "mi" else "km"
+
+    /** A distance in the viewer's unit, unformatted, for callers that pick their own rounding (the map scale). */
+    fun distanceIn(km: Double): Double = if (miles) km * 0.621371 else km
+
+    fun visibility(m: Double): String = distance(m / 1000.0)
+
+    fun distance(km: Double): String = "%.0f %s".format(distanceIn(km), distanceSymbol)
 
     fun length(m: Double): String = if (imperial) "%.1f ft".format(m * 3.28084) else "%.1f m".format(m)
 
@@ -309,7 +339,7 @@ object WeatherService {
     private fun key(
         lat: Double,
         lon: Double,
-    ) = "%.2f,%.2f".format(java.util.Locale.ROOT, lat, lon)
+    ) = "%.2f,%.2f".format(Locale.ROOT, lat, lon)
 
     /** Fresh-or-cached forecast; falls back to stale data when offline, null when there is nothing at all.
      *
@@ -329,12 +359,45 @@ object WeatherService {
             val fresh =
                 withContext(Dispatchers.IO) {
                     suspendRunCatching { fetch(lat, lon) }
-                        .onFailure { android.util.Log.w("WeatherService", "forecast fetch failed for $k", it) }
+                        .onFailure { Log.w("WeatherService", "forecast fetch failed for $k", it) }
                         .getOrNull()
                 }
             if (fresh != null) cache[k] = fresh
             fresh ?: cache[k]
         }
+    }
+
+    /**
+     * The reading every surface shows: [forecast] with the nearest airport observation blended in when the viewer
+     * asked for one. Home, the top bar, the screensaver and the Weather page all read this, so one moment never has
+     * two temperatures on screen.
+     */
+    suspend fun resolved(
+        lat: Double,
+        lon: Double,
+        force: Boolean = false,
+    ): Forecast? {
+        val f = forecast(lat, lon, force) ?: return null
+        // A forecast cached for the place the viewer just left must not take the new place's station reading.
+        if (abs(f.lat - lat) >= 0.02 || abs(f.lon - lon) >= 0.02) return f
+        if (!AppPreferences.weather.weatherUseStation) return f
+        val obs = WeatherObservations.nearest(lat, lon, force) ?: return f
+        return f.copy(now = WeatherObservations.blend(f.now, obs))
+    }
+
+    /**
+     * The lightweight stand-in for [resolved] when the full forecast cannot be fetched: the same station rule over
+     * the client's current conditions, so Home's fallback states the temperature the top bar states.
+     */
+    suspend fun resolvedFallback(
+        lat: Double,
+        lon: Double,
+    ): WeatherClient.Conditions? {
+        val reading = WeatherClient.cachedCurrent(lat, lon) ?: return null
+        if (!AppPreferences.weather.weatherUseStation) return reading
+        val obs = WeatherObservations.nearest(lat, lon) ?: return reading
+        val (temp, humidity) = WeatherObservations.measured(obs, reading.tempC, reading.humidity) ?: return reading
+        return reading.copy(tempC = temp, humidity = humidity)
     }
 
     fun cached(
@@ -366,21 +429,21 @@ object WeatherService {
         val c = root["current"]?.jsonObject ?: return null
         val now =
             WeatherNow(
-                time = c.str("time"),
-                tempC = c.num("temperature_2m"),
-                feelsC = c.num("apparent_temperature"),
-                humidity = c.num("relative_humidity_2m").roundToInt(),
-                dewC = c.num("dew_point_2m"),
-                pressureHpa = c.num("pressure_msl"),
-                windKmh = c.num("wind_speed_10m"),
-                gustKmh = c.num("wind_gusts_10m"),
-                windDir = c.num("wind_direction_10m").roundToInt(),
-                cloud = c.num("cloud_cover").roundToInt(),
-                precipMm = c.num("precipitation"),
-                visibilityM = c.num("visibility"),
-                uv = c.num("uv_index"),
-                code = c.num("weather_code").roundToInt(),
-                isDay = c.num("is_day") > 0.5,
+                time = c.str("time").orEmpty(),
+                tempC = c.num("temperature_2m") ?: 0.0,
+                feelsC = c.num("apparent_temperature") ?: 0.0,
+                humidity = (c.num("relative_humidity_2m") ?: 0.0).roundToInt(),
+                dewC = c.num("dew_point_2m") ?: 0.0,
+                pressureHpa = c.num("pressure_msl") ?: 0.0,
+                windKmh = c.num("wind_speed_10m") ?: 0.0,
+                gustKmh = c.num("wind_gusts_10m") ?: 0.0,
+                windDir = (c.num("wind_direction_10m") ?: 0.0).roundToInt(),
+                cloud = (c.num("cloud_cover") ?: 0.0).roundToInt(),
+                precipMm = c.num("precipitation") ?: 0.0,
+                visibilityM = c.num("visibility") ?: 0.0,
+                uv = c.num("uv_index") ?: 0.0,
+                code = (c.num("weather_code") ?: 0.0).roundToInt(),
+                isDay = c.num("is_day") ?: 0.0 > 0.5,
             )
 
         val h = root["hourly"]?.jsonObject ?: return null
@@ -429,8 +492,8 @@ object WeatherService {
             hours,
             days,
             System.currentTimeMillis(),
-            root.num("utc_offset_seconds").toInt(),
-            elevationM = root.num("elevation"),
+            (root.num("utc_offset_seconds") ?: 0.0).toInt(),
+            elevationM = root.num("elevation") ?: 0.0,
             nowcast = nowcast,
         )
     }
@@ -442,8 +505,8 @@ object WeatherService {
     )
 
     /**
-     * Asks four independent global models (Open-Meteo's best match, ECMWF, GFS, ICON) for the same eight days and
-     * measures how far apart their highs are and whether they agree on rain. Disagreement is the honest error bar.
+     * Asks five independent models (Open-Meteo's best match, ECMWF IFS, ECMWF's AIFS machine-learning model, GFS and
+     * ICON) for the same eight days and measures how far apart their highs are and whether they agree on rain.
      */
     private suspend fun modelSpread(
         lat: Double,
@@ -452,7 +515,7 @@ object WeatherService {
         val url =
             "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&daily=temperature_2m_max,precipitation_sum&timezone=auto&forecast_days=8" +
-                "&models=best_match,ecmwf_ifs025,gfs_seamless,icon_seamless"
+                "&models=best_match,ecmwf_ifs025,ecmwf_aifs025,gfs_seamless,icon_seamless"
         val d =
             HttpSupport.json
                 .parseToJsonElement(HttpSupport.get(url))
@@ -481,11 +544,11 @@ object WeatherService {
                         ?: return@suspendRunCatching emptyList()
                 results.map { it.jsonObject }.map { r ->
                     Place(
-                        name = r.str("name"),
-                        region = r.str("admin1"),
-                        country = r.str("country"),
-                        lat = r.num("latitude"),
-                        lon = r.num("longitude"),
+                        name = r.str("name").orEmpty(),
+                        region = r.str("admin1").orEmpty(),
+                        country = r.str("country").orEmpty(),
+                        lat = r.num("latitude") ?: 0.0,
+                        lon = r.num("longitude") ?: 0.0,
                     )
                 }
             }.getOrDefault(emptyList())
@@ -496,7 +559,7 @@ object WeatherService {
      * location. IP lookups wander between neighbouring towns, so they are only the fallback.
      */
     suspend fun locateAuto(
-        ctx: android.content.Context,
+        ctx: Context,
         force: Boolean = false,
     ): Place? {
         val fix = suspendRunCatching { DeviceLocation.fix(ctx) }.getOrNull()
@@ -520,7 +583,14 @@ object WeatherService {
                                 HttpSupport.get("https://ipwho.is/", connectMs = 6_000, readMs = 8_000),
                             ).jsonObject
                     if (o["success"]?.jsonPrimitive?.booleanOrNull == false) return@suspendRunCatching null
-                    Place(o.str("city"), o.str("region"), o.str("country"), o.num("latitude"), o.num("longitude"), o.str("country_code"))
+                    Place(
+                        o.str("city").orEmpty(),
+                        o.str("region").orEmpty(),
+                        o.str("country").orEmpty(),
+                        o.num("latitude") ?: 0.0,
+                        o.num("longitude") ?: 0.0,
+                        o.str("country_code").orEmpty(),
+                    )
                 }.getOrNull()
             val fallback =
                 if (primary == null) {
@@ -531,12 +601,12 @@ object WeatherService {
                                     HttpSupport.get("https://get.geojs.io/v1/ip/geo.json", connectMs = 6_000, readMs = 8_000),
                                 ).jsonObject
                         Place(
-                            o.str("city"),
-                            o.str("region"),
-                            o.str("country"),
-                            o.num("latitude"),
-                            o.num("longitude"),
-                            o.str("country_code"),
+                            o.str("city").orEmpty(),
+                            o.str("region").orEmpty(),
+                            o.str("country").orEmpty(),
+                            o.num("latitude") ?: 0.0,
+                            o.num("longitude") ?: 0.0,
+                            o.str("country_code").orEmpty(),
                         )
                     }.getOrNull()
                 } else {
@@ -549,22 +619,11 @@ object WeatherService {
 
     /** Make [p] the active place for the whole app (Weather screen and widgets). */
     fun activate(p: Place) {
-        AppPreferences.weatherLat = p.lat
-        AppPreferences.weatherLon = p.lon
-        AppPreferences.cityName = p.shortLabel
+        AppPreferences.weather.weatherLat = p.lat
+        AppPreferences.weather.weatherLon = p.lon
+        AppPreferences.weather.cityName = p.shortLabel
     }
 }
-
-private fun JsonObject.str(k: String): String =
-    (this[k] as? JsonPrimitive)
-        ?.takeIf {
-            it.isString || it.content != "null"
-        }?.content
-        .orEmpty()
-
-private fun JsonObject.num(k: String): Double = this[k].asDouble()
-
-private fun JsonObject.arr(k: String): JsonArray = this[k]?.jsonArray ?: JsonArray(emptyList())
 
 private fun JsonArray.dbl(i: Int): Double = getOrNull(i).asDouble()
 

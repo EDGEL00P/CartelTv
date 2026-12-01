@@ -1,7 +1,7 @@
 package com.carteltv.tv.ui.weather
 
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -82,18 +83,20 @@ import com.carteltv.tv.data.weather.Hillshade
 import com.carteltv.tv.data.weather.Lightning
 import com.carteltv.tv.data.weather.Place
 import com.carteltv.tv.data.weather.RadarFeed
+import com.carteltv.tv.data.weather.SatelliteFeed
 import com.carteltv.tv.data.weather.StormTracker
 import com.carteltv.tv.data.weather.TileCache
 import com.carteltv.tv.data.weather.WeatherUnits
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
-import com.carteltv.tv.ui.components.tryFocus
+import com.carteltv.tv.ui.components.clickableTv
+import com.carteltv.tv.ui.nav.ShellStart
+import com.carteltv.tv.ui.nav.ShellTop
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.focusLift
+import com.carteltv.tv.ui.theme.controlSurface
+import com.carteltv.tv.ui.theme.floatingPane
 import com.carteltv.tv.ui.theme.focusRing
-import com.carteltv.tv.ui.theme.focusScaleState
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -119,18 +122,36 @@ class RadarState {
     var loading by mutableStateOf(true)
     var failed by mutableStateOf(false)
     var index by mutableIntStateOf(0)
-    var playing by mutableStateOf(AppPreferences.radarAutoPlay)
-    var zoom by mutableIntStateOf(AppPreferences.radarZoom)
+    var playing by mutableStateOf(AppPreferences.weather.radarAutoPlay)
+    var zoom by mutableIntStateOf(AppPreferences.weather.radarZoom)
     var centerLat by mutableDoubleStateOf(0.0)
     var centerLon by mutableDoubleStateOf(0.0)
     var panning by mutableStateOf(false)
-    var opacity by mutableIntStateOf(AppPreferences.radarOpacity)
-    var frameMs by mutableIntStateOf(AppPreferences.radarFrameMs)
+    var opacity by mutableIntStateOf(AppPreferences.weather.radarOpacity)
+    var frameMs by mutableIntStateOf(AppPreferences.weather.radarFrameMs)
+
+    /** Echo shift per frame from [RadarNowcast]; null when the provider forecasts itself or there is no echo. */
+    var nowcast by mutableStateOf<RadarMotion?>(null)
+        private set
 
     val frames get() = manifest?.frames.orEmpty()
     val latestIndex get() = manifest?.latestIndex ?: 0
     val hasNowcast get() = manifest?.hasNowcast ?: false
     val supportsFlow get() = manifest?.provider == RadarFeed.Provider.LIBREWXR
+
+    /** Extrapolated frames shown after the last observation, from [nowcast]. */
+    val syntheticFrames get() = if (manifest?.hasNowcast == false && nowcast != null && frames.isNotEmpty()) RadarNowcast.STEPS else 0
+
+    /** The timeline's length: observed and server-forecast frames, then the extrapolated ones. */
+    val displayCount get() = frames.size + syntheticFrames
+
+    /** [i]'s timestamp on the display timeline; extrapolated frames sit [FRAME_SEC] apart after the newest one. */
+    fun displayTimeSec(i: Int): Long =
+        if (i < frames.size) {
+            frames[i].timeSec
+        } else {
+            frames.last().timeSec + (i - frames.lastIndex) * FRAME_SEC
+        }
 
     fun recenter(p: Place) {
         centerLat = p.lat
@@ -139,14 +160,19 @@ class RadarState {
 
     fun zoomBy(delta: Int) {
         zoom = (zoom + delta).coerceIn(RadarFeed.MIN_ZOOM, manifest?.provider?.maxZoom ?: RadarFeed.Provider.RAINVIEWER.maxZoom)
-        AppPreferences.radarZoom = zoom
+        AppPreferences.weather.radarZoom = zoom
     }
 
     fun step(delta: Int) {
-        val n = frames.size
+        val n = displayCount
         if (n == 0) return
         playing = false
         index = ((index + delta) % n + n) % n
+    }
+
+    /** The loop's one action: play or pause, or one frame at a time when motion is off. */
+    fun togglePlayback(reduceMotion: Boolean) {
+        if (reduceMotion) step(1) else playing = !playing
     }
 
     /** Pan by fractions of a tile; the view stays inside the world. */
@@ -161,15 +187,20 @@ class RadarState {
         centerLat = latOf(y, zoom)
     }
 
-    suspend fun load(force: Boolean = false) {
+    suspend fun load(
+        lat: Double,
+        lon: Double,
+        force: Boolean = false,
+    ) {
         val first = manifest == null
         if (first) loading = true
-        val m = RadarFeed.manifest(force)
+        val m = RadarFeed.manifest(force, RadarFeed.providerFor(lat, lon))
         if (m != null) {
             val changedProvider = manifest?.provider != m.provider
             if (changedProvider) zoom = zoom.coerceAtMost(m.provider.maxZoom)
             manifest = m
             failed = false
+            nowcast = null
             // Keep the frame the viewer chose on an ordinary refresh; otherwise open on the newest observation,
             // never on a nowcast frame (those are stamped in the future and would read as "Latest").
             if (first || changedProvider || index !in m.frames.indices) index = m.latestIndex
@@ -178,7 +209,22 @@ class RadarState {
         }
         loading = false
     }
+
+    /** Tracks the echoes between the two newest frames; cheap, and only needed where the server sends no nowcast. */
+    suspend fun computeNowcast() {
+        val m = manifest
+        nowcast =
+            if (m != null && !m.hasNowcast) {
+                RadarNowcast.motion(m, zoom.coerceAtMost(m.provider.maxZoom), centerLat, centerLon)
+            } else {
+                null
+            }
+        if (index >= displayCount) index = frames.lastIndex.coerceAtLeast(0)
+    }
 }
+
+/** Radar frames are ten minutes apart, provider-side; extrapolated frames follow the same cadence. */
+private const val FRAME_SEC = 600L
 
 internal fun worldX(
     lon: Double,
@@ -204,6 +250,12 @@ internal fun latOf(
 ) = Math.toDegrees(atan(sinh(PI * (1 - 2 * y / (1 shl z)))))
 
 private const val TILT_OVERSCAN = 1.35f
+
+/** Frame times the loop rests on its newest frame before going round again. */
+private const val LOOP_END_HOLD_FRAMES = 3L
+
+/** Frame times the loop waits for a frame's tiles before passing over it this round. */
+private const val LOOP_FRAME_WAITS = 8
 private val radarDecode = TileCache.png(sample = 2)
 
 private suspend fun loadShade(
@@ -241,7 +293,7 @@ private fun visibleTiles(
 
 /**
  * Slippy map: street basemap, the RainViewer composite for the current frame, optional place names, lightning
- * strikes coloured by age, range rings and the "you are here" pulse. Tiles are painted straight from [TileCache].
+ * strikes coloured by age, range rings and the home pin. Tiles are painted straight from [TileCache].
  */
 @Composable
 fun RadarMap(
@@ -255,9 +307,9 @@ fun RadarMap(
     zoomOverride: Int? = null,
     staticLatest: Boolean = false,
     tilt: Float = 0f,
-    pulseHome: Boolean = true,
     arrows: Boolean = false,
     reduceMotion: Boolean = false,
+    satellite: Boolean = false,
 ) {
     val density = LocalDensity.current.density
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -270,6 +322,30 @@ fun RadarMap(
         remember(size, z, cLat, cLon, density) {
             visibleTiles(size.width.toFloat(), size.height.toFloat(), tilePx, z, worldX(cLon, z), worldY(cLat, z))
         }
+
+    // Satellite tiles live on a shallower pyramid; a deeper map view scales the z6 tile up.
+    val satZ = min(z, SatelliteFeed.MAX_ZOOM)
+    val satPx = tilePx * (1 shl (z - satZ))
+    var satTime by remember { mutableLongStateOf(SatelliteFeed.timeSec()) }
+    val satTiles =
+        remember(size, z, cLat, cLon, density, satellite) {
+            if (!satellite) {
+                emptyList()
+            } else {
+                visibleTiles(size.width.toFloat(), size.height.toFloat(), satPx, satZ, worldX(cLon, satZ), worldY(cLat, satZ))
+            }
+        }
+    LaunchedEffect(satellite) {
+        if (!satellite) return@LaunchedEffect
+        while (true) {
+            satTime = SatelliteFeed.timeSec()
+            delay(5 * 60_000L)
+        }
+    }
+    LaunchedEffect(satTiles, satTime, satellite) {
+        if (!satellite || satTiles.isEmpty()) return@LaunchedEffect
+        coroutineScope { satTiles.forEach { t -> launch { TileCache.load(SatelliteFeed.url(satZ, t.x, t.ty, satTime)) } } }
+    }
 
     LaunchedEffect(tiles, m, arrows) {
         if (tiles.isEmpty()) return@LaunchedEffect
@@ -284,26 +360,31 @@ fun RadarMap(
         }
     }
 
-    LaunchedEffect(state.playing, m, tiles, state.frameMs, animate, arrows, reduceMotion) {
+    LaunchedEffect(state.playing, m, tiles, state.frameMs, animate, arrows, reduceMotion, state.syntheticFrames) {
         val frames = m?.frames ?: return@LaunchedEffect
-        if (!state.playing || !animate || reduceMotion || staticLatest || frames.size < 2) return@LaunchedEffect
+        if (!state.playing || !animate || reduceMotion || staticLatest || state.displayCount < 2) return@LaunchedEffect
 
         fun ready(i: Int) =
-            tiles.isNotEmpty() && tiles.all { TileCache.peek(RadarFeed.radarUrl(m, frames[i], z, it.x, it.ty, arrows)) != null }
-        while (isActive && state.playing) {
-            val next = RadarFeed.nextFrame(state.index, frames.size) ?: break
+            i >= frames.size ||
+                (tiles.isNotEmpty() && tiles.all { TileCache.peek(RadarFeed.radarUrl(m, frames[i], z, it.x, it.ty, arrows)) != null })
+        // Runs round the timeline like a broadcast radar loop, resting on its last frame before starting over. A frame
+        // whose tiles are still on the way (the first round after opening) is passed over rather than stopping the loop.
+        var next = state.index
+        while (isActive) {
+            val n = state.displayCount
+            if (n < 2) return@LaunchedEffect
+            next = (next + 1) % n
             var loaded = ready(next)
             var waits = 0
-            while (!loaded && waits < 8) {
+            while (!loaded && waits < LOOP_FRAME_WAITS) {
                 delay(state.frameMs.toLong())
                 loaded = ready(next)
                 waits++
             }
-            if (!loaded || !isActive || !state.playing) break
+            if (!loaded) continue
             state.index = next
-            delay(state.frameMs.toLong())
+            delay(state.frameMs.toLong() * if (next == n - 1) LOOP_END_HOLD_FRAMES else 1)
         }
-        if (isActive) state.playing = false
     }
 
     // Dissolve between frames instead of snapping, so the loop reads as moving weather rather than a slideshow.
@@ -311,7 +392,11 @@ fun RadarMap(
     var shownIndex by remember { mutableIntStateOf(state.index) }
     var prevIndex by remember { mutableIntStateOf(state.index) }
     LaunchedEffect(state.index, reduceMotion) {
-        if (state.index == shownIndex) return@LaunchedEffect
+        if (state.index == shownIndex) {
+            // A restart mid-dissolve cancels the animation, leaving the old frame half-mixed in.
+            if (reduceMotion) fade.snapTo(1f)
+            return@LaunchedEffect
+        }
         prevIndex = shownIndex
         shownIndex = state.index
         if (reduceMotion) {
@@ -336,7 +421,7 @@ fun RadarMap(
 
     val measurer = rememberTextMeasurer()
     val ringLabel = TextStyle(fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, fontWeight = FontWeight.Medium)
-    val home = ThemeSemantics.accent
+    val homeRim = ThemeSemantics.onMedia
     val homeGlare = ThemeSemantics.accentBright
     val ringColor = ThemeSemantics.textEmphatic.copy(alpha = 0.34f)
     val recent = ThemeSemantics.textEmphatic
@@ -400,12 +485,14 @@ fun RadarMap(
                 t: MapTile,
                 alpha: Float,
                 filter: ColorFilter? = null,
+                shiftX: Float = 0f,
+                shiftY: Float = 0f,
             ) {
                 val bmp = TileCache.peek(url) ?: return
-                val l = px(t.tx.toDouble()).roundToInt()
-                val tp = py(t.ty.toDouble()).roundToInt()
-                val r = px(t.tx + 1.0).roundToInt()
-                val b = py(t.ty + 1.0).roundToInt()
+                val l = px(t.tx.toDouble()).roundToInt() + shiftX.roundToInt()
+                val tp = py(t.ty.toDouble()).roundToInt() + shiftY.roundToInt()
+                val r = px(t.tx + 1.0).roundToInt() + shiftX.roundToInt()
+                val b = py(t.ty + 1.0).roundToInt() + shiftY.roundToInt()
                 drawImage(
                     bmp,
                     dstOffset = IntOffset(l, tp),
@@ -416,11 +503,30 @@ fun RadarMap(
                 )
             }
             tiles.forEach { paint(RadarFeed.baseUrl(z, it.x, it.ty), it, 1f) }
+            if (satellite) {
+                val scx = worldX(cLon, satZ)
+                val scy = worldY(cLat, satZ)
+                satTiles.forEach { t ->
+                    val bmp = TileCache.peek(SatelliteFeed.url(satZ, t.x, t.ty, satTime)) ?: return@forEach
+                    val l = ((t.tx - scx) * satPx + w / 2).roundToInt()
+                    val tp = ((t.ty - scy) * satPx + h / 2).roundToInt()
+                    drawImage(
+                        bmp,
+                        dstOffset = IntOffset(l, tp),
+                        dstSize = IntSize(satPx.roundToInt(), satPx.roundToInt()),
+                        alpha = 0.55f,
+                        filterQuality = FilterQuality.Medium,
+                    )
+                }
+            }
             if (tilt > 0f) tiles.forEach { paint("hs|" + RadarFeed.terrainUrl(z, it.x, it.ty), it, 0.8f) }
-            val frame = m?.frames?.getOrNull(if (staticLatest) m.latestIndex else state.index)
+            val display = if (staticLatest) m?.latestIndex ?: 0 else state.index
+            val extrapolated = (display - state.frames.lastIndex).coerceAtLeast(0)
+            val shift = if (staticLatest) 0f to 0f else state.nowcast?.at(extrapolated) ?: (0f to 0f)
+            val frame = m?.frames?.getOrNull(min(display, m.frames.lastIndex))
             val op = state.opacity / 100f
             val b = fade.value
-            val before = if (b < 1f && !staticLatest) m?.frames?.getOrNull(prevIndex) else null
+            val before = if (b < 1f && !staticLatest && extrapolated == 0) m?.frames?.getOrNull(prevIndex) else null
             if (m != null && before != null && before !== frame) {
                 tiles.forEach { paint(RadarFeed.radarUrl(m, before, z, it.x, it.ty, arrows), it, op) }
             }
@@ -430,6 +536,8 @@ fun RadarMap(
                         RadarFeed.radarUrl(m, frame, z, it.x, it.ty, arrows),
                         it,
                         op * (if (before != null) b else 1f),
+                        shiftX = shift.first * tilePx,
+                        shiftY = shift.second * tilePx,
                     )
                 }
             }
@@ -473,13 +581,11 @@ fun RadarMap(
             }
 
             val hc = Offset(hx, hy)
-            drawCircle(Color.White.copy(alpha = 0.35f), 10f * density, hc)
-            drawCircle(Color.White, 8f * density, hc)
+            drawCircle(homeRim.copy(alpha = 0.35f), 10f * density, hc)
+            drawCircle(homeRim, 8f * density, hc)
             drawCircle(homeGlare, 5.5f * density, hc)
         }
-        if (!reduceMotion) {
-            RadarPulseOverlay(pulseStrikes, Offset(hx, hy), home, pulseHome, density, Modifier.fillMaxSize())
-        }
+        if (pulseStrikes.isNotEmpty()) RadarPulseOverlay(pulseStrikes, density, Modifier.fillMaxSize())
     }
 }
 
@@ -498,23 +604,13 @@ internal fun strikePulseRadius(
     phase: Float,
 ): Float = base * (1f + phase * 3f)
 
-internal fun homePulseAlpha(phase: Float): Float = (1f - phase) * 0.55f
-
-internal fun homePulseRadius(
-    density: Float,
-    phase: Float,
-): Float = (8f + phase * 22f) * density
-
 /**
- * The only composable that reads the pulse clock. Keeping it separate means the tile Canvas underneath
- * is not recomposed and redrawn on every animation frame.
+ * The only composable that reads the pulse clock, and only while a fresh strike is on the map. Keeping it separate
+ * means the tile Canvas underneath is not recomposed and redrawn on every animation frame.
  */
 @Composable
 private fun RadarPulseOverlay(
     strikes: List<PulseStrike>,
-    homeAt: Offset,
-    homeColor: Color,
-    showHome: Boolean,
     density: Float,
     modifier: Modifier = Modifier,
 ) {
@@ -533,39 +629,14 @@ private fun RadarPulseOverlay(
                 style = Stroke(1.5f * density),
             )
         }
-        if (showHome) {
-            drawCircle(
-                homeColor.copy(alpha = homePulseAlpha(phase)),
-                homePulseRadius(density, phase),
-                homeAt,
-                style = Stroke(2f * density),
-            )
-        }
     }
 }
 
 /** The live HUD panels' corner: the house panel radius, not a softer one. */
 private val HudShape = RoundedCornerShape(ThemeSpec.Card.cornerLg)
 
-/** HUD glass over the map: the media scrim ladder (glass at the top, the deep anchor at the bottom) and a hairline edge. */
-private fun Modifier.radarGlass(shape: Shape): Modifier =
-    this
-        .clip(shape)
-        .background(Brush.verticalGradient(listOf(ThemeSemantics.scrimChip, ThemeSemantics.scrimDeep)))
-        .border(1.dp, ThemeSemantics.hairline, shape)
-
-/** Control glyphs shared by the 2D radar page and the 3D storm view, so both read as one icon family. */
-internal enum class Glyph { PLAY, PAUSE, PREV, NEXT, REPLAY, PLUS, MINUS, PAN, HOME, BOLT, ARROWS, TOOLS, CUBE, ROTATE_LEFT, ROTATE_RIGHT, TILT_UP, TILT_DOWN, CLOSE }
-
-/** One control glyph from the shared radar set: its Phosphor icon, tinted from the theme. */
-@Composable
-internal fun RadarGlyph(
-    g: Glyph,
-    tint: Color,
-    modifier: Modifier = Modifier.size(24.dp),
-) {
-    PhosphorIcon(radarIcon(g), tint, 24.dp, modifier)
-}
+/** The radar page's control glyphs. */
+private enum class Glyph { PLAY, PAUSE, PREV, NEXT, PLUS, MINUS, PAN, HOME, BOLT, ARROWS, TOOLS, CUBE, GLOBE }
 
 private fun radarIcon(g: Glyph): Int =
     when (g) {
@@ -573,7 +644,6 @@ private fun radarIcon(g: Glyph): Int =
         Glyph.PAUSE -> R.drawable.ph_pause
         Glyph.PREV -> R.drawable.ph_skip_back
         Glyph.NEXT -> R.drawable.ph_skip_forward
-        Glyph.REPLAY -> R.drawable.ph_arrow_counter_clockwise
         Glyph.PLUS -> R.drawable.ph_plus
         Glyph.MINUS -> R.drawable.ph_minus
         Glyph.PAN -> R.drawable.ph_hand_grabbing
@@ -582,13 +652,13 @@ private fun radarIcon(g: Glyph): Int =
         Glyph.ARROWS -> R.drawable.ph_arrows_out
         Glyph.TOOLS -> R.drawable.ph_wrench
         Glyph.CUBE -> R.drawable.ph_cube
-        Glyph.ROTATE_LEFT -> R.drawable.ph_arrow_arc_left
-        Glyph.ROTATE_RIGHT -> R.drawable.ph_arrow_arc_right
-        Glyph.TILT_UP -> R.drawable.ph_caret_double_up
-        Glyph.TILT_DOWN -> R.drawable.ph_caret_double_down
-        Glyph.CLOSE -> R.drawable.ph_x
+        Glyph.GLOBE -> R.drawable.ph_globe
     }
 
+/**
+ * One map control in the house control language ([controlSurface]) on the map's scrim. A [label] shows whenever it is
+ * given, so the control's width follows its state, never its focus.
+ */
 @Composable
 private fun RadarControl(
     glyph: Glyph,
@@ -601,40 +671,66 @@ private fun RadarControl(
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(ThemeSpec.Card.pill)
-    val filled = primary || active
-    val fg =
-        if (filled) {
-            ThemeSemantics.textInverse
-        } else if (focused) {
-            ThemeSemantics.textEmphatic
-        } else {
-            ThemeSemantics.textPrimary
-        }
+    val selected = primary || active
+    val ink = ThemeSemantics.controlInk(focused, selected)
     Row(
         modifier
-            .focusLift(focusScaleState(focused, ThemeSpec.Focus.liftIcon, pressed))
-            .clip(shape)
-            .background(
-                if (filled) {
-                    ThemeSemantics.accent
-                } else if (focused) {
-                    ThemeSemantics.onMedia
-                } else {
-                    ThemeSemantics.scrimChip
-                },
-            ).focusRing(focused, shape, idle = Color.Transparent)
+            .controlSurface(focused, selected, pressed, rest = ThemeSemantics.scrimChip)
             .onFocusChanged { focused = it.isFocused }
-            .clickableNoIndication(interaction, onClick)
-            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.cozy)
-            .animateContentSize(),
+            .clickableTv(interaction, onClick = onClick)
+            .padding(ThemeSpec.Space.cozy),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
     ) {
-        if (focused && label != null) {
-            Text(label, fontSize = ThemeSpec.Type.meta, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
+        if (label != null) Text(label, fontSize = ThemeSpec.Type.meta, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+        PhosphorIcon(radarIcon(glyph), ink, GlyphSize)
+    }
+}
+
+private val GlyphSize = 24.dp
+
+/** One entry of the map tools strip. */
+private class MapTool(
+    val glyph: Glyph,
+    val label: String,
+    val active: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * The map tools as one strip of glyphs under the tools button, with the focused tool's name as the caption beneath:
+ * nothing changes width as focus moves, and the strip stays clear of the transport panel at the foot of the map.
+ */
+@Composable
+private fun MapToolsPane(
+    tools: List<MapTool>,
+    firstFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    var focusedTool by remember { mutableIntStateOf(0) }
+    // As wide as the strip: a long caption ellipsises instead of widening the pane.
+    Column(
+        modifier.floatingPane(HudShape).padding(ThemeSpec.Space.md).width(IntrinsicSize.Min),
+        verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm)) {
+            tools.forEachIndexed { i, tool ->
+                RadarControl(
+                    tool.glyph,
+                    (if (i == 0) Modifier.focusRequester(firstFocus) else Modifier).onFocusChanged { if (it.isFocused) focusedTool = i },
+                    active = tool.active,
+                    onClick = tool.onClick,
+                )
+            }
         }
-        RadarGlyph(glyph, fg)
+        Text(
+            tools[focusedTool.coerceAtMost(tools.lastIndex)].label,
+            fontSize = ThemeSpec.Type.meta,
+            fontWeight = FontWeight.SemiBold,
+            color = ThemeSemantics.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -655,11 +751,17 @@ private fun levelsAtHome(
         val bmp = TileCache.peek(RadarFeed.radarUrl(m, f, z, tx, ty, arrows)) ?: return@map -1
         val px = ((wx - floor(wx)) * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val py = ((wy - floor(wy)) * bmp.height).toInt().coerceIn(0, bmp.height - 1)
-        RadarFeed.level(bmp.asAndroidBitmap().getPixel(px, py))
+        RadarFeed.level(bmp.asAndroidBitmap().getPixel(px, py), m.provider)
     }
 }
 
-private fun levelColor(level: Int) = Color(RadarFeed.legend[(level - 1).coerceIn(0, RadarFeed.legend.lastIndex)])
+private fun levelColor(
+    level: Int,
+    provider: RadarFeed.Provider,
+): Color {
+    val palette = RadarFeed.legend(provider)
+    return Color(palette[(level - 1).coerceIn(0, palette.lastIndex)])
+}
 
 /** One bar per frame; height and colour both encode the echo at the home pin, so intensity never rests on colour alone. */
 @Composable
@@ -670,20 +772,29 @@ private fun RadarTimeline(
 ) {
     val frames = state.frames
     if (frames.isEmpty()) return
+    val provider = state.manifest?.provider ?: RadarFeed.Provider.LIBREWXR
+    val count = state.displayCount
     val nowcastCount = state.manifest?.nowcast?.size ?: 0
-    val firstFuture = if (nowcastCount > 0) frames.size - nowcastCount else -1
+    // Where the future starts: the server's nowcast frames, or our own extrapolated ones.
+    val firstFuture =
+        when {
+            state.syntheticFrames > 0 -> frames.size
+            nowcastCount > 0 -> frames.size - nowcastCount
+            else -> -1
+        }
+    val tailLevel = levels.lastOrNull() ?: -1
     Column(modifier) {
         if (firstFuture >= 0) {
             // A forecast stamp is not live: red here would claim it is.
             Text(
-                stringResource(R.string.weather_forecast).uppercase(),
+                stringResource(R.string.weather_forecast),
                 fontSize = ThemeSpec.Type.label,
                 fontWeight = FontWeight.SemiBold,
                 color = ThemeSemantics.accentBright,
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.End),
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(ThemeSpec.Space.xs))
         }
         Box(Modifier.fillMaxWidth().height(40.dp)) {
             Row(
@@ -691,14 +802,14 @@ private fun RadarTimeline(
                 horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                frames.forEachIndexed { i, _ ->
+                repeat(count) { i ->
                     val cur = i == state.index
                     val future = firstFuture >= 0 && i >= firstFuture
-                    val lv = levels.getOrElse(i) { -1 }
+                    val lv = if (i < frames.size) levels.getOrElse(i) { -1 } else tailLevel
                     // Thin bars keep straight ends.
                     val tint =
                         if (lv > 0) {
-                            levelColor(lv)
+                            levelColor(lv, provider)
                         } else if (cur) {
                             ThemeSemantics.accent
                         } else {
@@ -729,14 +840,22 @@ private fun RadarTimeline(
                                             0.25f
                                         },
                                 ),
-                            ).then(if (cur && lv > 0) Modifier.border(2.dp, ThemeSemantics.textEmphatic) else Modifier),
+                            ).then(
+                                if (cur &&
+                                    lv > 0
+                                ) {
+                                    Modifier.border(ThemeSpec.Focus.ringWidth, ThemeSemantics.textEmphatic)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                 }
             }
             // Non-colour cue: a dashed rule at the observed / forecast boundary.
             if (firstFuture >= 0) {
                 Canvas(Modifier.matchParentSize()) {
-                    val x = size.width * firstFuture / frames.size.toFloat()
+                    val x = size.width * firstFuture / count.toFloat()
                     drawLine(
                         ThemeSemantics.textEmphatic.copy(alpha = 0.7f),
                         Offset(x, 0f),
@@ -750,18 +869,29 @@ private fun RadarTimeline(
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(frameClock(frames.first().timeSec), fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1)
-            Text(frameClock(frames.last().timeSec), fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary, maxLines = 1)
+            Text(
+                frameClock(state.displayTimeSec(count - 1)),
+                fontSize = ThemeSpec.Type.label,
+                color = ThemeSemantics.textSecondary,
+                maxLines = 1,
+            )
         }
     }
 }
 
+/** The legend's colour ramp and the readout's swatch share one height, so the swatch reads as a cut of the ramp. */
+private val LegendBar = 8.dp
+
 @Composable
-private fun RadarLegend(modifier: Modifier = Modifier) {
+private fun RadarLegend(
+    provider: RadarFeed.Provider,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier.width(220.dp)) {
         Box(
-            Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(
+            Modifier.fillMaxWidth().height(LegendBar).background(
                 Brush.horizontalGradient(
-                    RadarFeed.legend.map {
+                    RadarFeed.legend(provider).map {
                         Color(it)
                     },
                 ),
@@ -785,14 +915,7 @@ private fun RadarLegend(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The scale bar's clearance from the bottom edge. A map-chrome inset, not page padding, so it stays literal:
- * the transport panel under it (controls over the timeline, the legend and the attribution line) stands roughly
- * 180dp tall with its overscan margin when the timeline carries its FORECAST label, and this keeps the bar just
- * clear of that tallest state.
- */
-private val ScaleBarBottom = 190.dp
-
+/** The map's scale on its own badge, so it reads over a light basemap as well as a dark one. */
 @Composable
 private fun ScaleBar(
     zoom: Int,
@@ -800,8 +923,7 @@ private fun ScaleBar(
     modifier: Modifier = Modifier,
 ) {
     val kmPerDp = 156.54303392 * cos(Math.toRadians(lat)) / (1 shl zoom)
-    val imperial = WeatherUnits.distance(1.0).endsWith("mi")
-    val unitPerDp = if (imperial) kmPerDp * 0.621371 else kmPerDp
+    val unitPerDp = WeatherUnits.distanceIn(kmPerDp)
     val raw = 90 * unitPerDp
     val mag = 10.0.pow(floor(log10(raw)))
     val nice = listOf(5.0, 2.0, 1.0).map { it * mag }.first { it <= raw }
@@ -816,17 +938,25 @@ private fun ScaleBar(
             } else {
                 "%.1f".format(nice)
             },
-            if (imperial) "mi" else "km",
+            WeatherUnits.distanceSymbol,
         )
-    Column(modifier, horizontalAlignment = Alignment.End) {
+    Column(modifier.mapBadgeSurface(), horizontalAlignment = Alignment.End) {
         Text(label, fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.SemiBold, color = ThemeSemantics.textEmphatic, maxLines = 1)
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(ThemeSpec.Space.xs))
         // The scale rule is a thin bar: straight ends.
-        Box(Modifier.width(widthDp.dp).height(5.dp).border(width = 2.dp, color = ThemeSemantics.textEmphatic))
+        Box(Modifier.width(widthDp.dp).height(5.dp).border(width = ThemeSpec.Focus.ringWidth, color = ThemeSemantics.textEmphatic))
     }
 }
 
-/** Pill that sits on top of a map. */
+private val MapBadgeShape = ThemeSpec.Card.tagShape
+
+/** The scrim a label stands on over a map, so it reads on any basemap. */
+private fun Modifier.mapBadgeSurface(): Modifier =
+    clip(MapBadgeShape)
+        .background(ThemeSemantics.scrimChip)
+        .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm)
+
+/** A label that sits on top of a map; [dot] marks a status (loading, unavailable) in its colour. */
 @Composable
 internal fun MapBadge(
     text: String,
@@ -834,11 +964,7 @@ internal fun MapBadge(
     dot: Color? = null,
 ) {
     Row(
-        modifier
-            .clip(
-                RoundedCornerShape(ThemeSpec.Card.pill),
-            ).background(ThemeSemantics.scrimChip)
-            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),
+        modifier.mapBadgeSurface(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) {
@@ -858,20 +984,22 @@ private fun RadarReadout(
     strikes: Int?,
     modifier: Modifier = Modifier,
 ) {
-    val frame = state.frames.getOrNull(state.index)
+    val synthetic = state.index >= state.frames.size
+    val timeSec = if (state.frames.isEmpty()) 0L else state.displayTimeSec(min(state.index, state.displayCount - 1))
     val latest = state.index == state.latestIndex
-    val deltaMin = frame?.let { ((System.currentTimeMillis() / 1000 - it.timeSec) / 60).toInt() } ?: 0
-    val future = deltaMin < -1 && state.hasNowcast
-    val here = levels.getOrNull(state.index)?.takeIf { it > 0 }
-    Column(modifier.radarGlass(HudShape).padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy)) {
-        Row(verticalAlignment = Alignment.Bottom) {
+    val deltaMin = if (state.frames.isEmpty()) 0 else ((System.currentTimeMillis() / 1000 - timeSec) / 60).toInt()
+    val future = deltaMin < -1
+    val here = (if (synthetic) levels.lastOrNull() else levels.getOrNull(state.index))?.takeIf { it > 0 }
+    val provider = state.manifest?.provider ?: RadarFeed.Provider.LIBREWXR
+    Column(modifier.floatingPane(HudShape).padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy)) {
+        Row {
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.radar_title),
+                stringResource(R.string.radar_title),
                 fontSize = ThemeSpec.Type.title,
                 fontWeight = FontWeight.Bold,
                 color = ThemeSemantics.textEmphatic,
                 maxLines = 1,
+                modifier = Modifier.alignByBaseline(),
             )
             Spacer(Modifier.width(ThemeSpec.Space.sm))
             Text(
@@ -879,18 +1007,19 @@ private fun RadarReadout(
                 fontSize = ThemeSpec.Type.body,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
-                modifier = Modifier.padding(bottom = ThemeSpec.Space.xs),
+                modifier = Modifier.alignByBaseline(),
             )
         }
-        if (frame != null) {
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
+        if (state.frames.isNotEmpty()) {
+            Spacer(Modifier.height(ThemeSpec.Space.xs))
+            Row {
                 Text(
-                    frameClock(frame.timeSec),
+                    frameClock(timeSec),
                     fontSize = ThemeSpec.Type.titleL,
                     fontWeight = FontWeight.SemiBold,
                     color = ThemeSemantics.textEmphatic,
                     maxLines = 1,
+                    modifier = Modifier.alignByBaseline(),
                 )
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
                 Text(
@@ -911,19 +1040,20 @@ private fun RadarReadout(
                         },
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    modifier = Modifier.padding(bottom = 3.dp),
+                    modifier = Modifier.alignByBaseline(),
                 )
             }
         }
         if (here != null) {
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(levelColor(here)))
+                Box(Modifier.size(LegendBar).background(levelColor(here, provider)))
                 Spacer(Modifier.width(ThemeSpec.Space.sm))
                 Text(
                     stringResource(
                         if (future) R.string.radar_here_forecast else R.string.radar_here_at,
-                        "~${RadarFeed.dbz(here)} dBZ · ${RadarFeed.intensityWord(here)}",
+                        stringResource(RadarFeed.intensityRes(here)),
+                        RadarFeed.dbz(here),
                     ),
                     fontSize = ThemeSpec.Type.meta,
                     color = ThemeSemantics.textPrimary,
@@ -934,8 +1064,7 @@ private fun RadarReadout(
         if (strikes != null) {
             Spacer(Modifier.height(ThemeSpec.Space.xs))
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.radar_strikes, strikes),
+                stringResource(R.string.radar_strikes, strikes),
                 fontSize = ThemeSpec.Type.meta,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
@@ -965,14 +1094,15 @@ fun RadarPage(
     val firstToolFocus = remember { FocusRequester() }
     var mapFocused by remember { mutableStateOf(false) }
     var showArrows by remember { mutableStateOf(false) }
+    var satellite by remember { mutableStateOf(false) }
     var toolsOpen by remember { mutableStateOf(false) }
     var storm3d by remember { mutableStateOf(false) }
-    var focusReady by remember { mutableStateOf(false) }
+    var layerOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val reduceMotion =
         remember {
-            android.provider.Settings.Global
-                .getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) ==
+            Settings.Global
+                .getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) ==
                 0f
         }
     val strikeCount =
@@ -988,21 +1118,19 @@ fun RadarPage(
         }
     val levels =
         remember(TileCache.version, state.manifest, state.zoom, place.lat, place.lon, showArrows) { levelsAtHome(state, place, showArrows) }
-    val atEnd = state.frames.isNotEmpty() && state.index == state.frames.lastIndex
 
-    LaunchedEffect(Unit) {
-        playFocus.awaitFocus()
-        focusReady = true
-    }
-    LaunchedEffect(state.panning, toolsOpen, focusReady) {
-        if (!focusReady) return@LaunchedEffect
-        if (state.panning) {
-            mapFocus.awaitFocus()
-        } else if (!toolsOpen) {
-            toolsFocus.tryFocus()
+    // The page opens on the loop's play control. A layer over the map (the tools, panning, Storm 3D) takes focus
+    // while it is open and hands it back to the tools button that opened it.
+    LaunchedEffect(Unit) { playFocus.awaitFocus() }
+    LaunchedEffect(state.panning, toolsOpen, storm3d) {
+        when {
+            state.panning -> mapFocus.awaitFocus()
+            toolsOpen -> firstToolFocus.awaitFocus()
+            storm3d -> Unit
+            layerOpen -> toolsFocus.awaitFocus()
         }
+        layerOpen = state.panning || toolsOpen || storm3d
     }
-    LaunchedEffect(toolsOpen) { if (toolsOpen) firstToolFocus.awaitFocus() }
     LaunchedEffect(reduceMotion) { if (reduceMotion) state.playing = false }
     BackHandler(enabled = state.panning) { state.panning = false }
     BackHandler(enabled = toolsOpen && !state.panning) { toolsOpen = false }
@@ -1011,7 +1139,7 @@ fun RadarPage(
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (mapFocused) Modifier.border(3.dp, ThemeSemantics.focusRing) else Modifier)
+                .focusRing(mapFocused, RectangleShape)
                 .focusRequester(mapFocus)
                 .onFocusChanged { mapFocused = it.isFocused }
                 .focusable(enabled = state.panning)
@@ -1058,35 +1186,12 @@ fun RadarPage(
                 tilt = 0f,
                 arrows = showArrows,
                 reduceMotion = reduceMotion,
-            )
-
-            RadarReadout(
-                state,
-                place,
-                levels,
-                strikeCount,
-                Modifier.align(Alignment.TopStart).padding(start = ThemeSpec.Space.margin, top = ThemeSpec.Safe.vertical),
-            )
-
-            Column(
-                Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical),
-                horizontalAlignment = Alignment.End,
-            ) {
-                if (state.panning) {
-                    MapBadge(stringResource(R.string.radar_pan_hint), dot = ThemeSemantics.accent)
-                    Spacer(Modifier.height(ThemeSpec.Space.sm))
-                    MapBadge("${coord(state.centerLat, "N", "S")}  ${coord(state.centerLon, "E", "W")}")
-                }
-            }
-            ScaleBar(
-                state.zoom.coerceAtMost(state.manifest?.provider?.maxZoom ?: RadarFeed.Provider.RAINVIEWER.maxZoom),
-                state.centerLat,
-                Modifier.align(Alignment.BottomStart).padding(start = ThemeSpec.Space.margin, bottom = ScaleBarBottom),
+                satellite = satellite,
             )
 
             if (state.panning) {
                 Canvas(Modifier.align(Alignment.Center).size(44.dp)) {
-                    val c = Color.White.copy(alpha = 0.85f)
+                    val c = ThemeSemantics.onMedia.copy(alpha = 0.85f)
                     val mid = Offset(size.width / 2, size.height / 2)
                     val gap = 8.dp.toPx()
                     val sw = 1.6.dp.toPx()
@@ -1101,166 +1206,151 @@ fun RadarPage(
                 MapBadge(
                     if (state.loading) stringResource(R.string.radar_loading) else stringResource(R.string.radar_unavailable),
                     Modifier.align(Alignment.Center),
-                    dot = if (state.loading) ThemeSemantics.accent else ThemeSemantics.live,
+                    dot = if (state.loading) ThemeSemantics.accent else ThemeSemantics.warning,
                 )
             }
         }
 
-        if (toolsOpen) {
+        if (storm3d) {
+            // RadarMap stays composed underneath: it keeps prefetching tiles and driving playback for the 3D scene.
+            Storm3DView(state, place, reduceMotion, onDismiss = { storm3d = false })
+        } else {
+            // The map bleeds under the shell bar; the HUD keeps to the page's content edges.
+            RadarReadout(
+                state,
+                place,
+                levels,
+                strikeCount,
+                Modifier.align(Alignment.TopStart).padding(start = ShellStart, top = ShellTop),
+            )
+
             Column(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = ThemeSpec.Safe.horizontal, top = 90.dp)
-                    .radarGlass(HudShape)
-                    .padding(ThemeSpec.Space.md),
+                Modifier.align(Alignment.TopEnd).padding(end = ThemeSpec.Safe.horizontal, top = ShellTop),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
             ) {
-                Text(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.radar_map_tools),
-                    fontSize = ThemeSpec.Type.title,
-                    fontWeight = FontWeight.Bold,
-                    color = ThemeSemantics.textEmphatic,
-                )
                 RadarControl(
-                    Glyph.PLUS,
-                    Modifier.focusRequester(firstToolFocus),
-                    label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.radar_zoom_in),
-                ) {
-                    state.zoomBy(1)
-                }
-                RadarControl(
-                    Glyph.MINUS,
-                    label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.radar_zoom_out),
-                ) { state.zoomBy(-1) }
-                RadarControl(
-                    Glyph.PAN,
-                    label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.radar_pan),
-                ) {
-                    state.panning =
-                        true
-                    ; toolsOpen = false
-                }
-                RadarControl(
-                    Glyph.CUBE,
-                    label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.radar_storm_3d),
-                ) {
-                    storm3d =
-                        true
-                    ; toolsOpen = false
-                }
-                RadarControl(
-                    Glyph.HOME,
-                    label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.radar_recenter),
-                ) { state.recenter(place) }
-                if (feedOn) {
-                    RadarControl(
-                        Glyph.BOLT,
-                        label = stringResource(if (showLightning) R.string.radar_hide_lightning else R.string.radar_show_lightning),
-                        active = showLightning,
-                        onClick = onToggleLightning,
+                    Glyph.TOOLS,
+                    Modifier.focusRequester(toolsFocus),
+                    label = stringResource(if (toolsOpen) R.string.radar_close_tools else R.string.radar_map_tools),
+                    active = toolsOpen,
+                ) { toolsOpen = !toolsOpen }
+                if (toolsOpen) {
+                    MapToolsPane(
+                        buildList {
+                            add(MapTool(Glyph.PLUS, stringResource(R.string.radar_zoom_in)) { state.zoomBy(1) })
+                            add(MapTool(Glyph.MINUS, stringResource(R.string.radar_zoom_out)) { state.zoomBy(-1) })
+                            add(
+                                MapTool(Glyph.PAN, stringResource(R.string.radar_pan)) {
+                                    state.panning = true
+                                    toolsOpen = false
+                                },
+                            )
+                            add(
+                                MapTool(Glyph.CUBE, stringResource(R.string.radar_storm_3d)) {
+                                    storm3d = true
+                                    toolsOpen = false
+                                },
+                            )
+                            add(MapTool(Glyph.HOME, stringResource(R.string.radar_recenter)) { state.recenter(place) })
+                            add(
+                                MapTool(
+                                    Glyph.GLOBE,
+                                    stringResource(if (satellite) R.string.radar_hide_satellite else R.string.radar_show_satellite),
+                                    active = satellite,
+                                ) { satellite = !satellite },
+                            )
+                            if (feedOn) {
+                                add(
+                                    MapTool(
+                                        Glyph.BOLT,
+                                        stringResource(if (showLightning) R.string.radar_hide_lightning else R.string.radar_show_lightning),
+                                        active = showLightning,
+                                        onClick = onToggleLightning,
+                                    ),
+                                )
+                            }
+                            if (state.supportsFlow) {
+                                add(
+                                    MapTool(
+                                        Glyph.ARROWS,
+                                        stringResource(if (showArrows) R.string.radar_hide_motion else R.string.radar_show_motion),
+                                        active = showArrows,
+                                    ) { showArrows = !showArrows },
+                                )
+                            }
+                        },
+                        firstToolFocus,
                     )
                 }
-                if (state.supportsFlow) {
-                    RadarControl(
-                        Glyph.ARROWS,
-                        label = stringResource(if (showArrows) R.string.radar_hide_motion else R.string.radar_show_motion),
-                        active = showArrows,
-                    ) {
-                        showArrows =
-                            !showArrows
-                    }
+                if (state.panning) {
+                    MapBadge(stringResource(R.string.radar_pan_hint), dot = ThemeSemantics.accent)
+                    MapBadge("${coord(state.centerLat, "N", "S")}  ${coord(state.centerLon, "E", "W")}")
                 }
             }
-        }
 
-        RadarControl(
-            Glyph.TOOLS,
-            Modifier
-                .align(
-                    Alignment.TopEnd,
-                ).padding(end = ThemeSpec.Safe.horizontal, top = ThemeSpec.Safe.vertical)
-                .focusRequester(toolsFocus),
-            label = stringResource(if (toolsOpen) R.string.radar_close_tools else R.string.radar_map_tools),
-            active = toolsOpen,
-        ) { toolsOpen = !toolsOpen }
-
-        if (storm3d) Storm3DView(state, place, onDismiss = { storm3d = false })
-
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(start = ThemeSpec.Space.margin, end = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Safe.vertical)
-                .radarGlass(HudShape)
-                .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadarControl(
-                    if (reduceMotion) {
-                        Glyph.NEXT
-                    } else if (state.playing) {
-                        Glyph.PAUSE
-                    } else if (atEnd) {
-                        Glyph.REPLAY
-                    } else {
-                        Glyph.PLAY
-                    },
-                    Modifier.focusRequester(playFocus),
-                    primary = true,
-                    label =
-                        if (reduceMotion) {
-                            stringResource(R.string.radar_next_frame)
-                        } else if (atEnd) {
-                            stringResource(R.string.radar_replay)
-                        } else {
-                            null
-                        },
-                ) {
-                    when {
-                        reduceMotion -> {
-                            RadarFeed.nextFrame(state.index, state.frames.size)?.let { state.index = it }
-                        }
-
-                        atEnd -> {
-                            state.index = 0
-                            state.playing = true
-                        }
-
-                        else -> {
-                            state.playing = !state.playing
-                        }
-                    }
-                }
-                Spacer(Modifier.width(ThemeSpec.Space.sm))
-                RadarControl(Glyph.PREV) { state.step(-1) }
-                Spacer(Modifier.width(ThemeSpec.Space.sm))
-                RadarControl(Glyph.NEXT) { state.step(1) }
-                Spacer(Modifier.width(ThemeSpec.Space.lg))
-                RadarTimeline(state, levels, Modifier.weight(1f))
-                Spacer(Modifier.width(ThemeSpec.Space.lg))
-                RadarLegend()
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = ShellStart, end = ThemeSpec.Safe.horizontal, bottom = ThemeSpec.Safe.vertical),
+            ) {
+                ScaleBar(
+                    state.zoom.coerceAtMost(state.manifest?.provider?.maxZoom ?: RadarFeed.Provider.RAINVIEWER.maxZoom),
+                    state.centerLat,
+                )
+                Spacer(Modifier.height(ThemeSpec.Space.md))
+                RadarTransport(state, levels, showLightning, satellite, reduceMotion, playFocus)
             }
-            Spacer(Modifier.height(ThemeSpec.Space.sm))
-            Text(
-                (state.manifest?.provider ?: RadarFeed.Provider.RAINVIEWER).attribution +
-                    if (showLightning) stringResource(R.string.radar_lightning_credit) else "",
-                fontSize = ThemeSpec.Type.label,
-                color = ThemeSemantics.textTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
+    }
+}
+
+/** The loop's controls beside its timeline and legend, with the feeds' attribution under them. */
+@Composable
+private fun RadarTransport(
+    state: RadarState,
+    levels: List<Int>,
+    showLightning: Boolean,
+    satellite: Boolean,
+    reduceMotion: Boolean,
+    playFocus: FocusRequester,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .floatingPane(HudShape)
+            .padding(horizontal = ThemeSpec.Space.md, vertical = ThemeSpec.Space.cozy),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadarControl(
+                when {
+                    reduceMotion -> Glyph.NEXT
+                    state.playing -> Glyph.PAUSE
+                    else -> Glyph.PLAY
+                },
+                Modifier.focusRequester(playFocus),
+                primary = true,
+                label = if (reduceMotion) stringResource(R.string.radar_next_frame) else null,
+            ) { state.togglePlayback(reduceMotion) }
+            Spacer(Modifier.width(ThemeSpec.Space.sm))
+            RadarControl(Glyph.PREV) { state.step(-1) }
+            Spacer(Modifier.width(ThemeSpec.Space.sm))
+            RadarControl(Glyph.NEXT) { state.step(1) }
+            Spacer(Modifier.width(ThemeSpec.Space.lg))
+            RadarTimeline(state, levels, Modifier.weight(1f))
+            Spacer(Modifier.width(ThemeSpec.Space.lg))
+            RadarLegend(state.manifest?.provider ?: RadarFeed.Provider.LIBREWXR)
+        }
+        Spacer(Modifier.height(ThemeSpec.Space.sm))
+        Text(
+            (state.manifest?.provider ?: RadarFeed.Provider.RAINVIEWER).attribution +
+                (if (showLightning) stringResource(R.string.radar_lightning_credit) else "") +
+                (if (satellite) stringResource(R.string.radar_satellite_credit) else ""),
+            fontSize = ThemeSpec.Type.label,
+            color = ThemeSemantics.textTertiary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

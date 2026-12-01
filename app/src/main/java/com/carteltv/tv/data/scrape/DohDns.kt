@@ -2,14 +2,15 @@ package com.carteltv.tv.data.scrape
 
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.network.OkHttpTransport
-import java.net.InetAddress
-import java.net.UnknownHostException
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Dns
 import okhttp3.Request
+import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves names through Cloudflare DNS-over-HTTPS, reached by IP so it does not depend on the
@@ -23,22 +24,34 @@ object DohDns : Dns {
     private val resolver by lazy {
         OkHttpTransport.clientWithDns(this, 4_000, 4_000)
     }
-    private val answers = ConcurrentHashMap<String, List<InetAddress>>()
+
+    private data class Answer(
+        val addresses: List<InetAddress>,
+        val at: Long,
+    )
+
+    private val answers = ConcurrentHashMap<String, Answer>()
+
+    /** Cloudflare's own TTLs are short; a cached address must not outlive the block it was fetched under. */
+    private const val TTL_MS = 10 * 60_000L
 
     override fun lookup(hostname: String): List<InetAddress> {
-        answers[hostname]?.let { return it }
-        val request = Request.Builder()
-            .url("$ENDPOINT?name=$hostname&type=A")
-            .header("Accept", "application/dns-json")
-            .build()
-        val body = try {
-            resolver.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-        } catch (e: java.io.IOException) {
-            throw UnknownHostException("$hostname (DoH: ${e.message})")
-        }
+        answers[hostname]?.takeIf { System.currentTimeMillis() - it.at < TTL_MS }?.let { return it.addresses }
+        val request =
+            Request
+                .Builder()
+                .url("$ENDPOINT?name=$hostname&type=A")
+                .header("Accept", "application/dns-json")
+                .build()
+        val body =
+            try {
+                resolver.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+            } catch (e: IOException) {
+                throw UnknownHostException("$hostname (DoH: ${e.message})")
+            }
         val found = parseAnswers(body).map { InetAddress.getByName(it) }
         if (found.isEmpty()) throw UnknownHostException(hostname)
-        answers[hostname] = found
+        answers[hostname] = Answer(found, System.currentTimeMillis())
         return found
     }
 

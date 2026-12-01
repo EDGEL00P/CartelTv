@@ -46,7 +46,7 @@ object ChapterScrobbleStore {
     private val lock = Any()
     private var cache: MutableMap<String, ItemChapters>? = null
 
-    /* ── ProviderSession API (called from the player tick loop) ── */
+    // ProviderSession calls, made from the player tick loop.
 
     /** Starts or resumes a playback ProviderSession; drops stale chapter state when the file's chapter list changed. */
     fun beginSession(context: Context, refId: String, durationMs: Long, chapterCount: Int): ItemChapters = synchronized(lock) {
@@ -129,7 +129,7 @@ object ChapterScrobbleStore {
         prune(WatchHistoryStore.all(context).mapTo(mutableSetOf()) { it.id }, items, System.currentTimeMillis())
 }
 
-/** JSON serialization for [ChapterScrobbleStore]; kotlinx.serialization so JVM tests run it without Android stubs. */
+/** JSON serialization for [ChapterScrobbleStore]. */
 object ChapterScrobbleLog {
 
     fun serialize(items: Map<String, ChapterScrobbleStore.ItemChapters>): String = buildJsonArray {

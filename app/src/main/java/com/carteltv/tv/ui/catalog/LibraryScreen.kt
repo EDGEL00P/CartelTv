@@ -16,7 +16,10 @@ import androidx.compose.ui.res.stringResource
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.discovery.MetaRepository
+import com.carteltv.tv.data.discovery.Rating
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.LibraryPreferences
+import com.carteltv.tv.data.preferences.WatchHistoryPreferences
 import com.carteltv.tv.data.trakt.TraktAuth
 import com.carteltv.tv.data.trakt.TraktClient
 import com.carteltv.tv.nav.AppLauncher
@@ -29,7 +32,9 @@ import com.carteltv.tv.ui.components.DeckRail
 import com.carteltv.tv.ui.components.DeckShape
 import com.carteltv.tv.ui.components.DeckStage
 import com.carteltv.tv.ui.components.EmptyState
-import com.carteltv.tv.ui.components.StagedScreen
+import com.carteltv.tv.ui.components.PageError
+import com.carteltv.tv.ui.components.PageLoading
+import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.home.resumeLine
 import com.carteltv.tv.ui.home.resumeRecents
@@ -44,26 +49,38 @@ private const val ZONE = "library"
 @Composable
 fun LibraryScreen() {
     val context = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) }
-    val recents = remember(tick) { resumeRecents(AppPreferences.recentEntries(), Int.MAX_VALUE) }
-    val saved = remember(tick) { AppPreferences.libraryEntries() }
+    // The player writes resume points while it is away, so the page re-reads everything when it comes back.
+    val resumed = rememberResumeTick()
+    var removals by remember { mutableIntStateOf(0) }
+    val recents = remember(resumed) { resumeRecents(AppPreferences.watchHistory.recentEntries(), Int.MAX_VALUE) }
+    val saved = remember(resumed, removals) { AppPreferences.library.entries() }
     // Saving mirrors into the favourites set, which also holds live channels. Only a titled favourite that is not
     // already saved has anything to show here.
     val favourites =
-        remember(tick) {
+        remember(resumed, removals) {
             val savedIds = saved.mapTo(HashSet()) { it.id }
-            AppPreferences.favIds().filter { raw ->
+            AppPreferences.library.favIds().filter { raw ->
                 val parts = raw.split('|')
                 !parts[0].startsWith("live:") && parts[0] !in savedIds && !parts.getOrNull(1).isNullOrBlank()
             }
         }
-    var trakt by remember { mutableStateOf<List<TraktClient.WatchlistItem>>(emptyList()) }
-    LaunchedEffect(tick) {
-        if (TraktAuth.client != null) trakt = suspendRunCatching { TraktAuth.watchlist() }.getOrDefault(emptyList())
+    // Null until Trakt first answers; a failed read keeps the list already shown.
+    var trakt by remember { mutableStateOf<List<TraktClient.WatchlistItem>?>(null) }
+    var traktFailed by remember { mutableStateOf(false) }
+    var traktRetry by remember { mutableIntStateOf(0) }
+    val traktError = stringResource(R.string.library_trakt_failed)
+    val hasOwn = recents.isNotEmpty() || saved.isNotEmpty() || favourites.isNotEmpty()
+    LaunchedEffect(resumed, traktRetry) {
+        if (TraktAuth.client == null) return@LaunchedEffect
+        traktFailed = false
+        suspendRunCatching { TraktAuth.watchlist() }
+            .onSuccess { trakt = it }
+            .onFailure {
+                traktFailed = true
+                // With other shelves on screen the page stands; an empty page shows the failure itself.
+                if (hasOwn) TransientStatus.show(traktError)
+            }
     }
-
-    // The player writes resume points while it is away; refresh when the page comes back.
-    LaunchedEffect(Unit) { tick++ }
 
     val cwArt = rememberCwArt(recents)
     val cwTitle = stringResource(R.string.catalog_continue_watching)
@@ -74,34 +91,36 @@ fun LibraryScreen() {
     val rails =
         remember(recents, saved, trakt, favourites, cwArt) {
             listOf(
-                DeckRail("cw", cwTitle, DeckShape.POSTER, recents.map { recentCard(context, it, cwArt) }),
-                DeckRail("saved", savedTitle, DeckShape.POSTER, saved.map { savedCard(context, it) { tick++ } }),
-                DeckRail("trakt", traktTitle, DeckShape.POSTER, trakt.map { traktCard(context, it) }.distinctBy { it.key }),
-                DeckRail("fav", favouritesTitle, DeckShape.POSTER, favourites.map { favouriteCard(context, it) { tick++ } }),
+                DeckRail("cw", cwTitle, DeckShape.WIDE, recents.map { recentCard(context, it, cwArt) }),
+                DeckRail("saved", savedTitle, DeckShape.POSTER, saved.map { savedCard(context, it) { removals++ } }),
+                DeckRail("trakt", traktTitle, DeckShape.POSTER, trakt.orEmpty().map { traktCard(context, it) }.distinctBy { it.key }),
+                DeckRail("fav", favouritesTitle, DeckShape.POSTER, favourites.map { favouriteCard(context, it) { removals++ } }),
             ).filter { it.cards.isNotEmpty() }
         }
     val entry = remember { FocusRequester() }
 
     ScreenPage(bleedTop = true, bleedStart = true) {
-        StagedScreen {
-            if (rails.isEmpty()) {
-                EmptyState(
-                    stringResource(R.string.library_empty),
-                    modifier = Modifier.padding(top = ShellTop),
-                    hint = stringResource(R.string.library_empty_hint),
-                    actionLabel = stringResource(R.string.library_browse),
-                    onAction = { SectionNav.go(AppSection.MOVIES) },
-                )
-            } else {
-                DeckStage(rails, ZONE, entry)
-            }
+        if (rails.isEmpty() && traktFailed) {
+            PageError(traktError, modifier = Modifier.padding(top = ShellTop), onRetry = { traktRetry++ })
+        } else if (rails.isEmpty() && trakt == null && TraktAuth.client != null) {
+            PageLoading()
+        } else if (rails.isEmpty()) {
+            EmptyState(
+                stringResource(R.string.library_empty),
+                modifier = Modifier.padding(top = ShellTop),
+                hint = stringResource(R.string.library_empty_hint),
+                actionLabel = stringResource(R.string.library_browse),
+                onAction = { SectionNav.go(AppSection.MOVIES) },
+            )
+        } else {
+            DeckStage(rails, ZONE, entry)
         }
     }
 }
 
 private fun recentCard(
     context: Context,
-    e: AppPreferences.RecentEntry,
+    e: WatchHistoryPreferences.RecentEntry,
     cwArt: Map<String, String>,
 ): DeckCard {
     val parts = splitTitle(e.title)
@@ -119,11 +138,11 @@ private fun recentCard(
 
 private fun savedCard(
     context: Context,
-    entry: AppPreferences.LibraryEntry,
+    entry: LibraryPreferences.Entry,
     onRemoved: () -> Unit,
 ): DeckCard {
     val target = routeFor(entry.type, entry.id, entry.name, entry.poster)
-    val rating = entry.rating.takeIf { it.isNotBlank() }?.let { "★ $it" }
+    val rating = Rating.parse(entry.rating)?.label
     return DeckCard(
         key = entry.id,
         title = entry.name,
@@ -132,8 +151,13 @@ private fun savedCard(
         art = entry.poster.ifBlank { null },
         backdrop = entry.backdrop.ifBlank { entry.poster }.ifBlank { null },
         menu = {
-            TvDialogs.confirm(context.getString(R.string.library_remove_question), entry.name, destructive = true) {
-                AppPreferences.removeFromLibrary(entry.id)
+            TvDialogs.confirm(
+                context.getString(R.string.library_remove_question),
+                entry.name,
+                confirmLabel = context.getString(R.string.settings_remove_2),
+                destructive = true,
+            ) {
+                AppPreferences.library.remove(entry.id)
                 onRemoved()
             }
         },
@@ -154,7 +178,6 @@ private fun traktCard(
         title = item.title,
         onClick = { target?.let { Nav.push(it) } },
         subtitle = item.year?.toString(),
-        badge = context.getString(R.string.library_badge_trakt),
         loadDescription = (target as? Route.Meta)?.let { meta -> { overviewOf(meta) } },
         primaryLabel = context.getString(R.string.catalog_more_info),
     )
@@ -181,10 +204,17 @@ private fun favouriteCard(
                 AppLauncher.player(context, url, title, ref)
             }
         },
-        badge = if (ref.startsWith("movie:")) context.getString(R.string.library_badge_movie) else null,
+        badge = if (ref.startsWith("movie:")) context.getString(R.string.common_movie) else null,
         menu = {
-            AppPreferences.toggleFav(raw)
-            onRemoved()
+            TvDialogs.confirm(
+                context.getString(R.string.library_remove_question),
+                title,
+                confirmLabel = context.getString(R.string.settings_remove_2),
+                destructive = true,
+            ) {
+                AppPreferences.library.toggleFav(raw)
+                onRemoved()
+            }
         },
         primaryLabel = context.getString(if (target != null) R.string.catalog_more_info else R.string.catalog_play),
     )
@@ -194,7 +224,6 @@ private fun favouriteCard(
 private suspend fun overviewOf(meta: Route.Meta): String? =
     suspendRunCatching { MetaRepository.load(meta.type, meta.id, meta.title, meta.poster) }.getOrNull()?.overview
 
-/** A saved ref opens its title page: add-on and TMDB refs by id, provider refs by their own page. */
 /** The library's id for a title Trakt names, or null when Trakt holds no usable id for it. */
 internal fun traktRef(
     type: String,
@@ -202,6 +231,7 @@ internal fun traktRef(
     tmdb: Int?,
 ): String? = imdb?.let { "stremio:$it" } ?: tmdb?.let { "tmdb:$type:$it" }
 
+/** A saved ref opens its title page: add-on and TMDB refs by id, provider refs by their own page. */
 internal fun routeFor(
     type: String,
     id: String,

@@ -150,13 +150,13 @@ object DiagnosticsReport {
         val safeSettings =
             scrub(
                 listOf(
-                    "buf=${AppPreferences.bufferPreset.name}",
-                    "homeOverride=${AppPreferences.overrideHomeButton}",
-                    "enhancedHome=${AppPreferences.enhancedHomeDetection}",
-                    "watchNext=${AppPreferences.showWatchNext}",
-                    "channels=${AppPreferences.showAppChannels}",
-                    "playInApp=${AppPreferences.playInStreamingApp}",
-                    "iconPack=${AppPreferences.iconPack.ifBlank { "stock" }}",
+                    "buf=${AppPreferences.playback.bufferPreset.name}",
+                    "homeOverride=${AppPreferences.general.overrideHomeButton}",
+                    "enhancedHome=${AppPreferences.general.enhancedHomeDetection}",
+                    "watchNext=${AppPreferences.general.showWatchNext}",
+                    "channels=${AppPreferences.launcher.showAppChannels}",
+                    "playInApp=${AppPreferences.launcher.playInStreamingApp}",
+                    "iconPack=${AppPreferences.launcher.iconPack.ifBlank { "stock" }}",
                 ).joinToString("  "),
             )
         val rawCrash = CrashWatchdog.lastCrashTrace(ctx)

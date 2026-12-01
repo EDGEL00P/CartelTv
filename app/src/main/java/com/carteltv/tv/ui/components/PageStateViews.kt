@@ -25,7 +25,7 @@ import com.carteltv.tv.R
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.glassPane
+import com.carteltv.tv.ui.theme.floatingPane
 
 /** A page that is still loading shows the rows it is about to have, never a spinner on its own. */
 @Composable
@@ -35,7 +35,7 @@ fun PageLoading(modifier: Modifier = Modifier) {
 
 /**
  * A page that could not load, or has nothing to show: one line on what happened and the one way forward.
- * The copy sits on a floating glass card with an accent glyph, so an empty or failed page reads as the same
+ * The copy sits on a floating pane with an accent glyph, so an empty or failed page reads as the same
  * material as the rest of the app; its button is where the remote lands, so it is never a dead end.
  */
 @Composable
@@ -51,21 +51,13 @@ internal fun PageStateContent(
         Column(
             Modifier
                 .widthIn(max = 520.dp)
-                .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+                .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                 .padding(ThemeSpec.Space.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             if (icon != null) {
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                        .background(ThemeSemantics.accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PhosphorIcon(icon, ThemeSemantics.textInverse, 28.dp)
-                }
+                PhosphorIcon(icon, ThemeSemantics.textSecondary, 32.dp)
                 Spacer(Modifier.height(ThemeSpec.Space.md))
             }
             Text(
@@ -81,8 +73,7 @@ internal fun PageStateContent(
             }
             if (retryLabel != null && onRetry != null) {
                 Spacer(Modifier.height(ThemeSpec.Space.md))
-                com.carteltv.tv.ui.catalog
-                    .ActionButton(retryLabel, filled = true, modifier = Modifier.entryFocus(), onClick = onRetry)
+                ActionButton(retryLabel, filled = true, modifier = Modifier.entryFocus(), onClick = onRetry)
             }
         }
     }

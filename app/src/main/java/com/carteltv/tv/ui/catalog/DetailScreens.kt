@@ -1,75 +1,44 @@
 package com.carteltv.tv.ui.catalog
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.discovery.Classifications
+import com.carteltv.tv.data.discovery.Rating
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.LibraryPreferences
+import com.carteltv.tv.data.preferences.WatchHistoryPreferences
 import com.carteltv.tv.data.trakt.TraktAuth
+import com.carteltv.tv.data.watch.MediaTitle
+import com.carteltv.tv.data.watch.WatchNextPublisher
+import com.carteltv.tv.data.xtream.ProviderCatalogCache
 import com.carteltv.tv.data.xtream.ProviderSession
+import com.carteltv.tv.data.xtream.SeriesCatalogCache
+import com.carteltv.tv.data.xtream.VodCatalogCache
 import com.carteltv.tv.data.xtream.XtreamClient
 import com.carteltv.tv.nav.Nav
 import com.carteltv.tv.nav.Route
-import com.carteltv.tv.ui.components.AutoSizeText
 import com.carteltv.tv.ui.components.DeckCard
-import com.carteltv.tv.ui.components.DeckLead
 import com.carteltv.tv.ui.components.DeckRail
 import com.carteltv.tv.ui.components.DeckShape
-import com.carteltv.tv.ui.components.DeckStage
-import com.carteltv.tv.ui.components.StagedScreen
 import com.carteltv.tv.ui.components.TvDialogs
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.tryFocus
 import com.carteltv.tv.ui.nav.ScreenPage
-import com.carteltv.tv.ui.theme.ThemeSemantics
-import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.controlSurface
-
-@Composable
-fun RatingBadge(cert: Classifications.Rating) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(ThemeSpec.Card.pill))
-            .border(1.dp, ThemeSemantics.accent.copy(alpha = 0.5f), RoundedCornerShape(ThemeSpec.Card.pill))
-            .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-    ) {
-        Text(cert.code, fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Bold, color = ThemeSemantics.textEmphatic, maxLines = 1)
-        Text(
-            cert.board,
-            fontSize = ThemeSpec.Type.label,
-            color = ThemeSemantics.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The provider movie page, on the shared deck stage. */
 @Composable
@@ -86,7 +55,7 @@ fun MovieDetailScreen(
     var infoFailed by remember(streamId) { mutableStateOf<Boolean?>(null) }
     var infoRetryTick by remember(streamId) { mutableIntStateOf(0) }
     val ref = "movie:$streamId"
-    var saved by remember(ref) { mutableStateOf(AppPreferences.inLibrary(ref)) }
+    var saved by remember(ref) { mutableStateOf(AppPreferences.library.has(ref)) }
     var cert by remember(title) { mutableStateOf<Classifications.Rating?>(null) }
     LaunchedEffect(title, info?.releasedate) {
         cert = Classifications.forTitle("movie", title, info?.releasedate?.take(4))
@@ -97,60 +66,128 @@ fun MovieDetailScreen(
         info = result.getOrNull()
         infoFailed = result.isFailure
     }
+    // Read again on the way back from the player, so the page offers what the viewer left.
+    val resumes = rememberResumeTick()
+    val played = remember(ref, resumes) { AppPreferences.watchHistory.recentEntries().firstOrNull { it.ref == ref } }
+    val finished = playedThrough(played)
+    val resumable = remember(ref, resumes) { AppPreferences.playback.titleResumeMs(ref) > 0 } && !finished
+    val more =
+        rememberMoreFrom(
+            VodCatalogCache,
+            client,
+            streamId,
+            shown = { it.streamId == streamId },
+            categoryOf = { it.categoryId },
+            ::movieSortKey,
+        )
 
-    val play =
-        LeadAction(stringResource(R.string.catalog_play)) {
-            val c = ProviderSession.current ?: return@LeadAction
+    val play = {
+        client?.let { c ->
             // A page opened from the library has no listing row, so the file type comes from the title's own details.
             val url = c.movieUrl(streamId, ext ?: info?.containerExtension)
-            AppPreferences.addRecent(ref, title, url)
+            AppPreferences.watchHistory.addRecent(ref, title, url, info?.backdrop ?: icon.orEmpty())
             Nav.push(Route.Player(url, title, ref))
         }
+    }
+    // The player resumes from the place it kept, finished or not: playing from the top drops that place first.
+    val fromStart = {
+        AppPreferences.playback.setTitleResumeMs(ref, 0)
+        play()
+    }
+    val playActions =
+        if (client == null) {
+            emptyList()
+        } else if (resumable) {
+            listOf(
+                LeadAction(stringResource(R.string.catalog_resume)) { play() },
+                LeadAction(stringResource(R.string.detail_start_over)) { fromStart() },
+            )
+        } else {
+            listOf(LeadAction(stringResource(R.string.catalog_play)) { fromStart() })
+        }
+    val trailer =
+        info?.trailerKey?.let { key -> LeadAction(stringResource(R.string.detail_trailer)) { openTrailer(key, title) } }
+    // The route carries the provider's raw name for matching and history; the page and the library show it cleaned.
+    val shownTitle = remember(title) { MediaTitle.parse(title).name }
     val save =
         LeadAction(stringResource(if (saved) R.string.detail_saved else R.string.detail_save)) {
             saved =
-                AppPreferences.toggleLibrary(
-                    AppPreferences.LibraryEntry(
+                AppPreferences.library.toggle(
+                    LibraryPreferences.Entry(
                         id = ref,
                         type = "movie",
-                        name = title,
+                        name = shownTitle,
                         poster = icon.orEmpty(),
                         year = info?.releasedate?.take(4).orEmpty(),
-                        rating = rating.orEmpty(),
+                        rating = Rating.parse(rating)?.figure.orEmpty(),
                     ),
                 )
         }
+    val entry = remember { FocusRequester() }
+    // Retry leaves the page while it loads again, so focus moves to the first button before it goes.
     val retry =
-        if (infoFailed == true) LeadAction(stringResource(R.string.catalog_retry)) { infoRetryTick++ } else null
-    val watched = if (TraktAuth.isMovieWatched(title)) stringResource(R.string.detail_watched) else null
-    val cast = info?.cast?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.detail_starring, it) }
-    val director = info?.director?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.detail_directed_by, it) }
+        if (infoFailed == true) {
+            LeadAction(stringResource(R.string.catalog_retry)) {
+                entry.tryFocus()
+                infoRetryTick++
+            }
+        } else {
+            null
+        }
+    val watched = if (finished || TraktAuth.isMovieWatched(title)) stringResource(R.string.detail_watched) else null
+    val moreTitle = more?.let { stringResource(R.string.detail_more_from, it.genre) }
+    val infoLabel = stringResource(R.string.catalog_more_info)
 
     TitleStage(
         zone = ref,
-        lead =
-            titleLead(
-                backdrop = icon,
-                eyebrow = stringResource(R.string.detail_movie_kind),
-                title = title,
+        entry = entry,
+        head =
+            titleHead(
+                backdrop = info?.backdrop ?: icon,
+                poster = icon,
+                title = shownTitle,
                 facts =
                     listOf(
                         info?.releasedate?.take(4),
-                        info?.duration,
-                        rating?.takeIf { it.isNotBlank() && it != "0" }?.let { "★ $it" },
-                        cert?.code,
-                        info?.genre,
+                        info?.runtimeMinutes?.let { stringResource(R.string.detail_minutes, it) },
+                        Rating.parse(rating)?.label,
+                        info?.genre?.takeIf { !AppPreferences.general.hideGenres },
                         watched,
                     ),
+                tags =
+                    listOf(
+                        cert?.code,
+                        pictureTag(info?.video)?.let { stringResource(it) },
+                        surroundChannels(info?.audio)?.let { stringResource(R.string.detail_audio_surround, it - 1) },
+                    ),
                 synopsis =
-                    info?.plot ?: when (infoFailed) {
-                        null -> stringResource(R.string.detail_loading_description)
-                        true -> stringResource(R.string.detail_description_failed)
+                    info?.plot ?: when {
+                        client == null -> stringResource(R.string.state_off_air)
+                        infoFailed == null -> stringResource(R.string.detail_loading_description)
+                        infoFailed == true -> stringResource(R.string.detail_description_failed)
                         else -> ""
                     },
-                // Director first: a long cast list is what gets cut off.
-                credits = listOfNotNull(director, cast).joinToString("  ·  "),
-                actions = listOfNotNull(play, save, retry),
+                credits = creditLine(info?.director, info?.cast),
+                actions = playActions + listOfNotNull(trailer, save, retry),
+            ),
+        rails =
+            listOfNotNull(
+                more?.let { found ->
+                    DeckRail(
+                        "more",
+                        moreTitle.orEmpty(),
+                        DeckShape.POSTER,
+                        found.titles.distinctBy { it.streamId }.map { m ->
+                            DeckCard(
+                                key = "more:${m.streamId}",
+                                title = m.title.name,
+                                onClick = { Nav.push(Route.Movie(m.streamId, m.name, m.ext, m.icon, m.rating)) },
+                                art = m.icon,
+                                primaryLabel = infoLabel,
+                            )
+                        },
+                    )
+                },
             ),
     )
 }
@@ -163,49 +200,97 @@ fun SeriesDetailScreen(
     cover: String?,
     plot: String?,
 ) {
-    val context = LocalContext.current
     val resources = LocalResources.current
     val client = ProviderSession.current
-    var seasons by remember(seriesId) { mutableStateOf<Map<Int, List<XtreamClient.Episode>>>(emptyMap()) }
-    // Null while the episode list loads, then whether its request failed: a failure must not read as a series with no seasons.
-    var seasonsFailed by remember(seriesId) { mutableStateOf<Boolean?>(null) }
-    var seasonsRetryTick by remember(seriesId) { mutableIntStateOf(0) }
+    var details by remember(seriesId) { mutableStateOf<XtreamClient.SeriesDetails?>(null) }
+    // Null while the page's data loads, then whether its request failed: a failure must not read as a series with no seasons.
+    var detailsFailed by remember(seriesId) { mutableStateOf<Boolean?>(null) }
+    var detailsRetryTick by remember(seriesId) { mutableIntStateOf(0) }
     var season by rememberSaveable(seriesId) { mutableIntStateOf(1) }
     val ref = "series:$seriesId"
-    var saved by remember(ref) { mutableStateOf(AppPreferences.inLibrary(ref)) }
+    var saved by remember(ref) { mutableStateOf(AppPreferences.library.has(ref)) }
+    // The route carries the provider's raw name for matching and history; the page and the library show it cleaned.
+    val shownName = remember(name) { MediaTitle.parse(name).name }
     var cert by remember(name) { mutableStateOf<Classifications.Rating?>(null) }
     LaunchedEffect(name) { cert = Classifications.forTitle("tv", name) }
 
-    LaunchedEffect(seriesId, seasonsRetryTick) {
-        seasonsFailed = null
-        val result = suspendRunCatching { client?.seriesEpisodes(seriesId) }
-        seasons = result.getOrNull() ?: emptyMap()
-        seasonsFailed = result.isFailure
+    LaunchedEffect(seriesId, detailsRetryTick) {
+        detailsFailed = null
+        val result = suspendRunCatching { client?.seriesDetails(seriesId) }
+        details = result.getOrNull()
+        detailsFailed = result.isFailure
+        val seasons = details?.seasons.orEmpty()
         if (seasons.isNotEmpty() && season !in seasons) season = seasons.keys.min()
     }
 
+    val info = details?.info
+    val seasons = details?.seasons.orEmpty()
     val episodes = seasons[season].orEmpty()
-    val playEpisode: (XtreamClient.Episode) -> Unit = { ep ->
-        ProviderSession.current?.let { c ->
+    val resumes = rememberResumeTick()
+    // Every episode this viewer played, by its own ref, read again on the way back from the player.
+    val history =
+        remember(ref, resumes) {
+            AppPreferences.watchHistory
+                .recentEntries()
+                .filter { it.ref.startsWith("$ref/") }
+                .associateBy { it.ref }
+        }
+    val upNext = remember(seasons, history) { upNext(ref, seasons, history) }
+    // Played through here or marked on Trakt: the badge and the first-unwatched pick ask the same question.
+    val watched: (Int, XtreamClient.Episode) -> Boolean = { inSeason, ep ->
+        playedThrough(history[episodeRef(ref, ep)]) || TraktAuth.isEpisodeWatched(name, inSeason, ep.episodeNum)
+    }
+    val more =
+        rememberMoreFrom(
+            SeriesCatalogCache,
+            client,
+            seriesId,
+            shown = { it.seriesId == seriesId },
+            categoryOf = { it.categoryId },
+            ::seriesSortKey,
+        )
+
+    val playEpisode: (Int, XtreamClient.Episode) -> Unit = { inSeason, ep ->
+        client?.let { c ->
             val url = c.episodeUrl(ep.id, ep.ext)
-            AppPreferences.addRecent(ref, "$name S${season}E${ep.episodeNum}: ${ep.title}", url)
-            Nav.push(Route.Player(url, "$name S$season E${ep.episodeNum}", "$ref/${ep.id}"))
+            // One ref and one title for the history and the player: the player's progress lands on this same entry.
+            val episodeTitle = "$name S$inSeason E${ep.episodeNum}"
+            AppPreferences.watchHistory.addRecent(episodeRef(ref, ep), episodeTitle, url, ep.art ?: info?.backdrop ?: cover.orEmpty())
+            Nav.push(Route.Player(url, episodeTitle, episodeRef(ref, ep)))
         }
     }
 
     val play =
-        episodes.takeIf { it.isNotEmpty() }?.let { list ->
+        upNext?.let { pick ->
+            val label =
+                if (pick.resume) {
+                    stringResource(R.string.detail_resume_episode, pick.season, pick.episode.episodeNum)
+                } else {
+                    stringResource(R.string.detail_play_episode, pick.season, pick.episode.episodeNum)
+                }
+            LeadAction(label) { playEpisode(pick.season, pick.episode) }
+        } ?: episodes.takeIf { it.isNotEmpty() }?.let { list ->
             LeadAction(stringResource(R.string.catalog_play)) {
-                playEpisode(list.firstOrNull { !TraktAuth.isEpisodeWatched(name, season, it.episodeNum) } ?: list.first())
+                playEpisode(season, list.firstOrNull { !watched(season, it) } ?: list.first())
             }
         }
+    val trailer =
+        info?.trailerKey?.let { key -> LeadAction(stringResource(R.string.detail_trailer)) { openTrailer(key, name) } }
+    val entry = remember { FocusRequester() }
     val retry =
-        if (seasonsFailed == true) LeadAction(stringResource(R.string.catalog_retry)) { seasonsRetryTick++ } else null
+        if (detailsFailed == true) {
+            LeadAction(stringResource(R.string.catalog_retry)) {
+                entry.tryFocus()
+                detailsRetryTick++
+            }
+        } else {
+            null
+        }
     val save =
         LeadAction(stringResource(if (saved) R.string.detail_saved else R.string.detail_save)) {
             saved =
-                AppPreferences.toggleLibrary(
-                    AppPreferences.LibraryEntry(id = ref, type = "series", name = name, poster = cover.orEmpty()),
+                AppPreferences.library.toggle(
+                    LibraryPreferences.Entry(id = ref, type = "series", name = shownName, poster = cover.orEmpty()),
                 )
         }
     val seasonNumbers = seasons.keys.sorted()
@@ -218,46 +303,77 @@ fun SeriesDetailScreen(
         } else {
             null
         }
+    val moreTitle = more?.let { stringResource(R.string.detail_more_from, it.genre) }
+    val infoLabel = stringResource(R.string.catalog_more_info)
 
     TitleStage(
         zone = ref,
-        lead =
-            titleLead(
-                backdrop = cover,
-                eyebrow = stringResource(R.string.detail_series_kind),
-                title = name,
+        entry = entry,
+        head =
+            titleHead(
+                backdrop = info?.backdrop ?: cover,
+                poster = cover,
+                title = shownName,
                 facts =
                     listOf(
-                        if (seasons.isNotEmpty()) pluralStringResource(R.plurals.detail_series_seasons, seasons.size, seasons.size) else null,
-                        cert?.code,
+                        info?.releaseDate?.take(4),
+                        if (seasons.isNotEmpty()) {
+                            pluralStringResource(
+                                R.plurals.detail_series_seasons,
+                                seasons.size,
+                                seasons.size,
+                            )
+                        } else {
+                            null
+                        },
+                        info
+                            ?.episodeRunTime
+                            ?.trim()
+                            ?.toIntOrNull()
+                            ?.takeIf { it > 0 }
+                            ?.let { stringResource(R.string.detail_minutes, it) },
+                        Rating.parse(info?.rating)?.label,
+                        info?.genre?.takeIf { !AppPreferences.general.hideGenres },
                     ),
-                synopsis = plot.orEmpty(),
+                tags = listOf(cert?.code),
+                synopsis = info?.plot?.takeIf { it.isNotBlank() } ?: plot.orEmpty(),
+                credits = creditLine(info?.director, info?.cast),
                 // A list that failed to load says so; only a request still in flight reads as loading.
                 note =
                     when {
-                        seasonsFailed == null -> stringResource(R.string.addon_loading_episodes)
-                        seasonsFailed == true -> stringResource(R.string.detail_episodes_failed)
+                        client == null -> stringResource(R.string.state_off_air)
+                        detailsFailed == null -> stringResource(R.string.addon_loading_episodes)
+                        detailsFailed == true -> stringResource(R.string.detail_episodes_failed)
                         seasons.isEmpty() -> stringResource(R.string.detail_no_episodes)
                         else -> null
                     },
-                actions = listOfNotNull(play, retry, save, chooseSeason),
+                actions = listOfNotNull(play, trailer, retry, save, chooseSeason),
             ),
         rails =
-            listOf(
+            listOfNotNull(
                 DeckRail(
                     "episodes",
                     seasonName,
                     DeckShape.WIDE,
-                    episodes.distinctBy { it.id }.map { ep ->
+                    episodes.sortedBy { it.episodeNum }.distinctBy { it.id }.map { ep ->
+                        val played = history[episodeRef(ref, ep)]
                         DeckCard(
                             key = ep.id,
                             title = ep.title,
-                            onClick = { playEpisode(ep) },
-                            subtitle = "E${ep.episodeNum}",
+                            onClick = { playEpisode(season, ep) },
+                            subtitle =
+                                ep.info?.runtimeMinutes?.let { resources.getString(R.string.detail_episode_line, ep.episodeNum, it) }
+                                    ?: resources.getString(R.string.detail_episode_number, ep.episodeNum),
                             // The episode's own still when the panel sends one; the series cover stands in when it doesn't.
                             art = ep.art ?: cover,
+                            progress =
+                                if (played != null && played.durationMs > 0 && !playedThrough(played)) {
+                                    (played.positionMs.toFloat() / played.durationMs).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                },
                             badge =
-                                if (TraktAuth.isEpisodeWatched(name, season, ep.episodeNum)) {
+                                if (watched(season, ep)) {
                                     resources.getString(R.string.detail_watched)
                                 } else {
                                     null
@@ -266,44 +382,135 @@ fun SeriesDetailScreen(
                         )
                     },
                 ),
+                more?.let { found ->
+                    DeckRail(
+                        "more",
+                        moreTitle.orEmpty(),
+                        DeckShape.POSTER,
+                        found.titles.distinctBy { it.seriesId }.map { sv ->
+                            DeckCard(
+                                key = "more:${sv.seriesId}",
+                                title = sv.title.name,
+                                onClick = { Nav.push(Route.Series(sv.seriesId, sv.name, sv.cover, sv.plot)) },
+                                art = sv.cover ?: sv.backdrop,
+                                primaryLabel = infoLabel,
+                            )
+                        },
+                    )
+                },
             ),
     )
 }
 
-@Composable
-private fun TitleStage(
-    zone: String,
-    lead: DeckLead,
-    rails: List<DeckRail> = emptyList(),
-) {
-    val entry = remember { FocusRequester() }
-    ScreenPage(bleedTop = true, bleedStart = true) {
-        StagedScreen { DeckStage(rails, zone, entry, lead = lead) }
+/** Whether the history's [entry] for a title ran to the end, by the threshold the launcher's Watch Next row uses. */
+private fun playedThrough(entry: WatchHistoryPreferences.RecentEntry?): Boolean =
+    entry != null && WatchNextPublisher.isComplete(entry.positionMs, entry.durationMs)
+
+private fun episodeRef(
+    seriesRef: String,
+    episode: XtreamClient.Episode,
+) = "$seriesRef/${episode.id}"
+
+/** The episode the page offers first, and whether playing it picks up a place the player kept. */
+private class EpisodePick(
+    val season: Int,
+    val episode: XtreamClient.Episode,
+    val resume: Boolean,
+)
+
+/**
+ * Where the viewer left the series: the episode last played if it was left part-way, else the one after it in
+ * season order. Null with no history here, or when the last one played was the final episode, played through.
+ */
+private fun upNext(
+    seriesRef: String,
+    seasons: Map<Int, List<XtreamClient.Episode>>,
+    history: Map<String, WatchHistoryPreferences.RecentEntry>,
+): EpisodePick? {
+    // The history keeps its newest entry first, and the map keeps that order.
+    val last = history.values.firstOrNull() ?: return null
+    val order = seasons.toSortedMap().flatMap { (number, list) -> list.sortedBy { it.episodeNum }.map { number to it } }
+    val at = order.indexOfFirst { (_, ep) -> episodeRef(seriesRef, ep) == last.ref }
+    if (at < 0) return null
+    if (!playedThrough(last)) {
+        val (number, ep) = order[at]
+        return EpisodePick(number, ep, resume = AppPreferences.playback.titleResumeMs(last.ref) > 0)
+    }
+    return order.getOrNull(at + 1)?.let { (number, ep) -> EpisodePick(number, ep, resume = false) }
+}
+
+private const val UHD_WIDTH = 3840
+private const val UHD_HEIGHT = 2160
+private const val HD_WIDTH = 1280
+private const val HD_HEIGHT = 720
+private const val SURROUND_CHANNELS = 6
+
+/** The picture class the panel's probe of the file reports: a frame either way wide or tall enough counts. */
+@StringRes
+private fun pictureTag(video: XtreamClient.VideoFacts?): Int? {
+    val width = video?.width?.trim()?.toIntOrNull() ?: 0
+    val height = video?.height?.trim()?.toIntOrNull() ?: 0
+    return when {
+        width >= UHD_WIDTH || height >= UHD_HEIGHT -> R.string.detail_quality_uhd
+        width >= HD_WIDTH || height >= HD_HEIGHT -> R.string.detail_quality_hd
+        else -> null
     }
 }
 
+/** The file's channel count when it carries surround sound (6 is 5.1, 8 is 7.1); null for stereo or no probe. */
+private fun surroundChannels(audio: XtreamClient.AudioFacts?): Int? =
+    audio
+        ?.channels
+        ?.trim()
+        ?.toIntOrNull()
+        ?.takeIf { it >= SURROUND_CHANNELS }
+
+/** The rest of the shown title's provider category, newest first, under the category's name. */
+private class MoreFrom<T>(
+    val genre: String,
+    val titles: List<T>,
+)
+
+private const val MORE_FROM_CAP = 30
+
+/**
+ * The titles [catalog] files beside the one [shown] picks out. The rail is extra to the page: a catalogue that will
+ * not load, or a title it does not list, leaves the page without it rather than with an error.
+ */
 @Composable
-fun ActionButton(
-    label: String,
-    filled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+private fun <T> rememberMoreFrom(
+    catalog: ProviderCatalogCache<T>,
+    client: XtreamClient?,
+    titleKey: Any,
+    shown: (T) -> Boolean,
+    categoryOf: (T) -> String?,
+    sortKey: (T) -> CatalogSortKey,
+): MoreFrom<T>? =
+    produceState<MoreFrom<T>?>(null, catalog, client, titleKey) {
+        val c = client ?: return@produceState
+        val titles = suspendRunCatching { catalog.all(c) }.getOrNull() ?: return@produceState
+        val categories = suspendRunCatching { catalog.categories(c) }.getOrNull() ?: return@produceState
+        value =
+            withContext(Dispatchers.Default) {
+                val category = titles.firstOrNull(shown)?.let(categoryOf) ?: return@withContext null
+                val genre = categories.firstOrNull { it.category_id == category }?.let(::genreOf) ?: return@withContext null
+                val others = titles.filter { categoryOf(it) == category && !shown(it) }
+                sortedForBrowse(others, CatalogSort.NEWEST, sortKey)
+                    .take(MORE_FROM_CAP)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { MoreFrom(genre, it) }
+            }
+    }.value
+
+/** A provider title page: the horizon head, then its shelves, on the page's own scroll. */
+@Composable
+private fun TitleStage(
+    zone: String,
+    entry: FocusRequester,
+    head: TitleHead,
+    rails: List<DeckRail> = emptyList(),
 ) {
-    // The primary action rests on the accent, the way a selected chip does; focus is the same white key light.
-    var focused by remember { mutableStateOf(false) }
-    AutoSizeText(
-        label,
-        fontSize = ThemeSpec.Type.meta,
-        fontFamily = ThemeSpec.Font.broadcast,
-        fontWeight = if (focused || filled) FontWeight.Bold else FontWeight.SemiBold,
-        color = ThemeSemantics.controlInk(focused, filled),
-        minScale = 0.75f,
-        modifier =
-            modifier
-                .widthIn(max = 320.dp)
-                .controlSurface(focused, filled)
-                .onFocusChanged { focused = it.isFocused }
-                .clickableNoIndication { onClick() }
-                .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
-    )
+    ScreenPage(bleedTop = true, bleedStart = true) {
+        HorizonStage(head, rails, zone, entry)
+    }
 }

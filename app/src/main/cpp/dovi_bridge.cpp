@@ -248,7 +248,7 @@ Java_com_carteltv_tv_engine_dolbyvision_DolbyVisionBridge_nativeConvertDv7RpuToD
 #endif
 }
 
-// ── Native optimized HEVC/DolbyVision/HDR10+ Sample Processing ──
+// HEVC, Dolby Vision and HDR10+ sample processing.
 
 static std::vector<uint8_t> unescape_rbsp(const uint8_t* data, size_t nalOffset, size_t nalSize) {
     std::vector<uint8_t> rbsp;

@@ -1,6 +1,8 @@
 package com.carteltv.tv.ui.weather
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +58,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +69,9 @@ import com.carteltv.tv.R
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.weather.Confidence
 import com.carteltv.tv.data.weather.ConvRisk
+import com.carteltv.tv.data.weather.DeviceLocation
+import com.carteltv.tv.data.weather.EnsembleRain
+import com.carteltv.tv.data.weather.EnsembleRainService
 import com.carteltv.tv.data.weather.Forecast
 import com.carteltv.tv.data.weather.Lightning
 import com.carteltv.tv.data.weather.MarineService
@@ -78,6 +84,7 @@ import com.carteltv.tv.data.weather.StationObs
 import com.carteltv.tv.data.weather.StormReport
 import com.carteltv.tv.data.weather.StormTracker
 import com.carteltv.tv.data.weather.Threat
+import com.carteltv.tv.data.weather.WeatherAlertMonitor
 import com.carteltv.tv.data.weather.WeatherDay
 import com.carteltv.tv.data.weather.WeatherHour
 import com.carteltv.tv.data.weather.WeatherObservations
@@ -94,11 +101,13 @@ import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.entryFocus
 import com.carteltv.tv.ui.components.rememberAppStarted
 import com.carteltv.tv.ui.components.restoreRowFocus
+import com.carteltv.tv.ui.components.scrollEdgeFade
 import com.carteltv.tv.ui.nav.PageChipRow
 import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.WeatherInks
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.LocalDate
@@ -109,11 +118,11 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class Mode(
-    @androidx.annotation.StringRes val labelRes: Int,
+    @StringRes val labelRes: Int,
 ) {
     FORECAST(R.string.weather_forecast),
     RADAR(R.string.weather_radar),
@@ -137,28 +146,29 @@ private enum class Sheet { LOCATION, OPTIONS }
 @Composable
 fun WeatherScreen() {
     // The page stands on a photograph of the sky, so it reads in light ink whatever the weather is.
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
     var place by remember { mutableStateOf(Place.current()) }
     var forecast by remember { mutableStateOf<Forecast?>(null) }
+    var ensemble by remember { mutableStateOf<EnsembleRain?>(null) }
+    var radarCells by remember { mutableStateOf<RadarCells?>(null) }
     var failed by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var autoTick by remember { mutableIntStateOf(0) }
-    var mode by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(if (WeatherDeepLink.consumeRadar()) Mode.RADAR else Mode.FORECAST)
-    }
-    var sheet by androidx.compose.runtime.saveable
-        .rememberSaveable { mutableStateOf<Sheet?>(null) }
-    var ambient by remember { mutableStateOf(AppPreferences.weatherAmbient) }
-    var showBoltPref by remember { mutableStateOf(AppPreferences.radarLightning) }
-    var feedOn by remember { mutableStateOf(AppPreferences.lightningFeed) }
+    var mode by rememberSaveable { mutableStateOf(Mode.FORECAST) }
+    var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
+    // The radar link is read here rather than in the initializer above: a restored page skips that lambda, which
+    // would ignore the request and leave its flag set for a later, unrelated visit.
+    LaunchedEffect(Unit) { if (WeatherDeepLink.consumeRadar()) mode = Mode.RADAR }
+    var ambient by remember { mutableStateOf(AppPreferences.weather.weatherAmbient) }
+    var showBoltPref by remember { mutableStateOf(AppPreferences.weather.radarLightning) }
+    var feedOn by remember { mutableStateOf(AppPreferences.weather.lightningFeed) }
     var station by remember { mutableStateOf<StationObs?>(null) }
     var stationTick by remember { mutableIntStateOf(0) }
     val showBolt = showBoltPref && feedOn
     var marine by remember { mutableStateOf<MarineWeather?>(null) }
     var marineLoading by remember { mutableStateOf(false) }
     val started =
-        com.carteltv.tv.ui.components
-            .rememberAppStarted()
+        rememberAppStarted()
     var alerts by remember { mutableStateOf<List<OfficialAlert>?>(null) }
     var alertsFailed by remember { mutableStateOf(false) }
     val radar = remember { RadarState().also { it.recenter(place) } }
@@ -169,7 +179,7 @@ fun WeatherScreen() {
     var opener by remember { mutableStateOf<FocusRequester?>(null) }
 
     LaunchedEffect(autoTick) {
-        if (!AppPreferences.weatherAuto) return@LaunchedEffect
+        if (!AppPreferences.weather.weatherAuto) return@LaunchedEffect
         WeatherService.locateAuto(ctx)?.let {
             if (!it.sameSpot(place)) {
                 WeatherService.activate(it)
@@ -177,18 +187,34 @@ fun WeatherScreen() {
             }
         }
     }
+    // The device's own fix beats the IP estimate, which for many ISPs lands on a distant gateway city.
+    // The first auto-locate asks for the coarse-location permission; the fix replaces the IP place on grant.
+    val locationGrant =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) autoTick++
+        }
+    LaunchedEffect(Unit) {
+        if (AppPreferences.weather.weatherAuto && !DeviceLocation.hasPermission(ctx)) {
+            locationGrant.launch(DeviceLocation.PERMISSION)
+        }
+    }
     LaunchedEffect(place.lat, place.lon) {
         radar.recenter(place)
         Lightning.watch(place.lat, place.lon)
+        if (AppPreferences.general.weatherAlerts) WeatherAlertMonitor.watch(ctx, place.lat, place.lon) else WeatherAlertMonitor.stop()
         alerts = null
         alertsFailed = false
         station = null
         marine = MarineService.cached(place.lat, place.lon)
     }
+    DisposableEffect(Unit) { onDispose { WeatherAlertMonitor.stop() } }
     LaunchedEffect(place.lat, place.lon, refreshTick) {
         val f = WeatherService.forecast(place.lat, place.lon, force = refreshTick > 0)
         failed = f == null
         if (f != null) forecast = f
+    }
+    LaunchedEffect(place.lat, place.lon, refreshTick) {
+        ensemble = EnsembleRainService.forPlace(place.lat, place.lon, force = refreshTick > 0)
     }
     LaunchedEffect(place.lat, place.lon, refreshTick, mode == Mode.SKYSEA) {
         if (mode != Mode.SKYSEA) return@LaunchedEffect
@@ -206,22 +232,43 @@ fun WeatherScreen() {
     LaunchedEffect(started) {
         if (started) {
             while (true) {
-                delay(AppPreferences.weatherRefreshMin * 60_000L)
+                delay(AppPreferences.weather.weatherRefreshMin * 60_000L)
                 refreshTick++
             }
         }
     }
-    LaunchedEffect(started, mode == Mode.RADAR) {
+    LaunchedEffect(started, mode == Mode.RADAR, place.lat, place.lon) {
         if (started && mode == Mode.RADAR) {
-            radar.load()
+            radar.load(place.lat, place.lon)
+            radar.computeNowcast()
+            radarCells = RadarCells.analyse(radar, place.lat, place.lon)
             while (true) {
                 delay(4 * 60_000L)
-                radar.load(force = true)
+                radar.load(place.lat, place.lon, force = true)
+                radar.computeNowcast()
+                radarCells = RadarCells.analyse(radar, place.lat, place.lon)
             }
         }
     }
+    // The Storms page reads the same radar state; load it there too so the page works without visiting the map first.
+    LaunchedEffect(started, mode == Mode.STORMS, place.lat, place.lon) {
+        if (started && mode == Mode.STORMS && radar.manifest == null) {
+            radar.load(place.lat, place.lon)
+            radar.computeNowcast()
+            radarCells = RadarCells.analyse(radar, place.lat, place.lon)
+        }
+    }
     LaunchedEffect(place.lat, place.lon, refreshTick, stationTick) {
-        station = if (AppPreferences.weatherUseStation) WeatherObservations.nearest(place.lat, place.lon, force = refreshTick > 0) else null
+        station =
+            if (AppPreferences.weather.weatherUseStation) {
+                WeatherObservations.nearest(
+                    place.lat,
+                    place.lon,
+                    force = refreshTick > 0,
+                )
+            } else {
+                null
+            }
     }
     DisposableEffect(feedOn, started) {
         val live = feedOn && started
@@ -261,13 +308,13 @@ fun WeatherScreen() {
     LaunchedEffect(sheet) { if (sheet == null) opener?.awaitFocus() }
 
     Box(Modifier.fillMaxSize()) {
-        ScreenPage {
-            // The radar page is its own full-bleed map; every other page stands on the live sky.
+        // The radar page is its own full-bleed map under the bar; every other page stands on the live sky.
+        ScreenPage(bleedTop = mode == Mode.RADAR, bleedStart = mode == Mode.RADAR) {
             if (ambient && mode != Mode.RADAR && f != null) WeatherStage(f.now.sky, f.now.isDay, f.now.windKmh, f.now.windDir)
             if (mode == Mode.RADAR) {
                 RadarPage(radar, place, showBolt, feedOn, onToggleLightning = {
                     showBoltPref = !showBoltPref
-                    AppPreferences.radarLightning =
+                    AppPreferences.weather.radarLightning =
                         showBoltPref
                 })
             } else {
@@ -283,7 +330,7 @@ fun WeatherScreen() {
                                         if (m == Mode.STORMS &&
                                             stormAttention != null
                                         ) {
-                                            com.carteltv.tv.R.drawable.ph_lightning
+                                            R.drawable.ph_lightning
                                         } else {
                                             null
                                         },
@@ -305,9 +352,8 @@ fun WeatherScreen() {
                                 false,
                                 modifier = Modifier.focusRequester(locationFocus),
                             ) {
-                                opener =
-                                    locationFocus
-                                ; sheet = Sheet.LOCATION
+                                opener = locationFocus
+                                sheet = Sheet.LOCATION
                             }
                         }
                         item(key = "opt") {
@@ -333,10 +379,8 @@ fun WeatherScreen() {
                     when {
                         f == null && failed -> {
                             PageError(
-                                androidx.compose.ui.res
-                                    .stringResource(com.carteltv.tv.R.string.weather_lost_desk) + ". " +
-                                    androidx.compose.ui.res
-                                        .stringResource(com.carteltv.tv.R.string.weather_lost_desk_hint),
+                                stringResource(R.string.weather_lost_desk) + ". " +
+                                    stringResource(R.string.weather_lost_desk_hint),
                             ) { refreshTick++ }
                         }
 
@@ -360,6 +404,7 @@ fun WeatherScreen() {
                                             if (feedOn) report else null,
                                             outlook?.peakRisk ?: ConvRisk.NONE,
                                             stationUsed,
+                                            ensemble,
                                             nowMs,
                                             onRadar = { mode = Mode.RADAR },
                                             onStorms = { mode = Mode.STORMS },
@@ -376,8 +421,9 @@ fun WeatherScreen() {
                                             alerts,
                                             OfficialAlerts.covered(place.lat, place.lon),
                                             feedOn,
+                                            radarCells,
                                             onEnableFeed = {
-                                                AppPreferences.lightningFeed = true
+                                                AppPreferences.weather.lightningFeed = true
                                                 feedOn = true
                                             },
                                             alertsFailed = alertsFailed,
@@ -421,18 +467,28 @@ fun WeatherScreen() {
 }
 
 @Composable
-private fun outlookLine(f: Forecast): String {
+private fun outlookLine(
+    f: Forecast,
+    ensemble: EnsembleRain?,
+): String {
     val next = f.hours.drop(1).take(12)
     val wetNow = f.now.sky.wet
+    val chance = { h: WeatherHour -> ensemble?.at(h.time) }
     if (wetNow) {
-        val clear = next.firstOrNull { it.popPct < 30 && !Sky.of(it.code).wet }
+        val clear =
+            next.firstOrNull { h ->
+                chance(h)?.let { it < 0.25 } ?: (h.popPct < 30 && !Sky.of(h.code).wet)
+            }
         return if (clear != null) {
             stringResource(R.string.weather_outlook_ease, hourLabel(clear.time))
         } else {
             stringResource(R.string.weather_outlook_wet)
         }
     }
-    val wet = next.firstOrNull { it.popPct >= 50 || Sky.of(it.code).wet }
+    val wet =
+        next.firstOrNull { h ->
+            chance(h)?.let { it >= 0.5 } ?: (h.popPct >= 50 || Sky.of(h.code).wet)
+        }
     return if (wet != null) {
         stringResource(
             R.string.weather_outlook_likely,
@@ -473,6 +529,7 @@ internal fun LazyGridScope.forecastItems(
     liveReport: StormReport?,
     risk: ConvRisk,
     station: StationObs?,
+    ensemble: EnsembleRain?,
     nowMs: Long,
     onRadar: () -> Unit,
     onStorms: () -> Unit,
@@ -482,14 +539,13 @@ internal fun LazyGridScope.forecastItems(
     val report = liveReport ?: StormTracker.analyze(emptyList(), 0.0, 0.0)
     item(key = "now", span = weatherFullSpan, contentType = "hero") {
         Row(Modifier.fillMaxWidth().padding(top = ThemeSpec.Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            NowReadout(f, today, place, station, nowMs, Modifier.weight(1f))
+            NowReadout(f, today, place, station, ensemble, nowMs, Modifier.weight(1f))
             Spacer(Modifier.width(ThemeSpec.Space.md))
             WeatherFocusCard(Modifier.width(320.dp).height(186.dp), onClick = onRadar) {
                 radarPreview()
                 MapBadge(
                     stringResource(R.string.weather_open_radar),
                     Modifier.align(Alignment.BottomStart).padding(ThemeSpec.Space.sm),
-                    dot = ThemeSemantics.live,
                 )
             }
         }
@@ -520,7 +576,11 @@ internal fun LazyGridScope.forecastItems(
                             )
                             val near =
                                 report.nearestKm?.let {
-                                    stringResource(R.string.weather_lightning_near, WeatherUnits.distance(it), WeatherUnits.compass(report.nearestBearing ?: 0))
+                                    stringResource(
+                                        R.string.weather_lightning_near,
+                                        WeatherUnits.distance(it),
+                                        WeatherUnits.compass(report.nearestBearing ?: 0),
+                                    )
                                 } ?: ""
                             val eta = report.motion?.etaMin?.let { stringResource(R.string.weather_lightning_eta, it) } ?: ""
                             Text(near + eta, fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.textSecondary, maxLines = 1)
@@ -555,7 +615,7 @@ internal fun LazyGridScope.forecastItems(
 
     weatherSection("hourly-title", R.string.weather_hourly, note = R.string.weather_hourly_note)
     // The hourly ribbon is a time selector, so every hour stays a D-pad stop.
-    item(key = "hourly", span = weatherFullSpan, contentType = "rail") { HourlyRibbon(f.hours.take(30)) }
+    item(key = "hourly", span = weatherFullSpan, contentType = "rail") { HourlyRibbon(f.hours.take(30), ensemble) }
 
     weatherSection(
         "days-title",
@@ -581,7 +641,7 @@ internal fun LazyGridScope.forecastItems(
             "${f.now.humidity}%",
             sub = stringResource(R.string.weather_relative),
             gauge = f.now.humidity / 100f,
-            gaugeColor = RainInk,
+            gaugeColor = WeatherInks.rain,
         )
     }
     item(key = "dew", contentType = "tile") {
@@ -606,7 +666,7 @@ internal fun LazyGridScope.forecastItems(
                     "%.0f".format(today.uvMax),
                 ),
             gauge = (f.now.uv / UV_SCALE_TOP).toFloat(),
-            gaugeColor = uvColor(f.now.uv),
+            gaugeColor = WeatherInks.uv(f.now.uv),
         )
     }
     item(key = "precip", span = { GridItemSpan(2) }, contentType = "wide") { PrecipInstrument(f, today) }
@@ -627,7 +687,7 @@ internal fun LazyGridScope.forecastItems(
         WeatherTile(
             stringResource(R.string.weather_cloud_cover),
             "${f.now.cloud}%",
-            sub = stringResource(Sky.describeRes(f.now.code)),
+            sub = stringResource(Sky.coverRes(f.now.cloud)),
             gauge = f.now.cloud / 100f,
             gaugeColor = ThemeSemantics.textSecondary,
         )
@@ -641,43 +701,6 @@ internal fun LazyGridScope.forecastItems(
         )
     }
 }
-
-// Data inks. These colour readings, not chrome, so they stay the same under every broadcast preset.
-
-/** Rain is always this blue. The theme's `info` is a graphite meant for panels and disappears on a sky. */
-internal val RainInk = Color(0xFF64B5FF)
-
-private val SunInk = Color(0xFFFFC85A)
-
-/** Cold to hot, in °C: the ramp the day bars are coloured with. */
-private val TempRamp =
-    listOf(
-        -10.0 to Color(0xFF7A86FF),
-        0.0 to Color(0xFF5AC8FA),
-        10.0 to Color(0xFF63E6BE),
-        20.0 to Color(0xFFFFD60A),
-        28.0 to Color(0xFFFF9F0A),
-        36.0 to Color(0xFFFF453A),
-    )
-
-internal fun tempColor(c: Double): Color {
-    if (c <= TempRamp.first().first) return TempRamp.first().second
-    val hi = TempRamp.indexOfFirst { it.first >= c }
-    if (hi < 0) return TempRamp.last().second
-    val (c0, k0) = TempRamp[hi - 1]
-    val (c1, k1) = TempRamp[hi]
-    return lerp(k0, k1, ((c - c0) / (c1 - c0)).toFloat())
-}
-
-/** WHO UV bands: low, moderate, high, very high, extreme. */
-private fun uvColor(uv: Double): Color =
-    when {
-        uv < 3 -> Color(0xFF63E6BE)
-        uv < 6 -> Color(0xFFFFD60A)
-        uv < 8 -> Color(0xFFFF9F0A)
-        uv < 11 -> Color(0xFFFF453A)
-        else -> Color(0xFFF2F7FF) // WHO violet, worn as white
-    }
 
 private const val UV_SCALE_TOP = 11.0
 private const val PRESSURE_LOW_HPA = 970.0
@@ -704,6 +727,7 @@ private fun NowReadout(
     today: WeatherDay,
     place: Place,
     station: StationObs?,
+    ensemble: EnsembleRain?,
     nowMs: Long,
     modifier: Modifier = Modifier,
 ) {
@@ -760,7 +784,7 @@ private fun NowReadout(
             color = ThemeSemantics.textSecondary,
             maxLines = 1,
         )
-        Text(nowcast ?: outlookLine(f), fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.accentBright, maxLines = 1)
+        Text(nowcast ?: outlookLine(f, ensemble), fontSize = ThemeSpec.Type.meta, color = ThemeSemantics.accentBright, maxLines = 1)
         Text(
             if (station != null) {
                 stringResource(
@@ -797,13 +821,21 @@ private val BarMax = 20.dp
  * row stays lazy and every hour is its own focus stop. Midnight gets a hairline and the new day's name.
  */
 @Composable
-private fun HourlyRibbon(hours: List<WeatherHour>) {
+private fun HourlyRibbon(
+    hours: List<WeatherHour>,
+    ensemble: EnsembleRain?,
+) {
     if (hours.isEmpty()) return
     val lo = hours.minOf { it.tempC }
     val span = max(hours.maxOf { it.tempC } - lo, 1.0)
     val level = { i: Int -> ((hours[i.coerceIn(0, hours.lastIndex)].tempC - lo) / span).toFloat() }
+    // The members' chance beats the single run's pop wherever the ensemble covers the hour; the bar and the number then
+    // always agree with each other and with the outlook line above them.
+    val chance = { h: WeatherHour -> ensemble?.at(h.time)?.let { (it * 100).roundToInt() } ?: h.popPct }
+    val rowState = rememberLazyListState()
     LazyRow(
-        Modifier.restoreRowFocus(),
+        Modifier.scrollEdgeFade(rowState).restoreRowFocus(),
+        state = rowState,
         contentPadding = PaddingValues(start = ThemeSpec.Space.margin, end = ThemeSpec.Safe.horizontal),
     ) {
         itemsIndexed(hours, key = { _, h -> h.time }) { i, h ->
@@ -819,6 +851,7 @@ private fun HourlyRibbon(hours: List<WeatherHour>) {
                     },
                 accentLabel = i == 0 || midnight,
                 h = h,
+                popPct = chance(h),
                 prev = level(i - 1),
                 here = level(i),
                 next = level(i + 1),
@@ -831,13 +864,17 @@ private fun HourlyRibbon(hours: List<WeatherHour>) {
 
 private val dayAbbrevFmt = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
 
-private fun dayAbbrev(iso: String): String = runCatching { LocalDate.parse(iso.take(10)).format(dayAbbrevFmt) }.getOrDefault(iso.take(10))
+private fun dayAbbrev(iso: String): String =
+    runCatching {
+        LocalDate.parse(iso.take(10)).format(dayAbbrevFmt)
+    }.getOrDefault(iso.take(10))
 
 @Composable
 private fun HourColumn(
     label: String,
     accentLabel: Boolean,
     h: WeatherHour,
+    popPct: Int,
     prev: Float,
     here: Float,
     next: Float,
@@ -889,11 +926,11 @@ private fun HourColumn(
                 val marked = focused || isNow
                 if (marked) drawCircle(accent.copy(alpha = 0.35f), 8.dp.toPx(), c)
                 drawCircle(if (marked) emphatic else accent, (if (marked) 4 else 3).dp.toPx(), c)
-                if (h.popPct > 0) {
-                    val bh = max(BarMax.toPx() * h.popPct / 100f, 2.dp.toPx())
+                if (popPct > 0) {
+                    val bh = max(BarMax.toPx() * popPct / 100f, 2.dp.toPx())
                     val bw = 10.dp.toPx()
                     drawRoundRect(
-                        RainInk.copy(alpha = 0.35f + 0.55f * h.popPct / 100f),
+                        WeatherInks.rain.copy(alpha = 0.35f + 0.55f * popPct / 100f),
                         topLeft = Offset(w / 2 - bw / 2, BarFloor.toPx() - bh),
                         size = Size(bw, bh),
                         cornerRadius = CornerRadius(2.dp.toPx()),
@@ -921,14 +958,14 @@ private fun HourColumn(
             maxLines = 1,
             modifier = Modifier.align(Alignment.TopCenter).offset(y = CurveTop + CurveDepth * (1f - here) - 30.dp),
         )
-        if (h.popPct >= 20) {
+        if (popPct >= 20) {
             Text(
-                "${h.popPct}%",
+                "$popPct%",
                 fontSize = ThemeSpec.Type.label,
                 fontFamily = ThemeSpec.Font.broadcast,
                 fontWeight = FontWeight.SemiBold,
                 style = TextStyle(fontFeatureSettings = TABULAR),
-                color = RainInk,
+                color = WeatherInks.rain,
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.TopCenter).offset(y = BarFloor + 2.dp),
             )
@@ -981,7 +1018,7 @@ private fun DayRow(
                 fontSize = ThemeSpec.Type.meta,
                 fontFamily = ThemeSpec.Font.broadcast,
                 style = TextStyle(fontFeatureSettings = TABULAR),
-                color = RainInk,
+                color = WeatherInks.rain,
                 modifier = Modifier.width(56.dp).padding(start = ThemeSpec.Space.sm),
                 maxLines = 1,
             )
@@ -1048,7 +1085,7 @@ private fun RangeBar(
         val x0 = x(lo)
         val x1 = max(x(hi), x0 + size.width * 0.03f).coerceAtMost(size.width)
         drawRoundRect(
-            Brush.horizontalGradient(listOf(tempColor(lo), tempColor(hi)), startX = x0, endX = x1),
+            Brush.horizontalGradient(listOf(WeatherInks.temperature(lo), WeatherInks.temperature(hi)), startX = x0, endX = x1),
             Offset(x0, top),
             Size(x1 - x0, h),
             r,
@@ -1096,7 +1133,7 @@ private fun WideInstrument(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(ThemeSpec.Space.sm))
+            Spacer(Modifier.width(ThemeSpec.Space.xl))
             picture()
         }
     }
@@ -1160,7 +1197,7 @@ private fun SunArc(
     val hair = ThemeSemantics.hairline
     val muted = ThemeSemantics.textTertiary
     Box(modifier) {
-        Canvas(Modifier.fillMaxSize().padding(bottom = 18.dp)) {
+        Canvas(Modifier.fillMaxSize().padding(bottom = ThemeSpec.Space.xl)) {
             val horizon = size.height - 2.dp.toPx()
             val left = 10.dp.toPx()
             val right = size.width - 10.dp.toPx()
@@ -1187,11 +1224,18 @@ private fun SunArc(
                 style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
             )
             if (position != null) {
-                drawPath(arc(position), SunInk, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                val sun = point(position)
-                val glow = 16.dp.toPx()
-                drawCircle(Brush.radialGradient(listOf(SunInk.copy(alpha = 0.55f), Color.Transparent), sun, glow), glow, sun)
-                drawCircle(SunInk, 5.dp.toPx(), sun)
+                // Elapsed daylight as a low fill under the travelled arc: the reading, not a decorative wash.
+                val fill =
+                    Path().apply {
+                        addPath(arc(position))
+                        lineTo(point(position).x, horizon)
+                        lineTo(left, horizon)
+                        close()
+                    }
+                drawPath(fill, WeatherInks.sun.copy(alpha = 0.14f))
+                drawPath(arc(position), WeatherInks.sun, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                drawCircle(WeatherInks.sun.copy(alpha = 0.25f), 9.dp.toPx(), point(position))
+                drawCircle(WeatherInks.sun, 5.dp.toPx(), point(position))
             }
         }
         Text(
@@ -1255,7 +1299,7 @@ private fun PrecipInstrument(
             MiniBars(
                 series,
                 max(series.max(), if (quarter) 0.5 else 2.0),
-                RainInk,
+                WeatherInks.rain,
                 stringResource(R.string.weather_now),
                 stringResource(R.string.weather_plus_hours, if (quarter) series.size * 15 / 60 else series.size),
                 Modifier.width(190.dp).fillMaxHeight(),
@@ -1276,14 +1320,22 @@ private fun MiniBars(
 ) {
     val hair = ThemeSemantics.hairline
     Box(modifier) {
-        Canvas(Modifier.fillMaxSize().padding(bottom = 18.dp)) {
+        Canvas(Modifier.fillMaxSize().padding(bottom = ThemeSpec.Space.xl)) {
             val slot = size.width / values.size
             val bw = slot * 0.56f
+            drawLine(hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
             values.forEachIndexed { i, v ->
                 val frac = (v / top).toFloat().coerceIn(0f, 1f)
                 val h = max(frac * size.height, 2.dp.toPx())
+                // The leading sample is "now": full ink. The rest ramp with the reading.
+                val ink =
+                    if (i == 0 && frac > 0f) {
+                        color
+                    } else {
+                        color.copy(alpha = 0.45f + 0.5f * frac)
+                    }
                 drawRoundRect(
-                    if (frac <= 0f) hair else color.copy(alpha = 0.45f + 0.5f * frac),
+                    if (frac <= 0f) hair else ink,
                     topLeft = Offset(i * slot + (slot - bw) / 2, size.height - h),
                     size = Size(bw, h),
                     cornerRadius = CornerRadius(2.dp.toPx()),

@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,14 +24,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.ui.components.AutoSizeText
-import com.carteltv.tv.ui.components.clickableNoIndication
 import com.carteltv.tv.ui.components.clickableTv
-import com.carteltv.tv.ui.components.glassRow
-import com.carteltv.tv.ui.components.glassRowDim
+import com.carteltv.tv.ui.components.contentFocus
+import com.carteltv.tv.ui.components.listRow
+import com.carteltv.tv.ui.components.listRowDim
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
@@ -42,6 +42,18 @@ import com.carteltv.tv.ui.theme.ThemeSpec
 
 /** How far row text, section heads and captions sit in from the pane edge. */
 internal val RowInset = ThemeSpec.Space.lg
+
+private val CatRowMinHeight = 88.dp
+private val RowGlyphSize = 24.dp
+private val StatusTagMaxWidth = 220.dp
+private val SwitchTrackWidth = 58.dp
+private val SwitchTrackHeight = 32.dp
+private val SwitchThumb = 26.dp
+private val SwitchInset = 3.dp
+private val SwitchOnOffset = 28.dp
+private val RadioSize = 22.dp
+private val RadioStroke = 2.dp
+private val RadioDotInset = 5.dp
 
 @Composable
 internal fun CatRow(
@@ -56,49 +68,78 @@ internal fun CatRow(
     var lit by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val tile by animateColorAsState(
-        if (lit) ThemeSemantics.textEmphatic.copy(alpha = 0.16f) else ThemeSemantics.accent.copy(alpha = 0.18f),
-        tween(ThemeSpec.Motion.DUR_FAST), label = "catTile",
-    )
     Row(
-        Modifier.padding(vertical = 1.dp)
+        Modifier
+            .padding(vertical = ThemeSpec.Space.hair)
             .fillMaxWidth()
-            .heightIn(min = 88.dp)
-            .glassRow(lit, pressed)
+            .heightIn(min = CatRowMinHeight)
+            .listRow(lit, pressed)
             .then(modifier)
+            .contentFocus()
             .onFocusChanged {
                 lit = it.isFocused
                 if (it.isFocused) onFocusGained?.invoke()
-            }
-            .clickableNoIndication(interaction) { onClick() }
+            }.clickableTv(interaction) { onClick() }
             .padding(horizontal = RowInset, vertical = ThemeSpec.Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Icon well: a tonal square behind the glyph, so the row reads as one control from the couch.
         Box(
-            Modifier.size(48.dp).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(tile),
+            Modifier
+                .size(ThemeSpec.Layout.control)
+                .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
+                .background(if (lit) ThemeSemantics.surfaceFocus else ThemeSemantics.surfaceRest),
             contentAlignment = Alignment.Center,
-        ) { Glyph(ico, tint = if (lit) ThemeSemantics.textEmphatic else ThemeSemantics.accent, size = 24.dp) }
+        ) {
+            Glyph(ico, tint = if (lit) ThemeSemantics.textEmphatic else ThemeSemantics.accent, size = RowGlyphSize)
+        }
         Spacer(Modifier.width(ThemeSpec.Space.md))
         Column(Modifier.weight(1f)) {
-            AutoSizeText(title, fontSize = ThemeSpec.Type.body, fontWeight = FontWeight.SemiBold, color = ThemeSemantics.textEmphatic, minScale = 0.8f)
-            if (desc.isNotBlank()) Text(desc, fontSize = ThemeSpec.Type.meta, color = glassRowDim(lit), lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f), modifier = Modifier.padding(top = ThemeSpec.Space.xs),
-                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            // The state rides the title line: beside the description it took a third of the row and cut the copy short.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AutoSizeText(
+                    title,
+                    fontSize = ThemeSpec.Type.body,
+                    modifier = Modifier.weight(1f, fill = false),
+                    fontWeight = FontWeight.SemiBold,
+                    color = ThemeSemantics.textEmphatic,
+                    minScale = 0.8f,
+                )
+                if (status.isNotBlank()) StatusTag(status)
+            }
+            if (desc.isNotBlank()) {
+                Text(
+                    desc,
+                    fontSize = ThemeSpec.Type.meta,
+                    color = listRowDim(lit),
+                    lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f),
+                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        if (status.isNotBlank()) StatusPill(status)
-        Chevron(glassRowDim(lit))
+        Chevron(listRowDim(lit))
     }
 }
 
-/** Current value as a rounded chip, so a row's state reads at a glance from the couch. */
+/** Current value as a tag, so a row's state reads at a glance from the couch. */
 @Composable
-internal fun StatusPill(text: String) {
+internal fun StatusTag(text: String) {
     Text(
-        text, fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Medium, maxLines = 1,
+        text,
+        fontSize = ThemeSpec.Type.label,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
         color = ThemeSemantics.textEmphatic,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = ThemeSpec.Space.cozy).widthIn(max = 220.dp)
-            .clip(CircleShape).background(ThemeSemantics.textEmphatic.copy(alpha = 0.14f))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            Modifier
+                .padding(start = ThemeSpec.Space.cozy)
+                .widthIn(max = StatusTagMaxWidth)
+                .clip(ThemeSpec.Card.tagShape)
+                .background(ThemeSemantics.textEmphatic.copy(alpha = 0.14f))
+                .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
     )
 }
 
@@ -106,38 +147,51 @@ internal fun StatusPill(text: String) {
 @Composable
 internal fun Chevron(tint: Color) {
     PhosphorIcon(
-        com.carteltv.tv.R.drawable.ph_caret_right,
+        R.drawable.ph_caret_right,
         tint,
-        16.dp,
+        ThemeSpec.Space.xl,
         Modifier.padding(start = ThemeSpec.Space.cozy),
     )
 }
 
-/** On/off switch drawn for a [glassRow]: the state reads from position as well as colour. */
+/** On/off switch drawn for a [listRow]: the state reads from position as well as colour. */
 @Composable
-internal fun SwitchPill(on: Boolean, focused: Boolean) {
+internal fun ToggleSwitch(
+    on: Boolean,
+    focused: Boolean,
+) {
     val track by animateColorAsState(
         when {
             on -> ThemeSemantics.accent
             focused -> ThemeSemantics.textEmphatic.copy(alpha = 0.42f)
             else -> ThemeSemantics.textEmphatic.copy(alpha = 0.28f)
         },
-        tween(ThemeSpec.Motion.DUR_FAST), label = "swTrack",
+        tween(ThemeSpec.Motion.DUR_FAST),
+        label = "swTrack",
     )
     val thumb = ThemeSemantics.textEmphatic
-    val x by animateDpAsState(if (on) 28.dp else 3.dp, tween(ThemeSpec.Motion.DUR_FAST), label = "swThumb")
-    Box(Modifier.size(58.dp, 32.dp).clip(CircleShape).background(track)) {
-        Box(Modifier.offset(x = x, y = 3.dp).size(26.dp).clip(CircleShape).background(thumb))
+    val x by animateDpAsState(if (on) SwitchOnOffset else SwitchInset, tween(ThemeSpec.Motion.DUR_FAST), label = "swThumb")
+    Box(Modifier.size(SwitchTrackWidth, SwitchTrackHeight).clip(RoundedCornerShape(ThemeSpec.Card.cornerSm)).background(track)) {
+        Box(
+            Modifier
+                .offset(x = x, y = SwitchInset)
+                .size(SwitchThumb)
+                .clip(RoundedCornerShape(ThemeSpec.Card.cornerXs))
+                .background(thumb),
+        )
     }
 }
 
 /** Radio indicator: ring, with a filled dot when selected. */
 @Composable
-internal fun RadioDot(selected: Boolean, tint: Color) {
-    Canvas(Modifier.size(22.dp)) {
-        val stroke = 2.dp.toPx()
+internal fun RadioDot(
+    selected: Boolean,
+    tint: Color,
+) {
+    Canvas(Modifier.size(RadioSize)) {
+        val stroke = RadioStroke.toPx()
         drawCircle(tint, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(width = stroke))
-        if (selected) drawCircle(tint, radius = size.minDimension / 2f - 5.dp.toPx())
+        if (selected) drawCircle(tint, radius = size.minDimension / 2f - RadioDotInset.toPx())
     }
 }
 
@@ -155,29 +209,50 @@ internal fun ValueRow(
     val pressed by interaction.collectIsPressedAsState()
     val fm = if (focus != null) Modifier.focusRequester(focus) else Modifier
     Row(
-        Modifier.padding(vertical = 1.dp)
+        Modifier
+            .padding(vertical = ThemeSpec.Space.hair)
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .glassRow(f, pressed)
+            .heightIn(min = ThemeSpec.Layout.target)
+            .listRow(f, pressed)
             .then(fm)
+            .contentFocus()
             .onFocusChanged { f = it.isFocused }
-            .clickableNoIndication(interaction) { onClick() }
+            .clickableTv(interaction) { onClick() }
             .padding(horizontal = RowInset, vertical = ThemeSpec.Space.cozy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            AutoSizeText(title, fontSize = ThemeSpec.Type.body, fontWeight = FontWeight.Medium, color = ThemeSemantics.textEmphatic, minScale = 0.8f)
-            if (desc.isNotBlank()) Text(desc, fontSize = ThemeSpec.Type.meta, color = glassRowDim(f), lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f), modifier = Modifier.padding(top = ThemeSpec.Space.xs))
+            AutoSizeText(
+                title,
+                fontSize = ThemeSpec.Type.body,
+                fontWeight = FontWeight.Medium,
+                color = ThemeSemantics.textEmphatic,
+                minScale = 0.8f,
+            )
+            if (desc.isNotBlank()) {
+                Text(
+                    desc,
+                    fontSize = ThemeSpec.Type.meta,
+                    color = listRowDim(f),
+                    lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f),
+                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+                )
+            }
         }
         if (value.isNotBlank()) {
-            StatusPill(value)
-            Chevron(glassRowDim(f))
+            StatusTag(value)
+            Chevron(listRowDim(f))
         }
     }
 }
 
 @Composable
-internal fun PlainRow(title: String, desc: String, focus: FocusRequester?, onClick: (() -> Unit)? = null) {
+internal fun PlainRow(
+    title: String,
+    desc: String,
+    focus: FocusRequester?,
+    onClick: (() -> Unit)? = null,
+) {
     if (onClick != null) ValueRow(title, desc, "", focus) { onClick() } else ValueRow(title, desc, "", focus) { }
 }
 
@@ -195,24 +270,37 @@ internal fun ChoiceRow(
     val pressed by interaction.collectIsPressedAsState()
     val fm = if (focus != null) Modifier.focusRequester(focus) else Modifier
     Row(
-        Modifier.padding(vertical = 1.dp)
+        Modifier
+            .padding(vertical = ThemeSpec.Space.hair)
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .glassRow(f, pressed)
+            .heightIn(min = ThemeSpec.Layout.target)
+            .listRow(f, pressed)
             .then(fm)
+            .contentFocus()
             .onFocusChanged { f = it.isFocused }
-            .clickableNoIndication(interaction) { onClick() }
+            .clickableTv(interaction) { onClick() }
             .padding(horizontal = RowInset, vertical = ThemeSpec.Space.cozy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioDot(selected, if (selected) ThemeSemantics.textEmphatic else glassRowDim(f))
+        RadioDot(selected, if (selected) ThemeSemantics.textEmphatic else listRowDim(f))
         Spacer(Modifier.width(ThemeSpec.Space.md))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = ThemeSpec.Type.body, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                color = if (selected) ThemeSemantics.textEmphatic else glassRowDim(f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(
+                title,
+                fontSize = ThemeSpec.Type.body,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) ThemeSemantics.textEmphatic else listRowDim(f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             desc?.let {
-                Text(it, fontSize = ThemeSpec.Type.meta, color = glassRowDim(f), maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(
+                    it,
+                    fontSize = ThemeSpec.Type.meta,
+                    color = listRowDim(f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -233,27 +321,48 @@ internal fun ToggleRow(
     val pressed by interaction.collectIsPressedAsState()
     val fm = if (focus != null) Modifier.focusRequester(focus) else Modifier
     Row(
-        Modifier.padding(vertical = 1.dp)
+        Modifier
+            .padding(vertical = ThemeSpec.Space.hair)
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .glassRow(f, pressed)
+            .heightIn(min = ThemeSpec.Layout.target)
+            .listRow(f, pressed)
             .then(fm)
+            .contentFocus()
             .onFocusChanged { f = it.isFocused }
             .clickableTv(interaction, hoverEffect = enabled, enabled = enabled) { onClick() }
             .padding(horizontal = RowInset, vertical = ThemeSpec.Space.cozy),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = ThemeSpec.Type.body, fontWeight = FontWeight.Medium, color = ThemeSemantics.textEmphatic, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(
+                title,
+                fontSize = ThemeSpec.Type.body,
+                fontWeight = FontWeight.Medium,
+                color = ThemeSemantics.textEmphatic,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             desc?.let {
-                Text(it, fontSize = ThemeSpec.Type.meta, color = glassRowDim(f), lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f),
-                    modifier = Modifier.padding(top = ThemeSpec.Space.xs), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(
+                    it,
+                    fontSize = ThemeSpec.Type.meta,
+                    color = listRowDim(f),
+                    lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.meta, 1.4f),
+                    modifier = Modifier.padding(top = ThemeSpec.Space.xs),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Spacer(Modifier.width(ThemeSpec.Space.md))
-        Text(if (value) stringResource(R.string.settings_on) else stringResource(R.string.settings_off_2), fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Medium, color = glassRowDim(f))
+        Text(
+            if (value) stringResource(R.string.settings_on) else stringResource(R.string.settings_off_2),
+            fontSize = ThemeSpec.Type.label,
+            fontWeight = FontWeight.Medium,
+            color = listRowDim(f),
+        )
         Spacer(Modifier.width(ThemeSpec.Space.cozy))
-        SwitchPill(value, f)
+        ToggleSwitch(value, f)
     }
 }
 
@@ -264,21 +373,35 @@ internal fun Section(label: String) {
         Modifier.fillMaxWidth().padding(start = RowInset, end = RowInset, top = ThemeSpec.Space.lg, bottom = ThemeSpec.Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label.uppercase(), fontSize = ThemeSpec.Type.label, fontWeight = FontWeight.Bold, color = ThemeSemantics.accent,
-            letterSpacing = ThemeSpec.Type.trackCaps, maxLines = 1)
+        Text(
+            label,
+            fontSize = ThemeSpec.Type.label,
+            fontWeight = FontWeight.Bold,
+            color = ThemeSemantics.accent,
+            maxLines = 1,
+        )
         Spacer(Modifier.width(ThemeSpec.Space.cozy))
-        Box(Modifier.weight(1f).height(1.dp).background(ThemeSemantics.hairline))
+        Box(Modifier.weight(1f).height(ThemeSpec.Space.hair).background(ThemeSemantics.hairline))
     }
 }
 
 @Composable
 internal fun Caption(text: String) {
-    Text(text, fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textSecondary,
-        modifier = Modifier.padding(start = RowInset, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.xs))
+    Text(
+        text,
+        fontSize = ThemeSpec.Type.label,
+        color = ThemeSemantics.textSecondary,
+        modifier = Modifier.padding(start = RowInset, top = ThemeSpec.Space.sm, bottom = ThemeSpec.Space.sm),
+    )
 }
 
 @Composable
 internal fun Result(text: String) {
-    Text(text, fontSize = ThemeSpec.Type.label, color = ThemeSemantics.textPrimary, lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.label, 1.45f),
-        modifier = Modifier.padding(start = RowInset, top = ThemeSpec.Space.xs, bottom = ThemeSpec.Space.xs))
+    Text(
+        text,
+        fontSize = ThemeSpec.Type.label,
+        color = ThemeSemantics.textPrimary,
+        lineHeight = ThemeSpec.Type.leading(ThemeSpec.Type.label, 1.45f),
+        modifier = Modifier.padding(start = RowInset, top = ThemeSpec.Space.xs, bottom = ThemeSpec.Space.xs),
+    )
 }

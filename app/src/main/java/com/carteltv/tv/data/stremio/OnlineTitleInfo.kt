@@ -1,13 +1,14 @@
 package com.carteltv.tv.data.stremio
 
 import com.carteltv.tv.data.chapters.IntroSkipDatabase
+import com.carteltv.tv.data.discovery.Rating
 import java.util.concurrent.ConcurrentHashMap
 
 /** What the player shows about a title, fetched by IMDb id from the first installed addon that serves its meta. */
 data class OnlineTitleInfo(
     val name: String,
     val year: String?,
-    val rating: String?,
+    val rating: Rating?,
     val runtime: String?,
     val genres: List<String>,
     val overview: String?,
@@ -29,12 +30,12 @@ object OnlineTitleInfoLoader {
         val ref = IntroSkipDatabase.parseRefId(refId) ?: return null
         cache[refId]?.let { return it }
         val type = if (ref.season != null) "series" else "movie"
-        val meta = StremioAddons.meta(type, ref.imdbId) ?: return null
+        val meta = AddonLibrary.meta(type, ref.imdbId) ?: return null
         val episode = meta.videos.firstOrNull { it.season == ref.season && it.episode == ref.episode }
         val info = OnlineTitleInfo(
             name = meta.name,
             year = meta.releaseInfo?.takeIf { it.isNotBlank() },
-            rating = meta.imdbRating?.takeIf { it.isNotBlank() },
+            rating = meta.score,
             runtime = meta.runtime?.takeIf { it.isNotBlank() },
             genres = meta.genres.take(3),
             overview = meta.description?.takeIf { it.isNotBlank() },

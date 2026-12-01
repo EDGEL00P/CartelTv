@@ -14,11 +14,12 @@ import com.carteltv.tv.data.xtream.LiveChannels
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.nav.AppOpen
-import com.carteltv.tv.nav.Nav
-import com.carteltv.tv.ui.settings.CompanionOverlayState
-import com.carteltv.tv.nav.SectionNav
 import com.carteltv.tv.nav.AppSection
+import com.carteltv.tv.nav.Nav
+import com.carteltv.tv.nav.SectionNav
 import com.carteltv.tv.system.SleepTimerState
+import com.carteltv.tv.ui.live.isUnlocked
+import com.carteltv.tv.ui.settings.CompanionOverlayState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +33,12 @@ enum class VoicePhase { IDLE, LISTENING, THINKING, DONE, ERROR }
 /** Query typed or spoken for the Search screen; the screen consumes it when it appears or when it changes. */
 object SearchPrefill {
     var pending by mutableStateOf<String?>(null)
+
+    /**
+     * Where a spoken search should land. The YouTube search page sets it while it is open so the mic fills
+     * that field instead of throwing the viewer onto the global Search page.
+     */
+    var destination by mutableStateOf<AppSection?>(null)
 }
 
 /**
@@ -55,7 +62,9 @@ object VoicePipeline {
     private val resetLock = Any()
 
     internal fun listening() {
-        heard = ""; message = ""; phase = VoicePhase.LISTENING
+        heard = ""
+        message = ""
+        phase = VoicePhase.LISTENING
         resetAfter(20_000L)
     }
 
@@ -64,38 +73,61 @@ object VoicePipeline {
     }
 
     internal fun fail(msg: String) {
-        message = msg; level = 0f; phase = VoicePhase.ERROR
+        message = msg
+        level = 0f
+        phase = VoicePhase.ERROR
         resetAfter(4_500L)
     }
 
-    internal fun cancel() = synchronized(resetLock) {
-        resetJob?.cancel()
-        phase = VoicePhase.IDLE; heard = ""; message = ""; level = 0f
-    }
-
-    private fun resetAfter(ms: Long) = synchronized(resetLock) {
-        resetJob?.cancel()
-        resetJob = AppScope.io.launch {
-            delay(ms)
-            synchronized(resetLock) {
-                // Skip if a newer state change re-armed while we waited.
-                if (resetJob?.isCancelled == true) return@synchronized
-                phase = VoicePhase.IDLE; heard = ""; message = ""; level = 0f
-            }
+    internal fun cancel() =
+        synchronized(resetLock) {
+            resetJob?.cancel()
+            phase = VoicePhase.IDLE
+            heard = ""
+            message = ""
+            level = 0f
         }
-    }
+
+    private fun resetAfter(ms: Long) =
+        synchronized(resetLock) {
+            resetJob?.cancel()
+            resetJob =
+                AppScope.io.launch {
+                    delay(ms)
+                    synchronized(resetLock) {
+                        // Skip if a newer state change re-armed while we waited.
+                        if (resetJob?.isCancelled == true) return@synchronized
+                        phase = VoicePhase.IDLE
+                        heard = ""
+                        message = ""
+                        level = 0f
+                    }
+                }
+        }
 
     /** Parses and runs [text]. With [searchFallback], a phrase that isn't a command becomes a search. */
-    suspend fun submit(ctx: Context, text: String, searchFallback: Boolean = false, external: Boolean = false, browsable: Boolean = false): String {
+    suspend fun submit(
+        ctx: Context,
+        text: String,
+        searchFallback: Boolean = false,
+        external: Boolean = false,
+        browsable: Boolean = false,
+    ): String {
         val app = ctx.applicationContext
-        heard = text.trim(); level = 0f; phase = VoicePhase.THINKING
+        heard = text.trim()
+        level = 0f
+        phase = VoicePhase.THINKING
         var intent = VoiceParser.parse(text)
         // Links from other apps or web pages may navigate and launch, but not drive devices, audio or timers.
-        if (external && (intent is VoiceIntent.Volume || intent is VoiceIntent.Sleep ||
-                intent is VoiceIntent.Media || intent is VoiceIntent.ShowCompanion)
-        ) intent = VoiceIntent.Search(text.trim())
+        // A chained phrase ("mute and mute") parses to a Sequence, so the scrub walks the tree: testing only the
+        // top intent let a two-clause command smuggle a blocked action through to VoiceActions.run.
+        if (external) intent = scrubForExternal(intent, text.trim())
         // Web pages can fire the BROWSABLE carteltv:// link: allow only in-app navigation and search, never launching apps or streams.
-        if (browsable && intent !is VoiceIntent.OpenSection && intent !is VoiceIntent.Search && intent !is VoiceIntent.Unknown) intent = VoiceIntent.Search(text.trim())
+        if (browsable && intent !is VoiceIntent.OpenSection && intent !is VoiceIntent.Search &&
+            intent !is VoiceIntent.Unknown
+        ) {
+            intent = VoiceIntent.Search(text.trim())
+        }
         // Unrecognized phrases go to the free keyless AI first; search stays the fallback.
         if (intent is VoiceIntent.Unknown && text.isNotBlank()) {
             val answer = AiAnswerFormatter.ask(text.trim())
@@ -107,13 +139,14 @@ object VoicePipeline {
             }
         }
         if (searchFallback && intent is VoiceIntent.Unknown && text.isNotBlank()) intent = VoiceIntent.Search(text.trim())
-        val msg = try {
-            VoiceActions.run(app, intent)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            "Failed: ${e.message ?: e.javaClass.simpleName}"
-        }
+        val msg =
+            try {
+                VoiceActions.run(app, intent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Failed: ${e.message ?: e.javaClass.simpleName}"
+            }
         message = msg
         phase = if (intent is VoiceIntent.Unknown || msg.startsWith("Failed")) VoicePhase.ERROR else VoicePhase.DONE
         resetAfter(4_500L)
@@ -121,51 +154,114 @@ object VoicePipeline {
     }
 }
 
-internal object VoiceActions {
-
-    private fun tab(s: Section): AppSection = when (s) {
-        Section.HOME -> AppSection.HOME
-        Section.APPS -> AppSection.APPS
-        Section.LIVE -> AppSection.LIVE
-        Section.GUIDE -> AppSection.GUIDE
-        Section.SPORTS -> AppSection.SPORTS
-        Section.MOVIES -> AppSection.MOVIES
-        Section.TV -> AppSection.TV
-        Section.YOUTUBE -> AppSection.YOUTUBE
-        Section.RECENTS -> AppSection.RECENTS
-        Section.SEARCH -> AppSection.SEARCH
-        Section.SETTINGS -> AppSection.SETUP
-    }
-
-    suspend fun run(ctx: Context, intent: VoiceIntent): String = when (intent) {
+/** Replaces every device, audio and timer action with a search, at any depth of a [VoiceIntent.Sequence]. */
+private fun scrubForExternal(
+    intent: VoiceIntent,
+    text: String,
+): VoiceIntent =
+    when (intent) {
         is VoiceIntent.Sequence -> {
-            val parts = intent.intents.map { run(ctx, it) }
-            parts.joinToString(" · ")
+            val kept = intent.intents.map { scrubForExternal(it, text) }.filter { it !is VoiceIntent.Unknown }
+            if (kept.isEmpty()) VoiceIntent.Search(text) else VoiceIntent.Sequence(kept)
         }
-        is VoiceIntent.OpenSection -> withContext(Dispatchers.Main) {
-            val t = tab(intent.section)
-            SectionNav.go(t)
-            "Opened ${t.label}"
-        }
-        is VoiceIntent.OpenApp -> openApp(ctx, intent.query)
-        is VoiceIntent.WatchChannel -> watchChannel(ctx, intent.query)
-        is VoiceIntent.Search -> withContext(Dispatchers.Main) {
-            SearchPrefill.pending = intent.query
-            SectionNav.go(AppSection.SEARCH)
-            "Searching “${intent.query}”"
-        }
-        is VoiceIntent.Media -> media(ctx, intent.action)
-        is VoiceIntent.Volume -> volume(ctx, intent.change)
-        is VoiceIntent.Sleep -> withContext(Dispatchers.Main) {
-            if (intent.minutes == null) { SleepTimerState.clear(); "Sleep timer cancelled" }
-            else { SleepTimerState.armSleep(intent.minutes); "Sleep timer set for ${intent.minutes} min" }
-        }
-        VoiceIntent.Back -> withContext(Dispatchers.Main) { if (Nav.pop()) "Back" else "Already home" }
-        VoiceIntent.ShowCompanion -> withContext(Dispatchers.Main) { CompanionOverlayState.open(); "Phone companion" }
-        is VoiceIntent.Unknown -> "Didn't catch “${intent.heard}”"
+
+        is VoiceIntent.Volume, is VoiceIntent.Sleep,
+        is VoiceIntent.Media, is VoiceIntent.ShowCompanion,
+        -> VoiceIntent.Search(text)
+
+        else -> intent
     }
 
-    private suspend fun openApp(ctx: Context, query: String): String {
+internal object VoiceActions {
+    private fun tab(s: Section): AppSection =
+        when (s) {
+            Section.HOME -> AppSection.HOME
+            Section.LIVE -> AppSection.LIVE
+            Section.GUIDE -> AppSection.GUIDE
+            Section.SPORTS -> AppSection.SPORTS
+            Section.MOVIES -> AppSection.MOVIES
+            Section.TV -> AppSection.TV
+            Section.YOUTUBE -> AppSection.YOUTUBE
+            Section.RECENTS -> AppSection.RECENTS
+            Section.SEARCH -> AppSection.SEARCH
+            Section.SETTINGS -> AppSection.SETUP
+        }
+
+    suspend fun run(
+        ctx: Context,
+        intent: VoiceIntent,
+    ): String =
+        when (intent) {
+            is VoiceIntent.Sequence -> {
+                val parts = intent.intents.map { run(ctx, it) }
+                parts.joinToString(" · ")
+            }
+
+            is VoiceIntent.OpenSection -> {
+                withContext(Dispatchers.Main) {
+                    val t = tab(intent.section)
+                    SectionNav.go(t)
+                    "Opened ${t.label}"
+                }
+            }
+
+            is VoiceIntent.OpenApp -> {
+                openApp(ctx, intent.query)
+            }
+
+            is VoiceIntent.WatchChannel -> {
+                watchChannel(ctx, intent.query)
+            }
+
+            is VoiceIntent.Search -> {
+                withContext(Dispatchers.Main) {
+                    val destination = SearchPrefill.destination ?: AppSection.SEARCH
+                    SearchPrefill.pending = intent.query
+                    SectionNav.go(destination)
+                    "Searching “${intent.query}”"
+                }
+            }
+
+            is VoiceIntent.Media -> {
+                media(ctx, intent.action)
+            }
+
+            is VoiceIntent.Volume -> {
+                volume(ctx, intent.change)
+            }
+
+            is VoiceIntent.Sleep -> {
+                withContext(Dispatchers.Main) {
+                    if (intent.minutes == null) {
+                        SleepTimerState.clear()
+                        "Sleep timer cancelled"
+                    } else {
+                        SleepTimerState.armSleep(intent.minutes)
+                        "Sleep timer set for ${intent.minutes} min"
+                    }
+                }
+            }
+
+            VoiceIntent.Back -> {
+                withContext(Dispatchers.Main) { if (Nav.pop()) "Back" else "Already home" }
+            }
+
+            VoiceIntent.ShowCompanion -> {
+                withContext(Dispatchers.Main) {
+                    CompanionOverlayState.open()
+                    "Phone companion"
+                }
+            }
+
+            is VoiceIntent.Unknown -> {
+                "Didn't catch “${intent.heard}”"
+            }
+        }
+
+    private suspend fun openApp(
+        ctx: Context,
+        query: String,
+    ): String {
         val apps = InstalledAppsCache.apps
         val i = VoiceMatch.best(query, apps.map { it.label })
         if (i != null) {
@@ -175,7 +271,7 @@ internal object VoiceActions {
         // No such app: a live channel, then the provider on-demand search, covers "open espn", "open breaking bad".
         val client = ProviderSession.current
         if (client != null) {
-            val channels = LiveChannels.all(client)
+            val channels = LiveChannels.all(client).filter { it.isUnlocked() }
             VoiceMatch.best(query, channels.map { it.name })?.let { ci ->
                 val ch = channels[ci]
                 withContext(Dispatchers.Main) { AppLauncher.player(ctx, client.liveUrl(ch.streamId), ch.name, "live:${ch.streamId}") }
@@ -186,17 +282,23 @@ internal object VoiceActions {
     }
 
     /** Spoken reply for an app request; null when the app would not start, so the caller keeps looking. */
-    private suspend fun launchReply(ctx: Context, app: LauncherApp): String? =
+    private suspend fun launchReply(
+        ctx: Context,
+        app: LauncherApp,
+    ): String? =
         when (withContext(Dispatchers.Main) { AppLauncher.openApp(ctx, app.packageName) }) {
             AppOpen.STARTED -> "Launching ${app.label}"
             AppOpen.LOCKED -> "${app.label} is locked. Enter its PIN on the TV"
             AppOpen.FAILED -> null
         }
 
-    private suspend fun watchChannel(ctx: Context, query: String): String {
+    private suspend fun watchChannel(
+        ctx: Context,
+        query: String,
+    ): String {
         val client = ProviderSession.current
         if (client != null) {
-            val channels = LiveChannels.all(client)
+            val channels = LiveChannels.all(client).filter { it.isUnlocked() }
             // A spoken number ("channel 42", or bare "42") tunes by channel number before any name matching.
             val requested = query.trim().toIntOrNull() ?: VoiceParser.numberWords[query.trim().lowercase()]
             if (requested != null) {
@@ -219,28 +321,51 @@ internal object VoiceActions {
         return if (client == null) "No TV provider connected, and no app called “$query”" else "No channel called “$query”"
     }
 
-    private fun media(ctx: Context, action: Transport): String {
+    private fun media(
+        ctx: Context,
+        action: Transport,
+    ): String {
         val am = ctx.getSystemService(AudioManager::class.java) ?: return "Audio service unavailable"
-        val (code, label) = when (action) {
-            Transport.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY to "Playing"
-            Transport.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE to "Paused"
-            Transport.STOP -> KeyEvent.KEYCODE_MEDIA_STOP to "Stopped"
-            Transport.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT to "Next"
-            Transport.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS to "Previous"
-        }
+        val (code, label) =
+            when (action) {
+                Transport.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY to "Playing"
+                Transport.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE to "Paused"
+                Transport.STOP -> KeyEvent.KEYCODE_MEDIA_STOP to "Stopped"
+                Transport.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT to "Next"
+                Transport.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS to "Previous"
+            }
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
         return label
     }
 
-    private fun volume(ctx: Context, change: VolumeChange): String {
+    private fun volume(
+        ctx: Context,
+        change: VolumeChange,
+    ): String {
         val am = ctx.getSystemService(AudioManager::class.java) ?: return "Audio service unavailable"
         val stream = AudioManager.STREAM_MUSIC
         return when (change) {
-            VolumeChange.Up -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); "Volume up" }
-            VolumeChange.Down -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); "Volume down" }
-            VolumeChange.Mute -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI); "Muted" }
-            VolumeChange.Unmute -> { am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI); "Unmuted" }
+            VolumeChange.Up -> {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                "Volume up"
+            }
+
+            VolumeChange.Down -> {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                "Volume down"
+            }
+
+            VolumeChange.Mute -> {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                "Muted"
+            }
+
+            VolumeChange.Unmute -> {
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                "Unmuted"
+            }
+
             is VolumeChange.Set -> {
                 val max = am.getStreamMaxVolume(stream)
                 am.setStreamVolume(stream, (change.percent * max / 100f).roundToInt(), AudioManager.FLAG_SHOW_UI)

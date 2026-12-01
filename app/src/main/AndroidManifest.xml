@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <!-- RECORD_AUDIO would otherwise imply a microphone; voice falls back to the system recogniser on boxes without one. -->
+    <!-- RECORD_AUDIO would otherwise imply a microphone; voice uses the system recogniser, so boxes without one are allowed. -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.network" android:required="false" />
@@ -38,6 +38,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- SceneView 4.72 merges VIBRATE in; CartelTV never vibrates and SceneView references no Vibrator. -->
+    <uses-permission android:name="android.permission.VIBRATE" tools:node="remove" />
 
     <queries>
         <intent>
@@ -65,12 +67,6 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="false"
         android:theme="@style/Theme.CartelTV">
-
-        <!-- Compose test host: Robolectric resolves androidx.activity.ComponentActivity
-             from the app manifest when running JVM screenshot tests (robolectric#4736). -->
-        <activity
-            android:name="androidx.activity.ComponentActivity"
-            android:exported="false" />
 
         <activity
             android:name=".MainActivity"
@@ -114,6 +110,47 @@
             </intent-filter>
         </activity>
 
+        <!-- Cartel Assistant as the TV assistant. Android TV's remote service launches the mic key
+             through launchAssist(), which shows a voice interaction session, not the assist activity. -->
+        <service
+            android:name=".voice.CartelVoiceInteractionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/cartel_voice_interaction" />
+        </service>
+
+        <service
+            android:name=".voice.CartelVoiceSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- The assistant's recognition service is the TV's default for every app, so it relays
+             to the built-in recognizer instead of answering. -->
+        <service
+            android:name=".voice.CartelRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Visibility for com.google.android.tv.remote.service: it resolves the assistant package
+             by UID, and its only <queries> entry is this action. -->
+        <receiver
+            android:name=".voice.FindMyRemoteVisibilityReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.google.android.tv.FIND_MY_REMOTE" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".PlayerHostActivity"
             android:exported="false"
@@ -147,8 +184,12 @@
                 android:resource="@xml/remap_sink_config" />
         </service>
 
-        <!-- UPDATER install receiver -->
-        <receiver android:name=".update.ReleaseUpdater$InstallReceiver" android:exported="false">
+        <!-- UPDATER install receiver. DOWNLOAD_COMPLETE comes from the Downloads provider, not the system, so the
+             receiver must be exported; the signature permission only that provider holds keeps everyone else out. -->
+        <receiver
+            android:name=".update.ReleaseUpdater$InstallReceiver"
+            android:exported="true"
+            android:permission="android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS">
             <intent-filter>
                 <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
             </intent-filter>
@@ -161,7 +202,18 @@
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <!-- A moved clock or zone leaves every recording and alert on the old wall-clock instant. -->
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".data.xtream.PlaylistExportReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.carteltv.tv.EXPORT_PLAYLIST" />
             </intent-filter>
         </receiver>
 
@@ -191,6 +243,14 @@
         <receiver
             android:name=".recording.RecordingScheduler$TriggerReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".recording.RecordingScheduler$ExactAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".alert.KickoffAlertScheduler$StartAlertReceiver"

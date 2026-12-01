@@ -1,7 +1,6 @@
 package com.carteltv.tv.data.stremio
 
 import java.text.Normalizer
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Strict validation that a torrent release actually belongs to the requested
@@ -26,25 +25,94 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 
 /** Resolution, source, codec, audio and flag vocabulary that may follow a title. */
-private val RELEASE_NOISE = setOf(
-    "2160p", "1080p", "720p", "576p", "480p", "360p", "240p",
-    "4k", "uhd", "fhd", "hd",
-    "web", "webrip", "webdl", "web-dl",
-    "bluray", "brrip", "bdrip", "hdrip", "dvdrip", "hdtv", "remux",
-    "proper", "repack", "extended", "uncut", "complete",
-    "multi", "dual", "audio", "dubbed", "subbed", "subs",
-    "x264", "x265", "h264", "h265", "hevc", "avc", "av1",
-    "aac", "ac3", "ddp", "dd", "atmos", "dts", "truehd",
-    "10bit", "8bit",
-    "hdr", "hdr10", "hdr10+", "dolby", "vision", "dv",
-)
+private val RELEASE_NOISE =
+    setOf(
+        "2160p",
+        "1080p",
+        "720p",
+        "576p",
+        "480p",
+        "360p",
+        "240p",
+        "4k",
+        "uhd",
+        "fhd",
+        "hd",
+        "web",
+        "webrip",
+        "webdl",
+        "web-dl",
+        "bluray",
+        "brrip",
+        "bdrip",
+        "hdrip",
+        "dvdrip",
+        "hdtv",
+        "remux",
+        "proper",
+        "repack",
+        "extended",
+        "uncut",
+        "complete",
+        "multi",
+        "dual",
+        "audio",
+        "dubbed",
+        "subbed",
+        "subs",
+        "x264",
+        "x265",
+        "h264",
+        "h265",
+        "hevc",
+        "avc",
+        "av1",
+        "aac",
+        "ac3",
+        "ddp",
+        "dd",
+        "atmos",
+        "dts",
+        "truehd",
+        "10bit",
+        "8bit",
+        "hdr",
+        "hdr10",
+        "hdr10+",
+        "dolby",
+        "vision",
+        "dv",
+    )
 
 /** Streaming-source and language tags ("amzn", "ita") treated as release metadata. */
-private val SOURCE_TAGS = setOf(
-    "amzn", "nf", "nfweb", "hmax", "max", "dsnp", "atvp", "pmtp", "cr", "bbc",
-    "it", "us", "uk", "multi", "subs", "dub",
-    "eng", "ger", "fre", "spa", "ita", "jpn", "kor", "chs", "cht",
-)
+private val SOURCE_TAGS =
+    setOf(
+        "amzn",
+        "nf",
+        "nfweb",
+        "hmax",
+        "max",
+        "dsnp",
+        "atvp",
+        "pmtp",
+        "cr",
+        "bbc",
+        "it",
+        "us",
+        "uk",
+        "multi",
+        "subs",
+        "dub",
+        "eng",
+        "ger",
+        "fre",
+        "spa",
+        "ita",
+        "jpn",
+        "kor",
+        "chs",
+        "cht",
+    )
 
 private val SEPARATORS = Regex("""[._-]+""")
 private val BRACKETS = Regex("""[\[\](){}]""")
@@ -72,8 +140,12 @@ private const val MAX_ALIASES = 10
  * catalogue year, not something parsed back out of [requested]; pass null to
  * skip the year check entirely.
  */
-fun matchesMovie(requested: String, release: String, year: Int? = null, aliases: List<String> = emptyList()): Boolean =
-    candidates(requested, aliases).any { movieTitleMatches(it, release, year) }
+fun matchesMovie(
+    requested: String,
+    release: String,
+    year: Int? = null,
+    aliases: List<String> = emptyList(),
+): Boolean = candidates(requested, aliases).any { movieTitleMatches(it, release, year) }
 
 /**
  * Whether [release] is a release of the requested series containing
@@ -89,13 +161,14 @@ fun matchesSeries(
     val got = tokens(release)
     if (got.isEmpty()) return false
 
-    val titleMatches = candidates(requested, aliases).any { candidate ->
-        val wanted = tokens(candidate)
-        wanted.isNotEmpty() &&
-            got.size >= wanted.size &&
-            got.subList(0, wanted.size) == wanted &&
-            seriesRestIsMetadata(got.subList(wanted.size, got.size))
-    }
+    val titleMatches =
+        candidates(requested, aliases).any { candidate ->
+            val wanted = tokens(candidate)
+            wanted.isNotEmpty() &&
+                got.size >= wanted.size &&
+                got.subList(0, wanted.size) == wanted &&
+                seriesRestIsMetadata(got.subList(wanted.size, got.size))
+        }
     if (!titleMatches) return false
     if (season == null || episode == null) return true
     return seriesContains(normalize(release), season, episode)
@@ -103,7 +176,7 @@ fun matchesSeries(
 
 /**
  * Gate for Stremio stream tuples. A torrent stream (info hash present) whose
- * release name can be read — behaviorHints.filename, or a title/description
+ * release name can be read — its file name, or a title/description
  * line shaped like a release name — must belong to the request, or the addon's
  * search surfaced unrelated junk. Decoration-only titles carry no release name
  * to judge, and direct streams without an info hash carry display titles
@@ -134,24 +207,28 @@ fun yearIn(text: String?): Int? = text?.let { FIRST_YEAR.find(it)?.value?.toIntO
 private val FIRST_YEAR = Regex("""(19|20)\d{2}""")
 
 private fun releaseNameCandidates(stream: StremioClient.StreamTuple): List<String> {
-    val filename = (stream.behaviorHints?.get("filename") as? JsonPrimitive)?.content
-    val lines = buildList {
-        filename?.let { add(it.substringBeforeLast('.')) }
-        stream.title?.let { addAll(it.lines()) }
-        stream.name?.let { add(it) }
-        stream.description?.let { addAll(it.lines()) }
-    }
-    return lines.asSequence()
+    val lines =
+        buildList {
+            stream.filename?.let { add(it.substringBeforeLast('.')) }
+            stream.title?.let { addAll(it.lines()) }
+            stream.name?.let { add(it) }
+            stream.description?.let { addAll(it.lines()) }
+        }
+    return lines
+        .asSequence()
         .map { it.trim() }
         .filter { line ->
             line.firstOrNull()?.isLetterOrDigit() == true &&
                 line.split(' ', '.').count { it.isNotBlank() } >= 2
-        }
-        .distinct()
+        }.distinct()
         .toList()
 }
 
-private fun movieTitleMatches(requested: String, release: String, year: Int?): Boolean {
+private fun movieTitleMatches(
+    requested: String,
+    release: String,
+    year: Int?,
+): Boolean {
     val wanted = tokens(requested)
     val got = tokens(release)
     if (wanted.isEmpty() || got.isEmpty() || got.size < wanted.size) return false
@@ -170,8 +247,14 @@ private fun movieTitleMatches(requested: String, release: String, year: Int?): B
     var yearChecked = false
     for (token in rest) {
         when {
-            token in RELEASE_NOISE || token in SOURCE_TAGS -> metadataSeen = true
-            RESOLUTION.matches(token) || BIT_DEPTH.matches(token) -> metadataSeen = true
+            token in RELEASE_NOISE || token in SOURCE_TAGS -> {
+                metadataSeen = true
+            }
+
+            RESOLUTION.matches(token) || BIT_DEPTH.matches(token) -> {
+                metadataSeen = true
+            }
+
             YEAR_TOKEN.matches(token) -> {
                 val number = token.toInt()
                 if (!yearChecked && number !in titleNumbers) {
@@ -182,8 +265,15 @@ private fun movieTitleMatches(requested: String, release: String, year: Int?): B
                 }
                 metadataSeen = true
             }
-            metadataSeen -> Unit // release group and technical tags, tolerated after the metadata started
-            else -> return false // an unknown word before any metadata: a different title
+
+            metadataSeen -> {
+                Unit
+            }
+
+            // release group and technical tags, tolerated after the metadata started
+            else -> {
+                return false
+            } // an unknown word before any metadata: a different title
         }
     }
     return true
@@ -206,32 +296,44 @@ private fun seriesRestIsMetadata(rest: List<String>): Boolean {
     return true
 }
 
-private fun seriesContains(release: String, season: Int, episode: Int): Boolean {
+private fun seriesContains(
+    release: String,
+    season: Int,
+    episode: Int,
+): Boolean {
     for (match in SEASON_BLOCK.findAll(release)) {
         val markerSeason = match.groupValues[1].toIntOrNull() ?: continue
         if (markerSeason != season) continue
         val episodes = match.groupValues[2].split('e').mapNotNull(String::toIntOrNull)
         if (episode in episodes) return true
     }
-    val byAltNotation = ALT_EPISODE.findAll(release).any {
-        it.groupValues[1].toIntOrNull() == season && it.groupValues[2].toIntOrNull() == episode
-    }
+    val byAltNotation =
+        ALT_EPISODE.findAll(release).any {
+            it.groupValues[1].toIntOrNull() == season && it.groupValues[2].toIntOrNull() == episode
+        }
     if (byAltNotation) return true
 
-    // Season packs contain every episode of their season.
-    return SEASON_ONLY.findAll(release).any { it.groupValues[1].toIntOrNull() == season } ||
-        SEASON_WORD.findAll(release).any { it.groupValues[1].toIntOrNull() == season } ||
-        COMPLETE_PACK.containsMatchIn(release)
+    // A season pack holds every episode of its season. A release naming any season is judged by those
+    // seasons, so "S01 Complete" cannot answer a season 2 request; only a pack naming no season at all
+    // ("Complete Series") stands for every season.
+    val seasons =
+        (SEASON_ONLY.findAll(release) + SEASON_WORD.findAll(release))
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .toList()
+    if (seasons.isNotEmpty()) return season in seasons
+    return COMPLETE_PACK.containsMatchIn(release)
 }
 
 private fun normalize(value: String): String {
-    val folded = Normalizer.normalize(value, Normalizer.Form.NFKD).filterNot { char ->
-        val type = Character.getType(char)
-        type == Character.NON_SPACING_MARK.toInt() ||
-            type == Character.COMBINING_SPACING_MARK.toInt() ||
-            type == Character.ENCLOSING_MARK.toInt()
-    }
-    return folded.lowercase()
+    val folded =
+        Normalizer.normalize(value, Normalizer.Form.NFKD).filterNot { char ->
+            val type = Character.getType(char)
+            type == Character.NON_SPACING_MARK.toInt() ||
+                type == Character.COMBINING_SPACING_MARK.toInt() ||
+                type == Character.ENCLOSING_MARK.toInt()
+        }
+    return folded
+        .lowercase()
         .replace(SEPARATORS, " ")
         .replace(BRACKETS, " ")
         .replace("&", " and ")
@@ -243,7 +345,10 @@ private fun normalize(value: String): String {
 
 private fun tokens(value: String): List<String> = normalize(value).split(' ').filter { it.isNotEmpty() }
 
-private fun candidates(requested: String, aliases: List<String>): List<String> {
+private fun candidates(
+    requested: String,
+    aliases: List<String>,
+): List<String> {
     val titles = mutableListOf(requested.trim())
     for (alias in aliases) {
         val clean = alias.trim()

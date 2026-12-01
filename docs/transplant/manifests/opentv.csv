@@ -1,0 +1,282 @@
+source_path,ext,bytes,suggested_carteltv_target,action,license,license_note
+.github/FUNDING.yml,.yml,341,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/bug_report.yml,.yml,1520,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/config.yml,.yml,275,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.github/ISSUE_TEMPLATE/feature_request.yml,.yml,913,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.github/workflows/build.yml,.yml,1161,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+.github/workflows/pages.yml,.yml,1006,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.github/workflows/release.yml,.yml,3586,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+.gitignore,,525,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+CHANGELOG.md,.md,28779,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+CONTRIBUTING.md,.md,6163,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+LICENSE,,35823,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+NOTICE,,3575,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+README.md,.md,11040,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+SETUP.md,.md,4494,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/build.gradle.kts,.kts,6109,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/proguard-rules.pro,.pro,2438,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/10.json,.json,41571,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/11.json,.json,41930,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/12.json,.json,45136,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/13.json,.json,46433,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/14.json,.json,47171,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/15.json,.json,45579,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/2.json,.json,28015,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/3.json,.json,29194,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/4.json,.json,35853,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/5.json,.json,36355,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/6.json,.json,39369,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/7.json,.json,39567,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/8.json,.json,39757,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/schemas/app.opentv.data.db.OpenTvDatabase/9.json,.json,41377,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/AndroidManifest.xml,.xml,9636,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/MainActivity.kt,.kt,34898,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/OpenTvApp.kt,.kt,5891,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/AndroidExt.kt,.kt,4504,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/AppSettings.kt,.kt,47086,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/BufferPreset.kt,.kt,1444,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/DecoderPreference.kt,.kt,863,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/DeepLinks.kt,.kt,2714,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/LocaleUtils.kt,.kt,1134,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/PipState.kt,.kt,1305,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/PlayRequests.kt,.kt,916,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/ProjectInfo.kt,.kt,2449,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/RecordingSignals.kt,.kt,3027,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/SearchFold.kt,.kt,2235,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/ServiceLocator.kt,.kt,7422,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/SleepTimer.kt,.kt,1741,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/core/StatusBus.kt,.kt,1923,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/db/Daos.kt,.kt,41895,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/db/OpenTvDatabase.kt,.kt,19857,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/model/Models.kt,.kt,24887,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/model/StremioModels.kt,.kt,1685,:data:addons/:feature:addons,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/parser/ChannelNameNormalizer.kt,.kt,9487,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/parser/M3uCatchup.kt,.kt,17838,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/parser/M3uParser.kt,.kt,9503,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/parser/VodTitleCleaner.kt,.kt,10428,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/parser/XmltvParser.kt,.kt,10385,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/remote/GitHubReleaseApi.kt,.kt,1319,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/remote/StalkerApi.kt,.kt,16884,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/remote/StremioClient.kt,.kt,4403,:data:addons/:feature:addons,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/remote/TmdbClient.kt,.kt,8836,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/remote/XtreamApi.kt,.kt,27131,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/CatalogRepository.kt,.kt,53150,:data:addons/:feature:addons,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/DownloadRepository.kt,.kt,1410,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/EpgMatcher.kt,.kt,6800,:data:sports/:feature:sports,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/EpgRepository.kt,.kt,26194,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/RecordingRepository.kt,.kt,3209,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/ReminderRepository.kt,.kt,1333,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/repo/SourceRepository.kt,.kt,6884,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/work/DownloadSizes.kt,.kt,3155,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/work/DownloadWorker.kt,.kt,14614,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/work/Downloads.kt,.kt,8081,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/work/OptimiseWorker.kt,.kt,8131,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/data/work/SyncWorker.kt,.kt,4779,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/DiagnosticsDatabase.kt,.kt,7201,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/DiagnosticsRepository.kt,.kt,27447,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/DiagnosticsVerdict.kt,.kt,17059,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/FixReport.kt,.kt,8826,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/NetworkProbe.kt,.kt,20810,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/SpeedGuide.kt,.kt,1787,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/StreamHealthRecorder.kt,.kt,22920,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/StreamOptimizer.kt,.kt,16146,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/StreamScoring.kt,.kt,7992,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/diagnostics/StreamStrength.kt,.kt,9101,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/ManagerPage.kt,.kt,31652,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/ManagerServer.kt,.kt,26490,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/PairingHttp.kt,.kt,5544,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/PairingPage.kt,.kt,7494,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/PairingServer.kt,.kt,12885,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/QrCodes.kt,.kt,1912,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/pairing/SubtitleUploadServer.kt,.kt,13269,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/AdaptiveLivePolicy.kt,.kt,1156,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/ExternalPlayer.kt,.kt,2218,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/GrowingRecordingDataSource.kt,.kt,9055,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/LivePlaybackSession.kt,.kt,4324,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/PlaybackErrors.kt,.kt,3611,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/PlaybackQueue.kt,.kt,816,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/PlayerController.kt,.kt,29772,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/SmbDataSource.kt,.kt,9009,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/player/SoftwareFirstCodecSelector.kt,.kt,2351,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingAlarmReceiver.kt,.kt,8268,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingEngine.kt,.kt,15034,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingFinalizer.kt,.kt,511,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingLiveState.kt,.kt,1947,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingScheduler.kt,.kt,3671,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingService.kt,.kt,14375,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/RecordingStorage.kt,.kt,9956,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/recording/SmbClient.kt,.kt,16005,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/reminders/ReminderAlarmReceiver.kt,.kt,5114,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/reminders/ReminderScheduler.kt,.kt,2724,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/NasSync.kt,.kt,4085,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/SyncClient.kt,.kt,1931,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/SyncData.kt,.kt,5084,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/SyncEngine.kt,.kt,15603,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/SyncKeys.kt,.kt,2387,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/sync/SyncServer.kt,.kt,6306,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/Adaptive.kt,.kt,1822,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/BatteryOptimizationPrompt.kt,.kt,4320,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/CatchupPlayback.kt,.kt,1813,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/CategoryOrdering.kt,.kt,2801,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/MainScreen.kt,.kt,21711,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/OpenTvViewModels.kt,.kt,93721,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/RemoteTextField.kt,.kt,8550,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/TimeFormat.kt,.kt,2623,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/ChannelManagerScreen.kt,.kt,20751,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/GuideChannelActivationPolicy.kt,.kt,692,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/GuideGrid.kt,.kt,37392,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/GuideNavigationPolicy.kt,.kt,1964,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/GuidePreview.kt,.kt,13789,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/GuidePreviewPolicy.kt,.kt,1089,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/HomeScreen.kt,.kt,75848,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/OnScreenKeyboard.kt,.kt,7175,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/channels/SearchScreen.kt,.kt,12976,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/downloads/DownloadsScreen.kt,.kt,14334,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/onboarding/AddSourceScreen.kt,.kt,19069,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/onboarding/ModeSelector.kt,.kt,2637,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/onboarding/PhonePairingScreen.kt,.kt,7871,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/player/InfoBanner.kt,.kt,9943,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/player/PlayerScreen.kt,.kt,66662,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/player/StreamStatsOverlay.kt,.kt,10320,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/recordings/RecordingsScreen.kt,.kt,21508,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/AboutScreen.kt,.kt,10654,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/AppSettingsScreen.kt,.kt,31729,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/CategorySettingsScreen.kt,.kt,17925,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/ChannelPicker.kt,.kt,6188,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/DiagnosticsScreen.kt,.kt,40706,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/EpgSettingsScreen.kt,.kt,8892,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/OptimiseScreen.kt,.kt,20609,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/ParentalControlsScreen.kt,.kt,12053,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/ProfilesScreen.kt,.kt,6684,:data:profile/:data:backup,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/ProvidersScreen.kt,.kt,10786,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/RecordingSettingsScreen.kt,.kt,28328,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/SettingsHubScreen.kt,.kt,8633,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/SpeedChart.kt,.kt,5088,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/StremioAddonsScreen.kt,.kt,8893,:data:addons/:feature:addons,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/SyncScreen.kt,.kt,13440,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/settings/WebManagerScreen.kt,.kt,6335,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/theme/Theme.kt,.kt,6277,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/vod/PersonScreen.kt,.kt,5863,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/vod/VodDetailScreens.kt,.kt,46232,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/vod/VodPlayerScreen.kt,.kt,51775,:engine:playback,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/ui/vod/VodScreens.kt,.kt,38695,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/update/ApkInstaller.kt,.kt,3681,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/update/UpdateChecker.kt,.kt,6675,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/java/app/opentv/update/UpdateScreen.kt,.kt,7348,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-hdpi/banner.png,.png,8541,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-hdpi/ic_launcher.png,.png,3182,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-mdpi/banner.png,.png,5337,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-mdpi/ic_launcher.png,.png,2139,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xhdpi/banner.png,.png,11309,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xhdpi/ic_launcher.png,.png,4249,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xxhdpi/banner.png,.png,16943,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xxhdpi/ic_launcher.png,.png,6350,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xxxhdpi/banner.png,.png,22413,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable-xxxhdpi/ic_launcher.png,.png,8199,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable/ic_launcher.png,.png,4249,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/drawable/ic_opentv_logo.xml,.xml,940,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-ar/strings.xml,.xml,43592,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-bg/strings.xml,.xml,49260,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-cs/strings.xml,.xml,38358,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-da/strings.xml,.xml,36205,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-de/strings.xml,.xml,38266,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-el/strings.xml,.xml,51599,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-es/strings.xml,.xml,62062,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-fa/strings.xml,.xml,47120,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-fi/strings.xml,.xml,37544,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-fr/strings.xml,.xml,39194,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-hi/strings.xml,.xml,57397,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-hr/strings.xml,.xml,37061,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-hu/strings.xml,.xml,39498,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-id/strings.xml,.xml,36561,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-it/strings.xml,.xml,37946,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-ja/strings.xml,.xml,41805,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-ko/strings.xml,.xml,39252,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-nb/strings.xml,.xml,36132,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-nl/strings.xml,.xml,36818,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-pl/strings.xml,.xml,37961,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-pt/strings.xml,.xml,38530,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-ro/strings.xml,.xml,38181,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-ru/strings.xml,.xml,49218,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-sk/strings.xml,.xml,38348,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-sv/strings.xml,.xml,36665,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-th/strings.xml,.xml,57678,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-tr/strings.xml,.xml,37630,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-uk/strings.xml,.xml,48814,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-vi/strings.xml,.xml,40159,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values-zh/strings.xml,.xml,35637,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values/colors.xml,.xml,166,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values/strings.xml,.xml,70826,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/values/themes.xml,.xml,667,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/xml/backup_rules.xml,.xml,1286,:data:profile/:data:backup,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/xml/data_extraction_rules.xml,.xml,1633,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/main/res/xml/file_paths.xml,.xml,517,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/AdaptiveLivePolicyTest.kt,.kt,1610,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/BufferPresetTest.kt,.kt,2684,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/BuiltInFeedsTest.kt,.kt,4819,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/CatalogueRefreshTest.kt,.kt,6768,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/CatchupWindowTest.kt,.kt,2622,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/CategoryCustomizationTest.kt,.kt,5442,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/ChannelNameNormalizerTest.kt,.kt,4577,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/ChannelShownNameTest.kt,.kt,2336,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/CopyPickerTest.kt,.kt,7003,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/DatabaseMigrationTest.kt,.kt,7792,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/EpgMatcherTest.kt,.kt,3725,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/EpgSyncFailureTest.kt,.kt,5353,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/EpgWindowProbeTest.kt,.kt,5763,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/EpisodeHistoryDaoTest.kt,.kt,4601,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/FinishedProgrammesTest.kt,.kt,4251,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/FixReportTest.kt,.kt,6290,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/GuideChannelActivationPolicyTest.kt,.kt,1376,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/GuideDirectionRepeatGateTest.kt,.kt,2685,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/GuideHistoryTest.kt,.kt,2505,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/GuidePreviewPolicyTest.kt,.kt,2643,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/M3uCatchupTest.kt,.kt,13117,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/M3uParserTest.kt,.kt,12137,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/PairingHttpTest.kt,.kt,5022,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/PlaybackPositionTest.kt,.kt,682,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/PlaybackSettingsTest.kt,.kt,3953,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/RecordingFinalizerTest.kt,.kt,1185,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/RemoteFocusRulesTest.kt,.kt,6063,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/SourceUrlTest.kt,.kt,4135,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/StreamScoringTest.kt,.kt,7007,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/TimeFormatTest.kt,.kt,1466,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/XmltvChannelParseTest.kt,.kt,5087,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/XmltvTimeTest.kt,.kt,4346,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/XtreamCatchupUrlTest.kt,.kt,3534,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/XtreamErrorMessageTest.kt,.kt,2175,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/XtreamRealResponseTest.kt,.kt,5781,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/core/DeepLinksTest.kt,.kt,1619,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/core/SearchFoldTest.kt,.kt,1692,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/java/app/opentv/data/work/DownloadSizesTest.kt,.kt,2759,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/resources/fixtures/epg.xml,.xml,583,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/resources/fixtures/live_categories.json,.json,492,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/resources/fixtures/live_streams.json,.json,6732,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+app/src/test/resources/fixtures/player_api_auth.json,.json,592,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+build.gradle.kts,.kts,274,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/.nojekyll,,0,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/ARCHITECTURE.md,.md,16589,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/PRIVACY.md,.md,5751,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/RELEASING.md,.md,2315,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/ROADMAP 2.md,.md,9358,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/ROADMAP.md,.md,13958,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/TESTING.md,.md,4465,test/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/USER_COMPLAINTS.md,.md,33549,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/apk/index.html,.html,3193,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/index.html,.html,24185,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/01-guide.png,.png,589670,:data:epg/:feature:guide,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/02-recordings.png,.png,120413,:data:recording/:feature:recording,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/03-cloud-sync.png,.png,72112,:data:sync/:feature:settings,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/04-movies.png,.png,1026076,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/05-settings.png,.png,95054,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+docs/screenshots/06-about.png,.png,105877,:feature/* Compose TV,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+gradle.properties,.properties,651,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+gradle/libs.versions.toml,.toml,5166,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+gradle/wrapper/gradle-wrapper.jar,.jar,43583,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+gradle/wrapper/gradle-wrapper.properties,.properties,258,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+gradlew,,9014,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+gradlew.bat,.bat,2966,asset/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+settings.gradle.kts,.kts,555,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+tools/README.md,.md,1219,build/config/reference,reference,GPL-3.0-or-later,port/adapt with preserved notices
+tools/catchup-lab/server.py,.py,8652,core/reference,adapt,GPL-3.0-or-later,port/adapt with preserved notices
+tools/stalker_mock.py,.py,6520,:data:provider,adapt,GPL-3.0-or-later,port/adapt with preserved notices

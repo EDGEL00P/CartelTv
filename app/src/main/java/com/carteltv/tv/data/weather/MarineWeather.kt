@@ -1,14 +1,15 @@
 package com.carteltv.tv.data.weather
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.arr
+import com.carteltv.tv.data.network.num
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
@@ -74,7 +75,7 @@ object MarineService {
     private fun key(
         lat: Double,
         lon: Double,
-    ) = "%.2f,%.2f".format(java.util.Locale.ROOT, lat, lon)
+    ) = "%.2f,%.2f".format(Locale.ROOT, lat, lon)
 
     /** Null when the point is inland / not covered by the ocean model, or the service is unreachable with no cache. */
     suspend fun get(
@@ -101,7 +102,7 @@ object MarineService {
                 "&hourly=sea_level_height_msl,wave_height&timezone=auto&forecast_days=3"
         val root = HttpSupport.json.parseToJsonElement(HttpSupport.get(url)).jsonObject
         val c = root["current"]?.jsonObject ?: return null
-        if (c.numOrNull("wave_height") == null) return null
+        if (c.num("wave_height") == null) return null
 
         val h = root["hourly"]?.jsonObject ?: return null
         val levels = h.arr("sea_level_height_msl").map { it.numOrNull() ?: Double.NaN }
@@ -109,20 +110,20 @@ object MarineService {
         if (levels.count { !it.isNaN() } < 24) return null
         val clean = fillGaps(levels)
 
-        val timeStr = (c["time"] as JsonPrimitive).content
+        val timeStr = (c["time"] as? JsonPrimitive)?.content ?: return null
         val nowMin = timeStr.substring(11, 13).toInt() * 60 + timeStr.substring(14, 16).toInt()
         val noaa = suspendRunCatching { OpenWatersTides.forLocation(lat, lon, timeStr.take(10), root.utcOffsetSec()) }.getOrNull()
         return MarineWeather(
             now =
                 MarineNow(
-                    waveM = c.num("wave_height"),
-                    waveDir = c.num("wave_direction").roundToInt(),
-                    wavePeriodS = c.num("wave_period"),
-                    swellM = c.num("swell_wave_height"),
-                    swellDir = c.num("swell_wave_direction").roundToInt(),
-                    swellPeriodS = c.num("swell_wave_period"),
-                    windWaveM = c.num("wind_wave_height"),
-                    seaTempC = c.numOrNull("sea_surface_temperature"),
+                    waveM = c.num("wave_height") ?: 0.0,
+                    waveDir = (c.num("wave_direction") ?: 0.0).roundToInt(),
+                    wavePeriodS = c.num("wave_period") ?: 0.0,
+                    swellM = c.num("swell_wave_height") ?: 0.0,
+                    swellDir = (c.num("swell_wave_direction") ?: 0.0).roundToInt(),
+                    swellPeriodS = c.num("swell_wave_period") ?: 0.0,
+                    windWaveM = c.num("wind_wave_height") ?: 0.0,
+                    seaTempC = c.num("sea_surface_temperature"),
                 ),
             nowMinute = nowMin,
             levels = noaa?.levels ?: clean,
@@ -164,13 +165,7 @@ object MarineService {
     }
 }
 
-private fun JsonObject.num(k: String): Double = numOrNull(k) ?: 0.0
-
-private fun JsonObject.numOrNull(k: String): Double? = this[k].numOrNull()
-
 /** Open-Meteo reports the location's UTC offset, which is the offset the local tide day is measured from. */
 private fun JsonObject.utcOffsetSec(): Int = (this["utc_offset_seconds"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
 
 private fun JsonElement?.numOrNull(): Double? = (this as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
-
-private fun JsonObject.arr(k: String): JsonArray = this[k]?.jsonArray ?: JsonArray(emptyList())

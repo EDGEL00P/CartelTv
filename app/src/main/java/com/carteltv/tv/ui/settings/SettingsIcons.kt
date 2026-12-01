@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.Dp
 import com.carteltv.tv.R
 import com.carteltv.tv.ui.theme.PhosphorIcon
 
-internal enum class SettingsIcon { PLAYBACK, NETWORK, GRID, ADDON, TUBE, REC, PROVIDER, SPORTS, CLOCK, CODE, MOON, TOOLS, INFO, PEOPLE, MIC }
+internal enum class SettingsIcon { PLAYBACK, NETWORK, GRID, ADDON, TUBE, REC, PROVIDER, SPORTS, CLOCK, CODE, MOON, TOOLS, TV, INFO, PEOPLE, MIC, CALENDAR }
 
 @Composable
 internal fun Glyph(kind: SettingsIcon, tint: Color, size: Dp) {
@@ -27,7 +27,9 @@ private fun settingsIcon(kind: SettingsIcon): Int =
         SettingsIcon.CODE -> R.drawable.ph_code
         SettingsIcon.MOON -> R.drawable.ph_moon
         SettingsIcon.TOOLS -> R.drawable.ph_wrench
+        SettingsIcon.TV -> R.drawable.ph_television_simple
         SettingsIcon.INFO -> R.drawable.ph_info
         SettingsIcon.PEOPLE -> R.drawable.ph_users
         SettingsIcon.MIC -> R.drawable.ph_microphone
+        SettingsIcon.CALENDAR -> R.drawable.ph_calendar_blank
     }

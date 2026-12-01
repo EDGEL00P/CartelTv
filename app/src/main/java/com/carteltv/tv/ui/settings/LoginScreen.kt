@@ -1,5 +1,6 @@
 package com.carteltv.tv.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,32 +15,36 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.companion.PhoneCompanionServer
-import com.carteltv.tv.ui.components.LocalPhonePill
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.provider.Provider
 import com.carteltv.tv.data.provider.ProviderEdit
 import com.carteltv.tv.data.provider.ProviderType
 import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.ui.catalog.ActionButton
+import com.carteltv.tv.ui.components.ActionButton
+import com.carteltv.tv.ui.components.LocalPhonePill
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.awaitFocus
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.nav.ScreenScaffold
 import com.carteltv.tv.ui.theme.PhosphorIcon
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import com.carteltv.tv.ui.theme.controlSurface
-import com.carteltv.tv.ui.theme.enterScene
-import com.carteltv.tv.ui.theme.glassPane
+import com.carteltv.tv.ui.theme.floatingPane
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /** One source per step: pick the kind once, then fill in only the fields that kind actually needs. */
 enum class LoginStage { CHOOSE_TYPE, FORM, SIGNING_IN }
@@ -47,11 +52,10 @@ enum class LoginStage { CHOOSE_TYPE, FORM, SIGNING_IN }
 /** The sign-in fields' own measure (460) plus the pane padding, so fields and the action line up. */
 private val FORM_WIDTH = 460.dp + ThemeSpec.Space.xl * 2
 
-// Example endpoints shown as field hints. Kept as one-line constants so the bughunt ignore stays on
-// the same line as the literal (a formatter reflows inline comments off a wrapped when-branch otherwise).
-private const val HINT_XTREAM = "http://example.com:8080" // bughunt:ignore kt-cleartext-http
-private const val HINT_M3U = "http://example.com/playlist.m3u" // bughunt:ignore kt-cleartext-http
-private const val HINT_STALKER = "http://example.com/c/" // bughunt:ignore kt-cleartext-http
+// Example endpoints shown as field hints.
+private const val HINT_XTREAM = "http://example.com:8080"
+private const val HINT_M3U = "http://example.com/playlist.m3u"
+private const val HINT_STALKER = "http://example.com/c/"
 
 /** Plain-language explanation of each source, shown on the picker and as field hints. */
 @StringRes
@@ -98,8 +102,8 @@ internal fun missingField(
 
 @Composable
 fun LoginScreen(onLoggedIn: () -> Unit) {
-    val editing = remember { ProviderEdit.targetId?.let { AppPreferences.provider(it) } }
-    val saved = remember { AppPreferences.credentials }
+    val editing = remember { ProviderEdit.targetId?.let { AppPreferences.provider.provider(it) } }
+    val saved = remember { AppPreferences.provider.credentials }
     // null means "nobody chose a source yet" — show the picker step. A caller that already picked
     // one (the old provider menu, or a phone hand-off) goes straight to the form with that choice.
     val presetType = remember { ProviderEdit.newType }
@@ -122,10 +126,16 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     val firstFocus = remember { FocusRequester() }
     val firstSourceFocus = remember { FocusRequester() }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
+    val ctx = LocalContext.current
+    val resources = LocalResources.current
 
     var phoneUrl by remember { mutableStateOf<String?>(null) }
+    var phoneFailed by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = stage == LoginStage.FORM && editing == null && presetType == null) {
+        error = null
+        stage = LoginStage.CHOOSE_TYPE
+    }
 
     ScreenScaffold {
         Box(Modifier.fillMaxSize()) {
@@ -138,7 +148,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
             ) {
                 if (stage == LoginStage.CHOOSE_TYPE) {
                     ChooseSourceCard(
-                        modifier = Modifier.enterScene(),
                         firstFocus = firstSourceFocus,
                     ) { chosen ->
                         typeState.value = chosen
@@ -148,7 +157,6 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                     // The phone panel beside the form is this screen's one QR.
                     CompositionLocalProvider(LocalPhonePill provides false) {
                         LoginFormCard(
-                            modifier = Modifier.enterScene(),
                             editingName = editing?.name,
                             stepCaption =
                                 when {
@@ -175,7 +183,12 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                             onPass = { pass = it },
                             onConnect = {
                                 if (!ready) {
-                                    TransientStatus.show(resources.getString(R.string.settings_add_to_connect, missingField(type, host, user, pass)?.let(ctx::getString).orEmpty()))
+                                    TransientStatus.show(
+                                        resources.getString(
+                                            R.string.settings_add_to_connect,
+                                            missingField(type, host, user, pass)?.let(ctx::getString).orEmpty(),
+                                        ),
+                                    )
                                     return@LoginFormCard
                                 }
                                 stage = LoginStage.SIGNING_IN
@@ -207,15 +220,15 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                                                 pass = if (type == ProviderType.XTREAM) pass else "",
                                             )
                                         val (client, health) = ProviderSession.verify(p)
-                                        AppPreferences.upsertProvider(p)
-                                        AppPreferences.setProviderHealth(p.id, health)
-                                        if (editing == null) AppPreferences.activeProviderId = p.id
-                                        if (AppPreferences.activeProviderId == p.id) ProviderSession.reload()
+                                        AppPreferences.provider.upsertProvider(p)
+                                        AppPreferences.provider.setProviderHealth(p.id, health)
+                                        if (editing == null) AppPreferences.provider.activeProviderId = p.id
+                                        if (AppPreferences.provider.activeProviderId == p.id) ProviderSession.reload()
                                         onLoggedIn()
-                                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                                    } catch (e: CancellationException) {
                                         throw e
                                     } catch (t: Throwable) {
-                                        error = resources.getString(R.string.settings_could_not_sign_in, t.message ?: t.javaClass.simpleName)
+                                        error = signInFailure(resources, t)
                                         stage = LoginStage.FORM
                                     }
                                 }
@@ -224,22 +237,25 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                     }
                 }
                 Column(
-                    Modifier.enterScene(delayMs = ThemeSpec.Motion.STAGGER),
                     verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md),
                 ) {
                     BrandLockup()
-                    PhonePanel(phoneUrl)
+                    PhonePanel(phoneUrl, phoneFailed)
                 }
             }
         }
     }
 
+    // The server needs a LAN address, which can arrive after this screen does, so it keeps asking.
     LaunchedEffect(Unit) {
-        PhoneCompanionServer.start(ctx)
-        repeat(8) {
-            phoneUrl = PhoneCompanionServer.activeUrl(ctx)
-            if (phoneUrl != null) return@LaunchedEffect
-            kotlinx.coroutines.delay(1000)
+        var tries = 0
+        while (phoneUrl == null) {
+            PhoneCompanionServer.start(ctx)
+            phoneUrl = PhoneCompanionServer.activeUrl()
+            if (phoneUrl == null) {
+                if (++tries == PHONE_TRIES) phoneFailed = true
+                delay(1000)
+            }
         }
     }
 
@@ -254,12 +270,12 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
 
     LaunchedEffect(stage) {
         if (stage == LoginStage.FORM) {
-            kotlinx.coroutines.delay(2000)
-            var lastSeen = AppPreferences.credentials
+            delay(2000)
+            var lastSeen = AppPreferences.provider.credentials
             while (stage == LoginStage.FORM) {
-                kotlinx.coroutines.delay(1500)
+                delay(1500)
                 // The companion server doesn't have an Xtream endpoint yet, so we check AppPreferences
-                val fresh = AppPreferences.credentials
+                val fresh = AppPreferences.provider.credentials
                 if (fresh != null && fresh != lastSeen) {
                     lastSeen = fresh
                     PhoneCompanionServer.stop()
@@ -269,10 +285,10 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                             ProviderSession.verify(fresh.host, fresh.user, fresh.pass)
                             ProviderSession.reload()
                             onLoggedIn()
-                        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                        } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
-                            error = resources.getString(R.string.settings_could_not_sign_in, t.message ?: t.javaClass.simpleName)
+                            error = signInFailure(resources, t)
                             stage = LoginStage.FORM
                         }
                     }
@@ -303,7 +319,7 @@ private fun ChooseSourceCard(
     Column(
         modifier
             .width(FORM_WIDTH)
-            .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+            .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
             .verticalScroll(rememberScrollState())
             .padding(ThemeSpec.Space.xl),
     ) {
@@ -315,7 +331,7 @@ private fun ChooseSourceCard(
             letterSpacing = ThemeSpec.Type.trackHeadline,
             color = ThemeSemantics.textEmphatic,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(ThemeSpec.Space.xs))
         Text(
@@ -354,7 +370,7 @@ private fun SourceChoiceButton(
             .fillMaxWidth()
             .controlSurface(focused)
             .onFocusChanged { focused = it.isFocused }
-            .clickableNoIndication(onClick = onClick)
+            .clickableTv(onClick = onClick)
             .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
     ) {
         Text(
@@ -363,7 +379,7 @@ private fun SourceChoiceButton(
             fontWeight = FontWeight.Bold,
             color = ThemeSemantics.controlInk(focused, false),
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(ThemeSpec.Space.xs))
         Text(
@@ -371,13 +387,13 @@ private fun SourceChoiceButton(
             fontSize = ThemeSpec.Type.meta,
             color = ThemeSemantics.textSecondary,
             maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 /**
- * The sign-in form as a single floating glass pane: a brand lockup, a read-only summary of the
+ * The sign-in form as a single floating pane: a brand lockup, a read-only summary of the
  * chosen source, the fields that source needs and one always-reachable action. The whole column
  * scrolls inside the pane so a four-field Xtream form stays reachable on a 540dp stage.
  */
@@ -407,21 +423,27 @@ private fun LoginFormCard(
     Column(
         modifier
             .width(FORM_WIDTH)
-            .glassPane(shape)
+            .floatingPane(shape)
             .verticalScroll(scroll)
             .padding(ThemeSpec.Space.xl),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
                 Text(
-                    if (editingName != null) stringResource(R.string.settings_edit, editingName) else stringResource(R.string.settings_add_a_provider),
+                    if (editingName !=
+                        null
+                    ) {
+                        stringResource(R.string.settings_edit, editingName)
+                    } else {
+                        stringResource(R.string.settings_add_a_provider)
+                    },
                     fontSize = ThemeSpec.Type.titleL,
                     fontFamily = ThemeSpec.Font.display,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = ThemeSpec.Type.trackHeadline,
                     color = ThemeSemantics.textEmphatic,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     stepCaption,
@@ -452,12 +474,10 @@ private fun LoginFormCard(
             LoginStage.FORM -> {
                 CredentialInputField(
                     label =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.login_name),
+                        stringResource(R.string.login_name),
                     value = name,
                     placeholder =
-                        androidx.compose.ui.res
-                            .stringResource(com.carteltv.tv.R.string.login_name_hint),
+                        stringResource(R.string.login_name_hint),
                     focusRequester = firstFocus,
                 ) { onName(it) }
                 Spacer(Modifier.height(ThemeSpec.Space.md))
@@ -465,18 +485,15 @@ private fun LoginFormCard(
                     label =
                         when (type) {
                             ProviderType.XTREAM -> {
-                                androidx.compose.ui.res
-                                    .stringResource(com.carteltv.tv.R.string.login_server_url)
+                                stringResource(R.string.login_server_url)
                             }
 
                             ProviderType.M3U -> {
-                                androidx.compose.ui.res
-                                    .stringResource(com.carteltv.tv.R.string.login_playlist_url)
+                                stringResource(R.string.login_playlist_url)
                             }
 
                             ProviderType.STALKER -> {
-                                androidx.compose.ui.res
-                                    .stringResource(com.carteltv.tv.R.string.login_portal_url)
+                                stringResource(R.string.login_portal_url)
                             }
                         },
                     value = host,
@@ -511,17 +528,20 @@ private fun LoginFormCard(
                     Spacer(Modifier.height(ThemeSpec.Space.md))
                     CredentialInputField(
                         label =
-                            androidx.compose.ui.res
-                                .stringResource(com.carteltv.tv.R.string.login_mac_address),
+                            stringResource(R.string.login_mac_address),
                         value = user,
-                        placeholder = "00:1A:79:12:34:56",
+                        placeholder = stringResource(R.string.login_mac_address),
                     ) { onUser(it) }
                 }
                 Spacer(Modifier.height(ThemeSpec.Space.lg))
 
                 // Always the filled primary action: a greyed-out CTA reads as broken on a TV remote.
                 // If something is missing, pressing it says exactly what — no hidden disabled state.
-                ActionButton(stringResource(R.string.settings_test_and_save), filled = true, modifier = Modifier.fillMaxWidth()) { onConnect() }
+                ActionButton(
+                    stringResource(R.string.settings_test_and_save),
+                    filled = true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { onConnect() }
 
                 val missing = missingField(type, host, user, pass)
                 if (missing != null) {
@@ -542,13 +562,12 @@ private fun LoginFormCard(
                 // The phone panel shares this stage and the house six-row skeleton would neither fit under the
                 // masthead nor sit clear of it, so the compact loader stays, in the PageStateViews voice.
                 Text(
-                    androidx.compose.ui.res
-                        .stringResource(com.carteltv.tv.R.string.login_signing_in),
+                    stringResource(R.string.login_signing_in),
                     fontSize = ThemeSpec.Type.body,
                     fontWeight = FontWeight.Bold,
                     color = ThemeSemantics.textEmphatic,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -559,15 +578,7 @@ private fun LoginFormCard(
 @Composable
 private fun BrandLockup() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                .background(ThemeSemantics.accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            PhosphorIcon(com.carteltv.tv.R.drawable.ph_broadcast, ThemeSemantics.textInverse, 24.dp)
-        }
+        PhosphorIcon(R.drawable.ph_broadcast, ThemeSemantics.accent, 32.dp)
         Spacer(Modifier.width(ThemeSpec.Space.md))
         Column {
             Text(
@@ -578,42 +589,46 @@ private fun BrandLockup() {
                 letterSpacing = ThemeSpec.Type.trackHeadline,
                 color = ThemeSemantics.textEmphatic,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 stringResource(R.string.settings_live_tv_films_sports),
                 fontSize = ThemeSpec.Type.label,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
+private const val PHONE_TRIES = 8
+
 /** The phone panel is sized to its QR code and caption; wider would crowd the sign-in form it sits beside. */
 private val PHONE_PANEL_WIDTH = 300.dp
 
 @Composable
-private fun PhonePanel(url: String?) {
+private fun PhonePanel(
+    url: String?,
+    failed: Boolean,
+) {
     Column(
         Modifier
             .width(PHONE_PANEL_WIDTH)
-            .glassPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
+            .floatingPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
             .padding(ThemeSpec.Space.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PhosphorIcon(com.carteltv.tv.R.drawable.ph_monitor_play, ThemeSemantics.accent, 20.dp)
+            PhosphorIcon(R.drawable.ph_monitor_play, ThemeSemantics.accent, 20.dp)
             Spacer(Modifier.width(ThemeSpec.Space.sm))
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.login_type_from_phone),
+                stringResource(R.string.login_type_from_phone),
                 fontSize = ThemeSpec.Type.title,
                 color = ThemeSemantics.textEmphatic,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(ThemeSpec.Space.sm))
@@ -625,15 +640,8 @@ private fun PhonePanel(url: String?) {
         )
         Spacer(Modifier.height(ThemeSpec.Space.lg))
         if (url != null) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                    .background(Color.White)
-                    .padding(ThemeSpec.Space.sm),
-            ) {
-                // The panel promises typing, so the scan lands on the page's Type tab.
-                QrCode(text = "$url&m=type", cellSize = 5.dp)
-            }
+            // The panel promises typing, so the scan lands on the page's Type tab.
+            QrCard(text = "$url&m=type", cellSize = 5.dp)
             Spacer(Modifier.height(ThemeSpec.Space.md))
             Text(
                 url,
@@ -642,16 +650,16 @@ private fun PhonePanel(url: String?) {
                 textAlign = TextAlign.Center,
                 // Whole, so it can be typed by hand where the code cannot be scanned.
                 maxLines = 3,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         } else {
             Text(
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.common_connecting),
+                stringResource(if (failed) R.string.companion_start_failed else R.string.common_connecting),
                 fontSize = ThemeSpec.Type.meta,
-                color = ThemeSemantics.textSecondary,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color = if (failed) ThemeSemantics.danger else ThemeSemantics.textSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

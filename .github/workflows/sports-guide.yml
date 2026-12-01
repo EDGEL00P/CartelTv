@@ -1,6 +1,10 @@
 name: Generate Sports Guide
 
 on:
+  push:
+    paths:
+      - "site/**"
+      - ".github/workflows/sports-guide.yml"
   schedule:
     - cron: "0 */6 * * *"  # Every 6 hours
   workflow_dispatch:  # Manual trigger
@@ -43,8 +47,8 @@ jobs:
       - name: Prepare Pages directory
         run: |
           mkdir -p _site
+          cp -R site/. _site/
           cp sports-guide.json _site/sports-guide.json
-          echo '{"status":"ok","file":"sports-guide.json"}' > _site/index.html
 
       - name: Upload to Pages
         uses: actions/upload-pages-artifact@v3

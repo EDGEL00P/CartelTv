@@ -14,7 +14,14 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object GameChannelResolver {
 
-    data class Match(val stream: XtreamClient.LiveStream, val score: Int, val reason: String)
+    /**
+     * A channel that may carry the game. [fit] is how surely it does; [score] adds the viewer's country and quality
+     * leanings to it and orders the list.
+     */
+    data class Match(val stream: XtreamClient.LiveStream, val fit: Int, val score: Int, val reason: String)
+
+    /** The weakest fit taken as the channel showing the game: the network plus at most two more words ("FOX 5 Atlanta"). */
+    internal const val SOLID_FIT = 70
 
     /** Networks that never exist as an IPTV channel, so matching on them would only produce noise. */
     private val STREAMING_ONLY = setOf(
@@ -100,9 +107,6 @@ object GameChannelResolver {
     )
     private val TEAM_FILLER = setOf("fc", "cf", "sc", "the", "afc", "club", "de", "la", "el")
 
-    // Compiled once: tokenizing runs for every channel in the list, so a pattern built per call is millions of objects.
-    private val NOT_ALNUM_OR_AT = Regex("[^a-z0-9@ ]")
-
     // One pass, same result as lowercasing and splitting on everything outside a-z0-9.
     private fun tokens(s: String): List<String> {
         val low = s.lowercase()
@@ -117,13 +121,9 @@ object GameChannelResolver {
         return out
     }
 
-    private fun core(s: String): List<String> =
+    /** A name's words without the country and quality tags providers decorate channel names with. */
+    internal fun core(s: String): List<String> =
         tokens(s).filterNot { it in QUALITY_WORDS || it in COUNTRY_WORDS }
-
-    /** Like [tokens] but "@" survives as a token, for reading "Celtics @ Lakers". */
-    internal fun tokensKeepingAt(s: String): List<String> =
-        s.lowercase().replace('+', ' ').replace("@", " @ ").replace(NOT_ALNUM_OR_AT, " ")
-            .split(' ').filter { it.isNotEmpty() }
 
     /** Index of the first place [needle] occurs as a run of whole tokens in [hay], or null. */
     internal fun indexOfRun(hay: List<String>, needle: List<String>): Int? {
@@ -161,6 +161,20 @@ object GameChannelResolver {
             "sd" in t || "480p" in t -> -4
             else -> 0
         }
+    }
+
+    /** What the viewer's preferred countries and, when [preferQuality], the picture quality add to a channel's fit. */
+    internal fun preferenceBonus(name: String, countries: List<String>, preferQuality: Boolean): Int =
+        countryBonus(name, countries) + if (preferQuality) qualityBonus(name) else 0
+
+    /**
+     * How well a channel fits a network, both as [core] words: 100 when the name is the network, less for every
+     * extra word around it, 0 when the network is not in the name.
+     */
+    internal fun networkFit(channel: List<String>, network: List<String>): Int = when {
+        channel == network -> 100
+        containsRun(channel, network) -> 82 - 6 * (channel.size - network.size).coerceAtMost(6)
+        else -> 0
     }
 
     private fun countryBonus(name: String, countries: List<String>): Int {
@@ -225,11 +239,7 @@ object GameChannelResolver {
             if (s.streamId == pickedStreamId) { best = 1000; reason = "your pick" }
 
             for ((netName, vc) in netTrimmed) {
-                val score = when {
-                    chCore == vc -> 100
-                    containsRun(chCore, vc) -> 82 - 6 * (chCore.size - vc.size).coerceAtMost(6)
-                    else -> 0
-                }
+                val score = networkFit(chCore, vc)
                 if (score > best) { best = score; reason = netName }
             }
 
@@ -258,14 +268,12 @@ object GameChannelResolver {
             }
 
             if (best <= 0) continue
-            var total = best + countryBonus(s.name, preferredCountries)
-            if (preferQuality) total += qualityBonus(s.name)
-            out += Match(s, total, reason)
+            out += Match(s, best, best + preferenceBonus(s.name, preferredCountries, preferQuality), reason)
         }
         return out.sortedWith(compareByDescending<Match> { it.score }.thenBy { it.stream.name.length }).take(8)
     }
 
-    /* ── remembered picks (JSON object: pickKey → streamId) ── */
+    // Remembered picks: a JSON object of pickKey → streamId.
 
     fun savedPick(raw: String, game: EspnScoreboardClient.Score): Long? = runCatching {
         Json.parseToJsonElement(raw).jsonObject[pickKey(game)]?.jsonPrimitive?.contentOrNull?.toLongOrNull()

@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 /*
  *  The routing AudioSink wrapper.
@@ -36,11 +36,13 @@
  */
 package com.carteltv.tv.engine.audio
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.carteltv.tv.data.preferences.AppPreferences
@@ -120,9 +122,9 @@ class MatRoutingAudioSink(
 
     private fun wantsMat(format: Format): Boolean =
         format.sampleMimeType == MimeTypes.AUDIO_TRUEHD &&
-            AppPreferences.matTrueHd &&
+            AppPreferences.playback.matTrueHd &&
             !tunneling &&
-            android.os.SystemClock.elapsedRealtime() >= matSuspendedUntilMs
+            SystemClock.elapsedRealtime() >= matSuspendedUntilMs
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val inputFormat = audioSinkConfig.format
@@ -145,7 +147,8 @@ class MatRoutingAudioSink(
             matSink.close()
         }
         if (!matMode && newMatMode) {
-            try { super.flush() } catch (_: Throwable) {} // bughunt:ignore kt-empty-catch
+            // Best effort: the PCM track is abandoned for the MAT sink either way.
+            try { super.flush() } catch (_: Throwable) {}
         }
         // A capability probe may have opened the track for a stream that then went elsewhere.
         if (!newMatMode && matSink.isOpen) matSink.close()
@@ -228,7 +231,7 @@ class MatRoutingAudioSink(
         drainPending()
 
         buffer.position(buffer.position() + len)
-        val rateNowMs = android.os.SystemClock.elapsedRealtime()
+        val rateNowMs = SystemClock.elapsedRealtime()
         if (rateWindowStartMs == 0L) rateWindowStartMs = rateNowMs
         rateWindowBytes += len
         val rateWinMs = rateNowMs - rateWindowStartMs
@@ -259,7 +262,7 @@ class MatRoutingAudioSink(
                 // The track died (audio server restart, HDMI sink change). One reopen, then report it: dropping the
                 // burst would leave a frozen clock and silence with nothing to show for it.
                 if (reopenAfterWriteError()) continue
-                matSuspendedUntilMs = android.os.SystemClock.elapsedRealtime() + MAT_SUSPEND_MS
+                matSuspendedUntilMs = SystemClock.elapsedRealtime() + MAT_SUSPEND_MS
                 val format = matConfig?.format ?: Format.Builder().build()
                 Log.w(TAG, "MAT write failed again after a reopen ($n); giving MAT up until +${MAT_SUSPEND_MS}ms")
                 throw AudioSink.WriteException(n, format, /* isRecoverable= */ true)
@@ -462,7 +465,7 @@ class MatRoutingAudioSink(
 
     private fun maybeLogDiag(len: Int, backlogged: Boolean) {
         dbgCallsSinceLog += 1
-        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val nowMs = SystemClock.elapsedRealtime()
         if (nowMs - dbgLastLogMs < 1000L) return
         dbgLastLogMs = nowMs
         Log.d(TAG, "mat-diag: calls=$dbgCallsSinceLog len=$len backlog=$backlogged" +

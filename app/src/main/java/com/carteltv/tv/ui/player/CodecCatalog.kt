@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -70,6 +70,12 @@ internal fun videoCodecOf(codecs: String?, sampleMimeType: String? = null): Vide
 internal fun audioCodecOf(codecs: String?, sampleMimeType: String? = null): AudioCodec? =
     codecStrings(codecs).firstNotNullOfOrNull(::audioTag) ?: mimeFamily(sampleMimeType, AUDIO_MIMES)
 
+/** Dolby Vision, by its sample MIME type or a DV codec string: HLS and dual-layer tracks keep the base layer's MIME type. */
+internal fun isDolbyVision(codecs: String?, sampleMimeType: String? = null): Boolean =
+    sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || codecStrings(codecs).any { it.substringBefore('.') in DOLBY_VISION_TAGS }
+
+private val DOLBY_VISION_TAGS = setOf("dvhe", "dvh1", "dvav", "dva1", "dav1")
+
 private fun codecStrings(codecs: String?): List<String> =
     codecs?.lowercase(Locale.ROOT)?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
 
@@ -113,7 +119,7 @@ private val AUDIO_TAGS = mapOf(
     "ec-3" to AudioCodec.EAC3, "dec3" to AudioCodec.EAC3, "eac3" to AudioCodec.EAC3, "ec3" to AudioCodec.EAC3,
     "ac-3" to AudioCodec.AC3, "dac3" to AudioCodec.AC3, "ac3" to AudioCodec.AC3,
     "ac-4" to AudioCodec.AC4, "dac4" to AudioCodec.AC4, "ac4" to AudioCodec.AC4,
-    "truehd" to AudioCodec.TRUEHD, "true-hd" to AudioCodec.TRUEHD,
+    "truehd" to AudioCodec.TRUEHD, "true-hd" to AudioCodec.TRUEHD, "mlpa" to AudioCodec.TRUEHD,
     "dtsx" to AudioCodec.DTS_X, "dtse" to AudioCodec.DTS_EXPRESS,
     "dtsh" to AudioCodec.DTS_HD, "dtsl" to AudioCodec.DTS_HD, "dts-hd" to AudioCodec.DTS_HD,
     "dtsc" to AudioCodec.DTS, "dts" to AudioCodec.DTS,
@@ -129,9 +135,11 @@ private val AUDIO_TAGS = mapOf(
 /**
  * mp4a object types outside the AAC family (40, 66-68), resolved the way Media3 resolves them: 69 and 6B are
  * MPEG-2/MPEG-1 audio (MP3), the rest are the Dolby, DTS, Opus and Vorbis types registered under mp4a.
+ * 40.32-40.34 are the MPEG-4 audio object types for MPEG Layer 1-3: an HLS playlist writes MP3 as mp4a.40.34.
  */
 private val MP4A_NON_AAC = mapOf(
     "69" to AudioCodec.MP3, "6b" to AudioCodec.MP3,
+    "40.32" to AudioCodec.MP1, "40.33" to AudioCodec.MP2, "40.34" to AudioCodec.MP3,
     "a5" to AudioCodec.AC3, "a6" to AudioCodec.EAC3,
     "a9" to AudioCodec.DTS, "ac" to AudioCodec.DTS, "aa" to AudioCodec.DTS_HD, "ab" to AudioCodec.DTS_HD,
     "ad" to AudioCodec.OPUS, "ae" to AudioCodec.AC4, "dd" to AudioCodec.VORBIS,

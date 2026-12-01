@@ -1,5 +1,5 @@
-@file:androidx.media3.common.util.UnstableApi
-@file:androidx.media3.common.util.ExperimentalApi
+@file:UnstableApi
+@file:ExperimentalApi
 
 package com.carteltv.tv.engine.captions
 
@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.common.util.UnstableApi

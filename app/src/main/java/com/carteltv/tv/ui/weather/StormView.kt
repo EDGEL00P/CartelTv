@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
+import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.weather.Forecast
 import com.carteltv.tv.data.weather.Lightning
 import com.carteltv.tv.data.weather.OfficialAlert
@@ -40,7 +43,7 @@ import com.carteltv.tv.data.weather.Place
 import com.carteltv.tv.data.weather.StormReport
 import com.carteltv.tv.data.weather.StormTracker
 import com.carteltv.tv.data.weather.WeatherUnits
-import com.carteltv.tv.ui.catalog.ActionButton
+import com.carteltv.tv.ui.components.ActionButton
 import com.carteltv.tv.ui.components.ClockFormat
 import com.carteltv.tv.ui.components.restoreRowFocus
 import com.carteltv.tv.ui.theme.ThemeSemantics
@@ -69,7 +72,7 @@ private fun liftedWord(li: Double): String =
 @Composable
 private fun untilText(ms: Long?): String? =
     ms?.let {
-        stringResource(R.string.weather_until, ClockFormat.dayTime(it, com.carteltv.tv.data.preferences.AppPreferences.clock24))
+        stringResource(R.string.weather_until, ClockFormat.dayTime(it, AppPreferences.general.clock24))
     }
 
 /** The storm tracker, as sections of the screen-owned tile grid so the whole weather screen scrolls as one. */
@@ -82,6 +85,7 @@ fun LazyGridScope.stormItems(
     alerts: List<OfficialAlert>?,
     alertsCovered: Boolean,
     feedOn: Boolean,
+    cells: RadarCells?,
     onEnableFeed: () -> Unit,
     alertsFailed: Boolean = false,
 ) {
@@ -98,7 +102,7 @@ fun LazyGridScope.stormItems(
                     .weight(1.35f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(ThemeSpec.Card.cornerLg))
-                    .border(1.dp, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.cornerLg)),
+                    .border(ThemeSpec.Focus.idleWidth, ThemeSemantics.hairline, RoundedCornerShape(ThemeSpec.Card.cornerLg)),
             ) {
                 RadarMap(
                     radar,
@@ -179,6 +183,38 @@ fun LazyGridScope.stormItems(
             )
         }
     }
+    item(key = "cells", contentType = "tile") {
+        WeatherTile(
+            stringResource(R.string.storm_cells),
+            cells?.count?.toString() ?: stringResource(R.string.weather_unknown_dash),
+            sub =
+                when {
+                    cells == null -> {
+                        stringResource(R.string.storm_not_enough_data)
+                    }
+
+                    cells.count == 0 -> {
+                        stringResource(R.string.storm_cells_none)
+                    }
+
+                    cells.speedKmh != null && cells.bearing != null -> {
+                        stringResource(
+                            R.string.storm_cells_moving,
+                            WeatherUnits.wind(cells.speedKmh),
+                            WeatherUnits.compass(cells.bearing),
+                        )
+                    }
+
+                    else -> {
+                        stringResource(R.string.storm_not_approaching)
+                    }
+                },
+            visual =
+                cells?.takeIf { it.count > 0 && it.bearing != null }?.let {
+                    { CompassArrow(it.bearing!!.toFloat(), ThemeSemantics.accentBright) }
+                },
+        )
+    }
     item(key = "potential", contentType = "tile") {
         WeatherTile(
             stringResource(R.string.storm_potential_24h),
@@ -213,7 +249,7 @@ fun LazyGridScope.stormItems(
         LazyRow(
             Modifier.restoreRowFocus(),
             contentPadding =
-                androidx.compose.foundation.layout.PaddingValues(
+                PaddingValues(
                     start = ThemeSpec.Safe.horizontal,
                     end = ThemeSpec.Safe.horizontal,
                 ),
@@ -371,7 +407,7 @@ fun LazyGridScope.stormItems(
                                 fontSize = ThemeSpec.Type.label,
                                 color = ThemeSemantics.textTertiary,
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -388,7 +424,7 @@ fun LazyGridScope.stormItems(
             color = ThemeSemantics.textTertiary,
             modifier = Modifier.padding(vertical = ThemeSpec.Space.md),
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -413,7 +449,7 @@ private fun ThreatCard(
     link: Lightning.Link,
 ) {
     val c = report.threat.color()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     Column(Modifier.fillMaxSize().padding(ThemeSpec.Space.md), verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -423,9 +459,8 @@ private fun ThreatCard(
                     stringResource(R.string.storm_lightning_threat),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
-                    letterSpacing = ThemeSpec.Type.trackCaps,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(ThemeSpec.Space.sm))
@@ -503,7 +538,7 @@ private fun ThreatCard(
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -521,9 +556,8 @@ private fun FeedOffCard(onEnable: () -> Unit) {
                     stringResource(R.string.storm_live_lightning),
                     fontSize = ThemeSpec.Type.label,
                     color = ThemeSemantics.textTertiary,
-                    letterSpacing = ThemeSpec.Type.trackCaps,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(ThemeSpec.Space.sm))
@@ -535,7 +569,7 @@ private fun FeedOffCard(onEnable: () -> Unit) {
                 fontStyle = FontStyle.Italic,
                 color = ThemeSemantics.textSecondary,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(ThemeSpec.Space.sm))
             Text(

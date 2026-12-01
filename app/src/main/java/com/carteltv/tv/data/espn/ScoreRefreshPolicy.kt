@@ -18,12 +18,19 @@ object ScoreRefreshPolicy {
     private const val TODAY_WINDOW_MS = 2 * 60 * 60_000L
     private const val JUST_STARTED_MS = 10 * 60_000L
 
-    fun nextDelayMs(games: List<EspnScoreboardClient.Score>, nowMs: Long): Long {
-        if (games.any { it.state == "in" }) return LIVE_MS
+    fun nextDelayMs(
+        games: List<EspnScoreboardClient.Score>,
+        nowMs: Long,
+    ): Long {
+        // A game stopped for weather or a suspension is not going to move on the next poll; only one actually
+        // being played is worth asking about every 15 seconds for the rest of the afternoon.
+        if (games.any { it.state == "in" && !ScoreboardModel.suspended(it) }) return LIVE_MS
         val upcoming = games.filter { it.state == "pre" && it.startMs > 0 }.map { it.startMs - nowMs }
         // A game "pre" shortly after its scheduled start is about to flip to live: keep checking quickly.
         if (upcoming.any { it in -JUST_STARTED_MS..SOON_WINDOW_MS }) return KICKOFF_SOON_MS
         if (upcoming.any { it in 0..TODAY_WINDOW_MS }) return TODAY_MS
+        // A suspended game can restart without warning, so the board is not quiet either.
+        if (games.any { it.state == "in" }) return TODAY_MS
         return QUIET_MS
     }
 }

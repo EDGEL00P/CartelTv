@@ -56,7 +56,7 @@ class CartelRenderersFactory(
     }
 
     override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory =
-        LowLatencyAdapterFactory(super.getCodecAdapterFactory(), AppPreferences.lowLatencyLive, live)
+        LowLatencyAdapterFactory(super.getCodecAdapterFactory(), AppPreferences.player.lowLatencyLive, live)
 
     @Suppress("DEPRECATION")
     override fun buildAudioRenderers(
@@ -69,17 +69,17 @@ class CartelRenderersFactory(
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>,
     ) {
-        val matTrueHd = AppPreferences.matTrueHd
+        val matTrueHd = AppPreferences.playback.matTrueHd
         val audioSink = SyncOffsetAudioSink(if (matTrueHd) MatRoutingAudioSink(baseSink) else baseSink, sync::audioUs)
 
         // Dialogue Boost and night mode need decoded PCM, so with either on FFmpeg gets its own sink carrying the
         // processor chain and yields to nothing: every format it can decode has to reach the processors. Both off
         // keeps the shared sink. Night mode comes last, so it evens out what the boost lifted.
-        val boost = AppPreferences.dialogueBoost
+        val boost = AppPreferences.playback.dialogueBoost
         val processors =
             buildList<AudioProcessor> {
                 if (boost in 1..3) add(DialogueBoostProcessor(boost))
-                if (AppPreferences.nightMode) add(NightModeProcessor())
+                if (AppPreferences.playback.nightMode) add(NightModeProcessor())
             }
         if (processors.isNotEmpty()) {
             // The sink FfmpegAudioRenderer would build for itself from the processors, built here so it can be wrapped.

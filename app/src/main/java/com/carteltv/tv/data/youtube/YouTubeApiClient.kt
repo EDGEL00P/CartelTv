@@ -1,5 +1,6 @@
 package com.carteltv.tv.data.youtube
 
+import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +13,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -28,8 +28,9 @@ import java.util.Optional
 import java.util.concurrent.TimeUnit
 
 /**
- * YouTubeApiClient — clean-room YouTube data & stream engine for CartelTV,
- * and modern YouTube clients (see docs/architecture.md).
+ * YouTubeApiClient — clean-room InnerTube transport and stream engine for CartelTV (see docs/architecture.md): the
+ * client identities, visitor data and requests that [YouTubeCatalog] and [YouTubeAccount] are built on, and stream
+ * resolution.
  *
  * Extraction ladder:
  *   1. VISIONOS 1.04 (youtubei.googleapis.com) — direct 4K60 adaptive + HLS, no PoToken, no n-sig
@@ -47,7 +48,7 @@ object YouTubeApiClient {
     private const val PIPEPIPE_UA = "PipePipe/4.9.0"
     private const val DEARROW_THUMB_BASE = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail"
 
-    /** AppPreferences.youTubeCodec index → mime substring; 0 = automatic (no override). */
+    /** AppPreferences.youtubeMods.youTubeCodec index → mime substring; 0 = automatic (no override). */
     val CODEC_TAGS = listOf<String?>(null, "avc1", "vp9", "av01")
     val CODEC_LABELS = listOf("Automatic", "H.264", "VP9", "AV1")
 
@@ -56,7 +57,7 @@ object YouTubeApiClient {
     private val CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     private val rng = SecureRandom()
 
-    private data class Identity(
+    internal data class Identity(
         val idKey: String,
         val name: String,
         val clientId: String,
@@ -124,7 +125,7 @@ object YouTubeApiClient {
             loginSupported = false,
         )
 
-    private val CLIENT_ANDROID_VR =
+    internal val CLIENT_ANDROID_VR =
         Identity(
             idKey = "ANDROID_VR",
             name = "ANDROID_VR",
@@ -140,7 +141,7 @@ object YouTubeApiClient {
             loginSupported = false,
         )
 
-    private val CLIENT_ANDROID =
+    internal val CLIENT_ANDROID =
         Identity(
             idKey = "ANDROID",
             name = "ANDROID",
@@ -169,7 +170,7 @@ object YouTubeApiClient {
             loginSupported = false,
         )
 
-    private val CLIENT_WEB =
+    internal val CLIENT_WEB =
         Identity(
             idKey = "WEB",
             name = "WEB",
@@ -215,8 +216,8 @@ object YouTubeApiClient {
 
     fun reportStreamDenied(url: String?): StreamDenialKind = clientGate.reportDenied(url)
 
-    private val json get() = HttpSupport.json
-    private val client by lazy {
+    internal val json get() = HttpSupport.json
+    internal val client by lazy {
         OkHttpClient
             .Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -228,25 +229,77 @@ object YouTubeApiClient {
     }
     private val postMedia = "application/json".toMediaType()
 
-    data class YouTubeVideo(
-        val videoId: String,
-        val title: String,
-        val channel: String?,
-        val duration: String?,
-        val thumb: String?,
-        val channelId: String? = null,
-        val publishedMs: Long = 0L,
-        /** YouTube's own upload age text ("2 days ago") when the renderer ships one. */
-        val publishedText: String? = null,
-        /** YouTube's own view count text ("1.2M views") when the renderer ships one. */
-        val viewsText: String? = null,
-        /** Channel thumbnail from the renderer, so a clip's byline carries the channel's face. */
-        val channelAvatar: String? = null,
-        /** Verified channel badge, shown inline with the channel name like YouTube's clips. */
-        val verified: Boolean = false,
-        /** A live stream: the thumbnail wears a LIVE badge instead of a duration. */
-        val isLive: Boolean = false,
-    )
+    /** Why a video will not play, read from the answer every client gives it. */
+    enum class YouTubeBlock {
+        /** YouTube asked to confirm this is not a bot: a fresh visitor id can clear it. */
+        BOT_WALL,
+        SIGN_IN,
+        AGE_RESTRICTED,
+        GEO_BLOCKED,
+        PRIVATE,
+        REMOVED,
+        MEMBERS_ONLY,
+        /** An upcoming or just-ended premiere, or a live stream that is not on air. */
+        PREMIERE,
+        NOT_AVAILABLE,
+    }
+
+    /** A resolve either plays or says why it cannot. */
+    sealed interface YouTubeResolution {
+        data class Playable(val streams: YouTubeStreams) : YouTubeResolution
+
+        data class Blocked(val reason: YouTubeBlock) : YouTubeResolution
+    }
+
+    /** What the ladder has learned while it walks: a permanent block ends it, a bot wall is retried once. */
+    private class Refusal {
+        var block: YouTubeBlock? = null
+        var botWall = false
+    }
+
+    /**
+     * Reads `playabilityStatus` into a reason. An age gate and a bot wall both answer LOGIN_REQUIRED, so the
+     * reason is what separates them: only the bot wall is worth minting another visitor id for.
+     */
+    private fun blockOf(
+        status: String?,
+        reason: String?,
+    ): YouTubeBlock {
+        val r = reason.orEmpty().lowercase()
+        return when {
+            status == "LIVE_STREAM_OFFLINE" || "premiere" in r -> YouTubeBlock.PREMIERE
+            "age-restricted" in r || "age restricted" in r || "your age" in r -> YouTubeBlock.AGE_RESTRICTED
+            "country" in r -> YouTubeBlock.GEO_BLOCKED
+            "private" in r -> YouTubeBlock.PRIVATE
+            "removed" in r || "deleted" in r -> YouTubeBlock.REMOVED
+            "members" in r -> YouTubeBlock.MEMBERS_ONLY
+            status == "LOGIN_REQUIRED" && ("bot" in r || "unusual traffic" in r) -> YouTubeBlock.BOT_WALL
+            status == "LOGIN_REQUIRED" -> YouTubeBlock.SIGN_IN
+            else -> YouTubeBlock.NOT_AVAILABLE
+        }
+    }
+
+    /** Reasons no other client can change: the video itself is gone, gated or not on air. */
+    private fun endsLadder(reason: YouTubeBlock): Boolean =
+        reason == YouTubeBlock.PRIVATE ||
+            reason == YouTubeBlock.REMOVED ||
+            reason == YouTubeBlock.AGE_RESTRICTED ||
+            reason == YouTubeBlock.GEO_BLOCKED ||
+            reason == YouTubeBlock.MEMBERS_ONLY ||
+            reason == YouTubeBlock.PREMIERE
+
+    private fun refuse(
+        status: String?,
+        reason: String?,
+        refusal: Refusal,
+    ) {
+        val block = blockOf(status, reason)
+        if (block == YouTubeBlock.BOT_WALL) {
+            refusal.botWall = true
+            return
+        }
+        if (endsLadder(block) && refusal.block == null) refusal.block = block
+    }
 
     data class YouTubeStreams(
         val title: String,
@@ -388,12 +441,12 @@ object YouTubeApiClient {
         return untagged.ifEmpty { eligible }
     }
 
-    private fun generateCpn(): String =
+    internal fun generateCpn(): String =
         buildString(16) {
             repeat(16) { append(CPN_ALPHABET[rng.nextInt(CPN_ALPHABET.length)]) }
         }
 
-    private suspend fun ensureVisitorData(forceFresh: Boolean = false): String? =
+    internal suspend fun ensureVisitorData(forceFresh: Boolean = false): String? =
         withContext(Dispatchers.IO) {
             if (!forceFresh) {
                 visitorData?.takeIf { it.isNotBlank() }?.let { return@withContext it }
@@ -411,8 +464,15 @@ object YouTubeApiClient {
             }
         }
 
+    /** The visitor data held now, without waiting; when there is none, one is minted in the background for later requests. */
+    internal fun currentVisitorData(): String? {
+        val held = visitorData?.takeIf { it.isNotBlank() }
+        if (held == null) bgScope.launch { ensureVisitorData() }
+        return held
+    }
+
     private fun mintVisitorData(): String? =
-        runCatching {
+        suspendRunCatching {
             val body =
                 "{\"context\":{\"client\":{\"clientName\":\"${CLIENT_WEB.name}\"," +
                     "\"clientVersion\":\"${CLIENT_WEB.version}\",\"hl\":\"en\",\"gl\":\"US\"}}}"
@@ -428,8 +488,8 @@ object YouTubeApiClient {
                     .header("Referer", "https://www.youtube.com/")
                     .build()
             client.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) return@runCatching null
-                val root = json.parseToJsonElement(r.body?.string() ?: return@runCatching null).jsonObject
+                if (!r.isSuccessful) return@suspendRunCatching null
+                val root = json.parseToJsonElement(r.body?.string() ?: return@suspendRunCatching null).jsonObject
                 root
                     .obj("responseContext")
                     ?.str("visitorData")
@@ -458,7 +518,7 @@ object YouTubeApiClient {
             "\"contentCheckOk\":true,\"racyCheckOk\":true,\"prettyPrint\":false,$extraMember}"
     }
 
-    private suspend fun post(
+    internal suspend fun post(
         route: String,
         extraBody: String,
         id: Identity,
@@ -467,7 +527,7 @@ object YouTubeApiClient {
         extraQuery: String = "",
     ): JsonObject? =
         withContext(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 val body = buildClientBody(id, vd, extraBody)
                 val tok = if (attachAuth && id.loginSupported) YouTubeSession.accessOrRefresh() else null
                 val url = "${id.apiBase}$route?prettyPrint=false$extraQuery"
@@ -495,10 +555,10 @@ object YouTubeApiClient {
                         YouTubeSession.invalidateAccessToken()
                     }
                     if (!r.isSuccessful) {
-                        android.util.Log.e(TAG, "POST $route/${id.name} HTTP ${r.code}: ${txt?.take(300)}")
-                        return@runCatching null
+                        android.util.Log.e(TAG, "POST $route/${id.name} HTTP ${r.code} len=${txt?.length}")
+                        return@suspendRunCatching null
                     }
-                    val rootObj = json.parseToJsonElement(txt ?: return@runCatching null).jsonObject
+                    val rootObj = json.parseToJsonElement(txt ?: return@suspendRunCatching null).jsonObject
                     rootObj.obj("playabilityStatus")?.str("status")?.takeIf { it != "OK" }?.let { st ->
                         val reason = rootObj.obj("playabilityStatus")?.str("reason")
                         android.util.Log.w(TAG, "PLAYER $route/${id.name} status=$st reason=$reason")
@@ -510,411 +570,29 @@ object YouTubeApiClient {
             }.getOrNull()
         }
 
-    data class YouTubeShelf(
-        val title: String,
-        val videos: List<YouTubeVideo>,
-    )
-
-    // ── home feed — ANDROID_VR primary + WEB fallback ──
-
-    suspend fun homeFeed(): List<YouTubeShelf> =
-        withContext(Dispatchers.IO) {
-            // Don't block on visitorData minting — browse works without it and we can
-            // attach it on the next request. This saves ~300-800ms on cold start.
-            val vd = visitorData
-            val vrRoot = post("browse", "\"browseId\":\"FEwhat_to_watch\"", CLIENT_ANDROID_VR, attachAuth = false, vd = vd)
-            val vrShelves = vrRoot?.let(::parseBrowseShelves).orEmpty()
-            if (vrShelves.isNotEmpty()) {
-                android.util.Log.d(TAG, "homeFeed(VR) shelves=${vrShelves.size} videos=${vrShelves.sumOf { it.videos.size }}")
-                if (vd == null) this@YouTubeApiClient.bgScope.launch { ensureVisitorData() }
-                return@withContext vrShelves
-            }
-            val webRoot = post("browse", "\"browseId\":\"FEwhat_to_watch\"", CLIENT_WEB, attachAuth = false, vd = vd)
-            val webShelves = webRoot?.let(::parseBrowseShelves).orEmpty()
-            android.util.Log.d(TAG, "homeFeed(WEB) shelves=${webShelves.size} videos=${webShelves.sumOf { it.videos.size }}")
-            if (vd == null) this@YouTubeApiClient.bgScope.launch { ensureVisitorData() }
-            webShelves
-        }
-
-    /**
-     * The account's real subscription feed (FEsubscriptions), newest first as YouTube orders it.
-     * Returns null when signed out or when the account request fails, so callers can fall back
-     * to the local per-channel RSS merge. The ANDROID client is the only one here that accepts
-     * a plain Bearer token for browse.
-     */
-    suspend fun subscriptionsFeed(): List<YouTubeVideo>? =
-        withContext(Dispatchers.IO) {
-            if (!YouTubeSession.signedIn()) return@withContext null
-            val vd = visitorData
-            val root =
-                post("browse", "\"browseId\":\"FEsubscriptions\"", CLIENT_ANDROID, attachAuth = true, vd = vd)
-                    ?: return@withContext null
-            val videos = parseBrowseShelves(root).flatMap { it.videos }.distinctBy { it.videoId }
-            android.util.Log.d(TAG, "subscriptionsFeed videos=${videos.size}")
-            videos.takeIf { it.isNotEmpty() }
-        }
-
-    /** The account's liked videos (playlist LL); null when signed out or the request fails. */
-    suspend fun likedVideos(): List<YouTubeVideo>? = accountPlaylist("VLLL")
-
-    /** The account's Watch Later playlist (WL); null when signed out or the request fails. */
-    suspend fun watchLater(): List<YouTubeVideo>? = accountPlaylist("VLWL")
-
-    private suspend fun accountPlaylist(browseId: String): List<YouTubeVideo>? =
-        withContext(Dispatchers.IO) {
-            if (!YouTubeSession.signedIn()) return@withContext null
-            val root =
-                post("browse", "\"browseId\":\"$browseId\"", CLIENT_ANDROID, attachAuth = true, vd = visitorData)
-                    ?: return@withContext null
-            parseBrowseShelves(root).flatMap { it.videos }.distinctBy { it.videoId }.takeIf { it.isNotEmpty() }
-        }
-
-    internal fun parseBrowseShelves(root: JsonObject): List<YouTubeShelf> {
-        val out = ArrayList<YouTubeShelf>(8)
-        val tabs =
-            root.obj("contents")?.obj("singleColumnBrowseResultsRenderer")?.arr("tabs")
-                ?: root.obj("contents")?.obj("twoColumnBrowseResultsRenderer")?.arr("tabs")
-                ?: emptyList()
-
-        for (tab in tabs) {
-            val tabContent = tab.obj("tabRenderer")?.obj("content") ?: continue
-
-            // Shape A: sectionListRenderer -> shelfRenderer / itemSectionRenderer
-            val secs = tabContent.obj("sectionListRenderer")?.arr("contents").orEmpty()
-            for (sec in secs) {
-                val shelf = sec.obj("shelfRenderer")
-                if (shelf != null) {
-                    val title = extractText(shelf.obj("title")) ?: continue
-                    val videos = collectVideosFromContainer(shelf.obj("content"))
-                    if (videos.isNotEmpty()) out += YouTubeShelf(title, videos.distinctBy { it.videoId })
-                    continue
-                }
-                val isr = sec.obj("itemSectionRenderer")
-                if (isr != null) {
-                    val videos = collectVideosFromArray(isr.arr("contents").orEmpty())
-                    if (videos.isNotEmpty()) out += YouTubeShelf("Recommended", videos.distinctBy { it.videoId })
-                }
-            }
-
-            // Shape B: WEB richGridRenderer -> richItemRenderer -> videoRenderer / lockupViewModel
-            val richItems = tabContent.obj("richGridRenderer")?.arr("contents").orEmpty()
-            if (richItems.isNotEmpty()) {
-                val gridVideos = ArrayList<YouTubeVideo>(24)
-                for (entry in richItems) {
-                    val richItem = entry.obj("richItemRenderer")?.obj("content")
-                    if (richItem != null) {
-                        parseAnyVideoRenderer(richItem)?.let { gridVideos += it }
-                        continue
-                    }
-                    val richSec = entry.obj("richSectionRenderer")?.obj("content")?.obj("richShelfRenderer")
-                    if (richSec != null) {
-                        val title = extractText(richSec.obj("title")) ?: "Featured"
-                        val secVideos =
-                            richSec.arr("contents").orEmpty().mapNotNull { c ->
-                                c.obj("richItemRenderer")?.obj("content")?.let(::parseAnyVideoRenderer)
-                            }
-                        if (secVideos.isNotEmpty()) out += YouTubeShelf(title, secVideos.distinctBy { it.videoId })
-                    }
-                }
-                if (gridVideos.isNotEmpty()) {
-                    out.add(0, YouTubeShelf("Recommended", gridVideos.distinctBy { it.videoId }))
-                }
-            }
-        }
-        return out
-    }
-
-    private fun collectVideosFromContainer(content: JsonObject?): List<YouTubeVideo> {
-        content ?: return emptyList()
-        val list =
-            content.obj("verticalListRenderer")?.arr("items")
-                ?: content.obj("horizontalListRenderer")?.arr("items")
-                ?: content.obj("gridRenderer")?.arr("items")
-                ?: content.obj("expandedShelfContentsRenderer")?.arr("items")
-                ?: emptyList()
-        return collectVideosFromArray(list)
-    }
-
-    private fun collectVideosFromArray(items: List<JsonElement>): List<YouTubeVideo> {
-        val out = ArrayList<YouTubeVideo>(items.size)
-        for (item in items) {
-            val obj = item.obj() ?: continue
-            parseAnyVideoRenderer(obj)?.let { out += it }
-        }
-        return out
-    }
-
-    private val AD_RENDERERS =
-        setOf(
-            "adSlotRenderer",
-            "promotedSparklesWebRenderer",
-            "promotedSparklesTextSearchRenderer",
-            "promotedVideoRenderer",
-            "compactPromotedVideoRenderer",
-            "searchPyvRenderer",
-            "displayAdRenderer",
-            "inFeedAdLayoutRenderer",
-            "videoMastheadAdV3Renderer",
-            "statementBannerRenderer",
-            "bannerPromoRenderer",
-        )
-
-    internal fun isAdContainer(container: JsonObject): Boolean = container.keys.any { it in AD_RENDERERS }
-
-    internal fun parseAnyVideoRenderer(container: JsonObject): YouTubeVideo? {
-        if (isAdContainer(container)) return null
-        container.obj("compactVideoRenderer")?.let { return parseVideoObject(it) }
-        container.obj("videoRenderer")?.let { return parseVideoObject(it) }
-        container.obj("gridVideoRenderer")?.let { return parseVideoObject(it) }
-        container.obj("lockupViewModel")?.let { return parseLockupViewModel(it) }
-        if (container.str("videoId") != null) return parseVideoObject(container)
-        return null
-    }
-
-    /** The channel face YouTube ships beside a clip's byline, when the renderer carries one. */
-    private fun channelAvatar(v: JsonObject): String? =
-        v
-            .obj("channelThumbnailSupportedRenderers")
-            ?.obj("channelThumbnailWithLinkRenderer")
-            ?.obj("thumbnail")
-            ?.arr("thumbnails")
-            .orEmpty()
-            .mapNotNull { it.obj()?.str("url")?.takeIf { url -> url.isNotBlank() } }
-            .lastOrNull()
-
-    /** Verified/NEW/LIVE are metadataBadgeRenderer chips; read their label through every shape YouTube uses. */
-    private fun badgeLabels(v: JsonObject): List<String> =
-        (v.arr("ownerBadges").orEmpty() + v.arr("badges").orEmpty()).mapNotNull { node ->
-            val r = node.obj()?.obj("metadataBadgeRenderer") ?: return@mapNotNull null
-            extractText(r.obj("label"))
-                ?: r.str("tooltip")
-                ?: r.obj("accessibility")?.obj("accessibilityData")?.str("label")
-        }
-
-    private fun parseVideoObject(v: JsonObject): YouTubeVideo? {
-        val id = v.str("videoId") ?: return null
-        val title = extractText(v.obj("title")) ?: return null
-        val channel =
-            extractText(v.obj("longBylineText"))
-                ?: extractText(v.obj("shortBylineText"))
-                ?: extractText(v.obj("ownerText"))
-        val duration =
-            extractText(v.obj("lengthText"))
-                ?: v.arr("thumbnailOverlays").orEmpty().firstNotNullOfOrNull { ov ->
-                    extractText(ov.obj("thumbnailOverlayTimeStatusRenderer")?.obj("text"))
-                }
-        val thumb =
-            v
-                .obj("thumbnail")
-                ?.arr("thumbnails")
-                .orEmpty()
-                .lastOrNull()
-                ?.obj()
-                ?.str("url")
-                ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        val publishedText = extractText(v.obj("publishedTimeText"))
-        val viewsText = extractText(v.obj("viewCountText")) ?: extractText(v.obj("shortViewCountText"))
-        val badges = badgeLabels(v)
-        val live =
-            duration?.equals("LIVE", true) == true ||
-                viewsText?.contains("watching", true) == true ||
-                badges.any { it.equals("LIVE", true) }
-        return YouTubeVideo(
-            id,
-            title,
-            channel,
-            duration,
-            thumb,
-            channelId = findChannelId(v),
-            publishedText = publishedText?.takeIf { it.isNotBlank() },
-            viewsText = viewsText?.takeIf { it.isNotBlank() },
-            channelAvatar = channelAvatar(v),
-            verified = badges.any { it.contains("verified", true) },
-            isLive = live,
-        )
-    }
-
-    /** Parses YouTube's newer `lockupViewModel` cards. */
-    internal fun parseLockupViewModel(lockup: JsonObject): YouTubeVideo? {
-        val type = lockup.str("contentType")
-        if (type != null && type != "LOCKUP_CONTENT_TYPE_VIDEO") return null
-        val id = lockup.str("contentId")?.takeIf { it.length == 11 } ?: return null
-        val meta = lockup.obj("metadata")?.obj("lockupMetadataViewModel")
-        val title = meta?.obj("title")?.str("content") ?: return null
-        val rows =
-            meta
-                .obj("metadata")
-                ?.obj("contentMetadataViewModel")
-                ?.arr("metadataRows")
-                .orEmpty()
-        val parts =
-            rows.flatMap { row ->
-                row
-                    .obj()
-                    ?.arr("metadataParts")
-                    .orEmpty()
-                    .mapNotNull { part -> part.obj()?.obj("text")?.str("content") }
-            }
-        val channel = parts.firstOrNull()
-        val afterChannel = parts.drop(1)
-        val viewsText = afterChannel.firstOrNull { it.contains("view", ignoreCase = true) }
-        val publishedText =
-            afterChannel.firstOrNull {
-                it != viewsText && (it.contains("ago", ignoreCase = true) || it.contains("streamed", ignoreCase = true))
-            }
-        val thumbVm = lockup.obj("contentImage")?.obj("thumbnailViewModel")
-        val thumb =
-            thumbVm
-                ?.obj("image")
-                ?.arr("sources")
-                .orEmpty()
-                .lastOrNull()
-                ?.obj()
-                ?.str("url")
-                ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        val duration =
-            thumbVm?.arr("overlays").orEmpty().firstNotNullOfOrNull { ov ->
-                ov
-                    .obj("thumbnailOverlayBadgeViewModel")
-                    ?.arr("thumbnailBadges")
-                    .orEmpty()
-                    .firstOrNull()
-                    ?.obj()
-                    ?.obj("thumbnailBadgeViewModel")
-                    ?.str("text")
-            }
-        val avatar =
-            meta
-                .obj("image")
-                ?.arr("sources")
-                .orEmpty()
-                .mapNotNull { it.obj()?.str("url")?.takeIf { url -> url.isNotBlank() } }
-                .lastOrNull()
-        val live =
-            duration?.equals("LIVE", true) == true ||
-                viewsText?.contains("watching", true) == true ||
-                parts.any { it.equals("LIVE", true) }
-        return YouTubeVideo(
-            id,
-            title,
-            channel,
-            duration,
-            thumb,
-            channelId = findChannelId(lockup),
-            publishedText = publishedText?.takeIf { it.isNotBlank() },
-            viewsText = viewsText?.takeIf { it.isNotBlank() },
-            channelAvatar = avatar,
-            isLive = live,
-        )
-    }
-
-    private fun extractText(obj: JsonObject?): String? {
-        obj ?: return null
-        obj.str("simpleText")?.takeIf { it.isNotBlank() }?.let { return it }
-        val runs = obj.arr("runs").orEmpty()
-        if (runs.isEmpty()) return null
-        return runs.mapNotNull { it.obj()?.str("text") }.joinToString("").takeIf { it.isNotBlank() }
-    }
-
-    /** First `browseId` that names a channel (starts with UC) anywhere inside a renderer. */
-    internal fun findChannelId(node: JsonElement?): String? {
-        when (node) {
-            is JsonObject -> {
-                node.str("browseId")?.takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
-                for (child in node.values) findChannelId(child)?.let { return it }
-            }
-
-            is kotlinx.serialization.json.JsonArray -> {
-                for (child in node) findChannelId(child)?.let { return it }
-            }
-
-            else -> {
-                Unit
-            }
-        }
-        return null
-    }
-
-    data class YouTubeChannel(
-        val id: String,
-        val name: String,
-        val avatar: String?,
-        val videos: List<YouTubeVideo>,
-    )
-
-    /** A channel's name, avatar and latest uploads (the Videos tab). */
-    suspend fun channel(channelId: String): YouTubeChannel? =
-        withContext(Dispatchers.IO) {
-            val extra = "\"browseId\":${JsonPrimitive(channelId)},\"params\":\"EgZ2aWRlb3PyBgQKAjoA\""
-            val vd = visitorData
-            val root =
-                post("browse", extra, CLIENT_WEB, attachAuth = false, vd = vd)
-                    ?: post("browse", extra, CLIENT_ANDROID_VR, attachAuth = false, vd = vd)
-                    ?: return@withContext null
-            val meta = root.obj("metadata")?.obj("channelMetadataRenderer")
-            val name =
-                meta?.str("title")
-                    ?: extractText(root.obj("header")?.obj("c4TabbedHeaderRenderer")?.obj("title"))
-                    ?: return@withContext null
-            val avatar =
-                meta
-                    ?.obj("avatar")
-                    ?.arr("thumbnails")
-                    ?.firstOrNull()
-                    ?.obj()
-                    ?.str("url")
-            val videos =
-                parseBrowseShelves(root)
-                    .flatMap { it.videos }
-                    .distinctBy { it.videoId }
-                    .map { it.copy(channel = it.channel ?: name, channelId = channelId) }
-            YouTubeChannel(channelId, name, avatar, videos)
-        }
-    // ── search — ANDROID_VR primary + WEB fallback ──
-
-    suspend fun search(query: String): List<YouTubeVideo> =
-        withContext(Dispatchers.IO) {
-            val vd = ensureVisitorData()
-            val vrRoot = post("search", "\"query\":${JsonPrimitive(query)}", CLIENT_ANDROID_VR, attachAuth = false, vd = vd)
-            val vrVideos = vrRoot?.let(::parseSearchVideos).orEmpty()
-            if (vrVideos.isNotEmpty()) {
-                android.util.Log.d(TAG, "search(VR) parsed ${vrVideos.size}")
-                return@withContext vrVideos
-            }
-            val webRoot = post("search", "\"query\":${JsonPrimitive(query)}", CLIENT_WEB, attachAuth = false, vd = vd)
-            val webVideos = webRoot?.let(::parseSearchVideos).orEmpty()
-            android.util.Log.d(TAG, "search(WEB) parsed ${webVideos.size}")
-            webVideos
-        }
-
-    internal fun parseSearchVideos(root: JsonObject): List<YouTubeVideo> {
-        val out = ArrayList<YouTubeVideo>(24)
-        val rows =
-            root.obj("contents")?.obj("sectionListRenderer")?.arr("contents")
-                ?: root
-                    .obj("contents")
-                    ?.obj("twoColumnSearchResultsRenderer")
-                    ?.obj("primaryContents")
-                    ?.obj("sectionListRenderer")
-                    ?.arr("contents")
-                ?: emptyList()
-        for (sec in rows) {
-            val items = sec.obj("itemSectionRenderer")?.arr("contents").orEmpty()
-            for (item in items) {
-                val obj = item.obj() ?: continue
-                parseAnyVideoRenderer(obj)?.let { out += it }
-            }
-        }
-        return out.distinctBy { it.videoId }.take(24)
-    }
-
     // ── stream resolution — cascade ──
 
+    /** The streams for [videoId], or null when it will not play; [resolveOrBlocked] also says why. */
     suspend fun resolve(
         videoId: String,
         forceFresh: Boolean = false,
-    ): YouTubeStreams? =
+    ): YouTubeStreams? = (resolveOrBlocked(videoId, forceFresh) as? YouTubeResolution.Playable)?.streams
+
+    /**
+     * Resolves [videoId] to streams, or names the reason it will not play. A reason no other client can change —
+     * an age gate, a geo block, a private or removed video, a premiere — ends the ladder at the first client that
+     * reports it instead of being asked again of every client behind it.
+     */
+    suspend fun resolveOrBlocked(
+        videoId: String,
+        forceFresh: Boolean = false,
+    ): YouTubeResolution =
         withContext(Dispatchers.IO) {
+            // Nothing but a video id reaches the player request: a playlist id, a watch link or any other string
+            // an add-on handed over would be sent as it stands and refused by every client in turn.
+            val id =
+                YouTubeVideoId.normalize(videoId)
+                    ?: return@withContext YouTubeResolution.Blocked(YouTubeBlock.NOT_AVAILABLE)
             // Use cached visitorData; mint in background if missing. Don't block playback
             // on a separate visitor_id round-trip.
             val vd =
@@ -928,25 +606,27 @@ object YouTubeApiClient {
                         }
                     )
                 }
-            val wallDetected = booleanArrayOf(false)
+            val refusal = Refusal()
 
-            walkLadder(videoId, vd, wallDetected)?.let { return@withContext it }
+            walkLadder(id, vd, refusal)?.let { return@withContext YouTubeResolution.Playable(it) }
 
             // Bot wall at /player: re-roll visitorData once and retry the ladder cleanly.
-            if (wallDetected[0]) {
-                android.util.Log.w(TAG, "Bot wall at /player for $videoId — rerolling visitorData")
+            if (refusal.botWall) {
+                android.util.Log.w(TAG, "Bot wall at /player for $id — rerolling visitorData")
                 clientGate.clear()
                 val freshVd = ensureVisitorData(forceFresh = true)
-                walkLadder(videoId, freshVd, booleanArrayOf(false))?.let { return@withContext it }
+                walkLadder(id, freshVd, refusal)?.let { return@withContext YouTubeResolution.Playable(it) }
             }
 
-            null
+            YouTubeResolution.Blocked(
+                refusal.block ?: if (refusal.botWall) YouTubeBlock.BOT_WALL else YouTubeBlock.NOT_AVAILABLE,
+            )
         }
 
     private suspend fun walkLadder(
         videoId: String,
         vd: String?,
-        wallDetected: BooleanArray,
+        refusal: Refusal,
     ): YouTubeStreams? {
         // 1) Fast direct clients (VISIONOS 1.04 + 1.02) — parallelized for speed; the player
         //    streams their adaptive HLS manifest, which is the reliable delivery.
@@ -956,31 +636,38 @@ object YouTubeApiClient {
                 kotlinx.coroutines.coroutineScope {
                     fastUngated
                         .map { id ->
-                            async { tryDirectClient(videoId, id, vd, wallDetected) }
+                            async { tryDirectClient(videoId, id, vd, refusal) }
                         }.map { it.await() }
                 }
             results.firstOrNull { it != null }?.let { return it }
+            if (refusal.block != null) return null
         } else {
             for (id in fastUngated) {
-                tryDirectClient(videoId, id, vd, wallDetected)?.let { return it }
+                tryDirectClient(videoId, id, vd, refusal)?.let { return it }
             }
         }
 
+        if (refusal.block != null) return null
+
         // 2) Durable TV_TIZEN path (solves visitor walls #921 and label/kids restrictions #1292)
         if (!clientGate.isGated(CLIENT_TV_TIZEN.idKey)) {
-            tryTizenClient(videoId, vd, wallDetected)?.let { return it }
+            tryTizenClient(videoId, vd, refusal)?.let { return it }
         }
+
+        if (refusal.block != null) return null
 
         // 3) Fallback direct clients (ANDROID, IOS)
         val fallbackUngated = FALLBACK_CLIENTS.filterNot { clientGate.isGated(it.idKey) }
         for (id in fallbackUngated) {
-            tryDirectClient(videoId, id, vd, wallDetected)?.let { return it }
+            tryDirectClient(videoId, id, vd, refusal)?.let { return it }
         }
+
+        if (refusal.block != null) return null
 
         // 4) Last resort: retry demoted direct clients rather than giving up completely
         val demoted = (FAST_CLIENTS + FALLBACK_CLIENTS).filter { clientGate.isGated(it.idKey) }
         for (id in demoted) {
-            tryDirectClient(videoId, id, vd, wallDetected)?.let { return it }
+            tryDirectClient(videoId, id, vd, refusal)?.let { return it }
         }
 
         return null
@@ -990,14 +677,14 @@ object YouTubeApiClient {
         videoId: String,
         id: Identity,
         vd: String?,
-        wallDetected: BooleanArray,
+        refusal: Refusal,
     ): YouTubeStreams? {
         val cpn = generateCpn()
-        val extraQuery = if (id.apiBase == API_GAPIS) "&id=$videoId" else ""
+        val extraQuery = if (id.apiBase == API_GAPIS) "&id=${URLEncoder.encode(videoId, "UTF-8")}" else ""
         val root =
             post(
                 route = "player",
-                extraBody = "\"videoId\":\"$videoId\",\"cpn\":\"$cpn\"",
+                extraBody = "\"videoId\":${JsonPrimitive(videoId)},\"cpn\":\"$cpn\"",
                 id = id,
                 attachAuth = id.loginSupported,
                 vd = vd,
@@ -1007,10 +694,7 @@ object YouTubeApiClient {
         val ps = root.obj("playabilityStatus")
         val status = ps?.str("status")
         if (status != "OK") {
-            val reason = ps?.str("reason").orEmpty()
-            if (status == "LOGIN_REQUIRED" && ("bot" in reason.lowercase() || "sign in" in reason.lowercase())) {
-                wallDetected[0] = true
-            }
+            refuse(status, ps?.str("reason"), refusal)
             return null
         }
 
@@ -1024,12 +708,12 @@ object YouTubeApiClient {
     private suspend fun tryTizenClient(
         videoId: String,
         vd: String?,
-        wallDetected: BooleanArray,
+        refusal: Refusal,
     ): YouTubeStreams? {
         val (playerId, sts) = ensurePipePipePlayer() ?: return null
         val cpn = generateCpn()
         val extra =
-            "\"videoId\":\"$videoId\",\"cpn\":\"$cpn\"," +
+            "\"videoId\":${JsonPrimitive(videoId)},\"cpn\":\"$cpn\"," +
                 "\"playbackContext\":{\"contentPlaybackContext\":{\"signatureTimestamp\":$sts}}"
         val answeredStart = System.currentTimeMillis()
         val root =
@@ -1044,8 +728,7 @@ object YouTubeApiClient {
         val ps = root.obj("playabilityStatus")
         val status = ps?.str("status")
         if (status != "OK") {
-            val reason = ps?.str("reason").orEmpty()
-            if (status == "LOGIN_REQUIRED" && "bot" in reason.lowercase()) wallDetected[0] = true
+            refuse(status, ps?.str("reason"), refusal)
             return null
         }
 
@@ -1090,7 +773,7 @@ object YouTubeApiClient {
 
         val maxHeight = qualityCapForPref()
         val effectiveCap = if (maxHeight == 0) 360 else maxHeight
-        val bestV = pickBestVideo(candidates, effectiveCap, CODEC_TAGS.getOrNull(AppPreferences.youTubeCodec)) ?: return null
+        val bestV = pickBestVideo(candidates, effectiveCap, CODEC_TAGS.getOrNull(AppPreferences.youtubeMods.youTubeCodec)) ?: return null
         val bestA = pickBestAudio(candidates) ?: return null
 
         val prerollMs = YouTubePrerollWait.of(root["adPlacements"] as? JsonArray)
@@ -1193,7 +876,7 @@ object YouTubeApiClient {
         // When user selected "360p Single" (maxHeight == 0) and this client ships no muxed
         // format (VISIONOS), fall back gracefully to 360p adaptive rather than failing.
         val adaptiveCap = if (maxHeight == 0 && bestMuxed == null) 360 else maxHeight
-        val bestV = pickBestVideo(adaptive, adaptiveCap, CODEC_TAGS.getOrNull(AppPreferences.youTubeCodec))
+        val bestV = pickBestVideo(adaptive, adaptiveCap, CODEC_TAGS.getOrNull(AppPreferences.youtubeMods.youTubeCodec))
         val bestA = if (bestV != null) pickBestAudio(adaptive) else null
 
         if ((bestV == null || bestA == null) && bestMuxed == null && hlsUrl == null) {
@@ -1247,7 +930,7 @@ object YouTubeApiClient {
     /** Player microformat publishDate (ISO 8601 with offset) → epoch ms; 0 when absent. */
     private fun parsePublishDate(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
-        return runCatching {
+        return suspendRunCatching {
             java.time.OffsetDateTime
                 .parse(raw)
                 .toInstant()
@@ -1256,7 +939,7 @@ object YouTubeApiClient {
     }
 
     private fun qualityCapForPref(): Int =
-        when (AppPreferences.youTubeQuality.coerceIn(0, 2)) {
+        when (AppPreferences.youtubeMods.youTubeQuality.coerceIn(0, 2)) {
             1 -> 720
 
             2 -> 0
@@ -1304,7 +987,7 @@ object YouTubeApiClient {
 
     /** Pre-warm PipePipe decoder player ID at app startup so TV_TIZEN path is fast. */
     suspend fun preWarmPipePipe() {
-        runCatching { ensurePipePipePlayer() }
+        suspendRunCatching { ensurePipePipePlayer() }
     }
 
     private suspend fun ensurePipePipePlayer(): Pair<String, Int>? =
@@ -1321,7 +1004,7 @@ object YouTubeApiClient {
                 if (id2 != null && sts2 != null && System.currentTimeMillis() < ppExpiryMs) {
                     return@withLock id2 to sts2
                 }
-                runCatching {
+                suspendRunCatching {
                     val req =
                         Request
                             .Builder()
@@ -1329,10 +1012,10 @@ object YouTubeApiClient {
                             .header("User-Agent", PIPEPIPE_UA)
                             .build()
                     client.newCall(req).execute().use { r ->
-                        if (!r.isSuccessful) return@runCatching null
-                        val obj = json.parseToJsonElement(r.body?.string() ?: return@runCatching null).jsonObject
-                        val pid = obj.str("player")?.takeIf { it.isNotBlank() } ?: return@runCatching null
-                        val sts = obj.str("signatureTimestamp")?.toIntOrNull() ?: return@runCatching null
+                        if (!r.isSuccessful) return@suspendRunCatching null
+                        val obj = json.parseToJsonElement(r.body?.string() ?: return@suspendRunCatching null).jsonObject
+                        val pid = obj.str("player")?.takeIf { it.isNotBlank() } ?: return@suspendRunCatching null
+                        val sts = obj.str("signatureTimestamp")?.toIntOrNull() ?: return@suspendRunCatching null
                         ppPlayerId = pid
                         ppSts = sts
                         ppExpiryMs = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
@@ -1349,7 +1032,7 @@ object YouTubeApiClient {
     ): Map<String, String> =
         withContext(Dispatchers.IO) {
             if (values.isEmpty()) return@withContext emptyMap()
-            runCatching {
+            suspendRunCatching {
                 val joined = values.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
                 val req =
                     Request
@@ -1358,15 +1041,15 @@ object YouTubeApiClient {
                         .header("User-Agent", PIPEPIPE_UA)
                         .build()
                 client.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) return@runCatching emptyMap()
-                    val root = json.parseToJsonElement(r.body?.string() ?: return@runCatching emptyMap()).jsonObject
+                    if (!r.isSuccessful) return@suspendRunCatching emptyMap()
+                    val root = json.parseToJsonElement(r.body?.string() ?: return@suspendRunCatching emptyMap()).jsonObject
                     val data =
                         root
                             .arr("responses")
                             ?.firstOrNull()
                             ?.obj()
                             ?.obj("data")
-                            ?: return@runCatching emptyMap()
+                            ?: return@suspendRunCatching emptyMap()
                     val out = LinkedHashMap<String, String>(values.size)
                     for (v in values) {
                         data.str(v)?.takeIf { it.isNotBlank() }?.let { out[v] = it }
@@ -1413,21 +1096,21 @@ object YouTubeApiClient {
                     "&actionTypes=" + URLEncoder.encode(actions, "UTF-8")
 
             val fromHash =
-                runCatching {
+                suspendRunCatching {
                     client.newCall(Request.Builder().url(hashUrl).build()).execute().use { r ->
-                        if (!r.isSuccessful) return@runCatching null
+                        if (!r.isSuccessful) return@suspendRunCatching null
                         parseSponsorSegmentsHashed(videoId, r.body?.string().orEmpty())
                     }
                 }.getOrNull()
             if (fromHash != null) return@withContext fromHash
 
-            runCatching {
+            suspendRunCatching {
                 val directUrl =
                     "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=" +
                         URLEncoder.encode(cats, "UTF-8") +
                         "&actionTypes=" + URLEncoder.encode(actions, "UTF-8")
                 client.newCall(Request.Builder().url(directUrl).build()).execute().use { r ->
-                    if (!r.isSuccessful) return@runCatching emptyList()
+                    if (!r.isSuccessful) return@suspendRunCatching emptyList()
                     parseSponsorSegmentsArray(json.parseToJsonElement(r.body?.string().orEmpty()).jsonArray)
                 }
             }.getOrDefault(emptyList())
@@ -1437,7 +1120,7 @@ object YouTubeApiClient {
         videoId: String,
         rawJson: String,
     ): List<Segment> {
-        val arr = runCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
+        val arr = suspendRunCatching { json.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
         val entry = arr.firstOrNull { it.obj()?.str("videoID") == videoId }?.obj() ?: return emptyList()
         val segs = entry["segments"] as? JsonArray ?: return emptyList()
         return parseSponsorSegmentsArray(segs)
@@ -1461,70 +1144,6 @@ object YouTubeApiClient {
                 )
             }.sortedBy { it.startSec }
 
-    /** Chapters from the web client's `next` response; empty when the video has none or the call fails. */
-    suspend fun chapters(videoId: String): List<YouTubeChapters.Chapter> {
-        val root = post("next", "\"videoId\":${JsonPrimitive(videoId)}", CLIENT_WEB, attachAuth = false, vd = ensureVisitorData())
-        return root?.let(YouTubeChapters::parse).orEmpty()
-    }
-
-    data class YouTubeComment(
-        val author: String,
-        val text: String,
-        val time: String? = null,
-        val likes: String? = null,
-    )
-
-    /** Best-effort top-level comments from InnerTube `next`. Returns empty when unavailable/parse fails. */
-    suspend fun comments(
-        videoId: String,
-        limit: Int = 8,
-    ): List<YouTubeComment> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val root =
-                    post("next", "\"videoId\":${JsonPrimitive(videoId)}", CLIENT_WEB, attachAuth = false, vd = ensureVisitorData())
-                        ?: return@runCatching emptyList()
-                val panels = root.arr("engagementPanels").orEmpty().mapNotNull { it as? JsonObject }
-                val commentPanel =
-                    panels
-                        .firstOrNull { p ->
-                            p.obj("engagementPanelSectionListRenderer")?.str("panelIdentifier")?.contains("comment", ignoreCase = true) ==
-                                true
-                        }?.obj("engagementPanelSectionListRenderer")
-                val items =
-                    commentPanel
-                        ?.obj("content")
-                        ?.obj("sectionListRenderer")
-                        ?.arr("contents")
-                        .orEmpty()
-                        .flatMap { c ->
-                            c
-                                .obj()
-                                ?.obj("itemSectionRenderer")
-                                ?.arr("contents")
-                                .orEmpty()
-                        }
-                val out = ArrayList<YouTubeComment>(limit)
-                for (item in items) {
-                    val o = item as? JsonObject ?: continue
-                    val r =
-                        o.obj("commentThreadRenderer")?.obj("comment")?.obj("commentRenderer")
-                            ?: o.obj("commentRenderer")
-                            ?: continue
-                    val author =
-                        r.obj("authorText")?.str("simpleText")
-                            ?: extractText(r.obj("authorText"))
-                            ?: continue
-                    val text = extractText(r.obj("contentText"))?.takeIf { it.isNotBlank() } ?: continue
-                    val time = extractText(r.obj("publishedTimeText"))
-                    val likeText = extractText(r.obj("voteCount"))?.takeIf { it.isNotBlank() && it != "0" }
-                    out += YouTubeComment(author = author, text = text, time = time, likes = likeText)
-                    if (out.size >= limit) break
-                }
-                out
-            }.getOrDefault(emptyList())
-        }
-
     // ── DeArrow — real sponsor.ajay.app/api/branding/<sha256_4> API ──
 
     private val deArrowCache =
@@ -1537,7 +1156,7 @@ object YouTubeApiClient {
         synchronized(deArrowCache) { deArrowCache[videoId] }?.let { return it.orElse(null) }
         val fetched =
             withContext(Dispatchers.IO) {
-                runCatching {
+                suspendRunCatching {
                     val prefix = HttpSupport.sha256Hex(videoId).take(4)
                     val url = "https://sponsor.ajay.app/api/branding/$prefix"
                     val req = Request.Builder().url(url).build()
@@ -1558,7 +1177,7 @@ object YouTubeApiClient {
         videoId: String,
         rawJson: String,
     ): Pair<String, String>? {
-        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        val root = suspendRunCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         val entry = root.obj(videoId) ?: return null
         val title =
             entry
@@ -1599,57 +1218,65 @@ object YouTubeApiClient {
     // public users while still returning a normal refresh token we use as Bearer on InnerTube calls.
     private const val OAUTH_DEVICE = "https://www.youtube.com/o/oauth2/device/code"
     private const val OAUTH_TOKEN = "https://www.youtube.com/o/oauth2/token"
-    private const val OAUTH_SCOPE = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+    private const val OAUTH_SCOPE_TV = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
+
+    // YouTube's device endpoint rejects youtube-paid-content for a developer's own client with
+    // invalid_scope; the plain YouTube scope is what such a client can be granted.
+    private const val OAUTH_SCOPE_CONFIGURED = "https://www.googleapis.com/auth/youtube"
     private const val OAUTH_GRANT_DEVICE = "http://oauth.net/grant_type/device/1.0"
     private const val TV_PAGE_URL = "https://www.youtube.com/tv"
 
-    // Optional override: supply your own OAuth client through BuildConfig/local.properties. When
-    // blank, credentials are extracted at runtime from YouTube TV page config (no hardcoded secret).
-    private const val CONFIG_CLIENT_ID: String = com.carteltv.tv.BuildConfig.YT_CLIENT_ID
-    private val CONFIG_CLIENT_SECRET: String = com.carteltv.tv.BuildConfig.YT_CLIENT_SECRET
+    // Optional override: supply your own OAuth client in app-private storage. The client
+    // read from the YouTube TV page is tried first because YouTube allowlists it for the TV scopes; the
+    // configured pair is the fallback for when that page changes shape.
+    private val CONFIG_CLIENT_ID: String get() = AppPreferences.youtubeMods.youTubeClientId
+    private val CONFIG_CLIENT_SECRET: String get() = AppPreferences.youtubeMods.youTubeClientSecret
 
-    @Volatile private var cachedOauthClient: Pair<String, String>? = null
+    private data class OAuthClient(
+        val id: String,
+        val secret: String,
+        /** True for the client read from YouTube's TV page, which YouTube allowlists for the TV scopes. */
+        val tv: Boolean,
+    )
+
+    @Volatile private var cachedOAuthClient: OAuthClient? = null
     private val oauthClientMutex = Mutex()
 
-    /** True when sign-in uses a developer-supplied OAuth client instead of extracted TV credentials. */
-    val usesConfiguredOauthClient: Boolean
+    /** True when a developer-supplied OAuth client is available as a fallback. */
+    private val usesConfiguredOAuthClient: Boolean
         get() = CONFIG_CLIENT_ID.isNotBlank() && CONFIG_CLIENT_SECRET.isNotBlank()
-
-    val publicClientNotice: String? get() = null
 
     private fun String.unescapeJsonLiteral(): String = replace("\\/", "/").replace("\\u0026", "&").replace("\\u003d", "=")
 
-    private fun extractTvOauthClient(raw: String): Pair<String, String>? {
-        val id =
-            Regex("\"clientId\"\\s*:\\s*\"([^\"]+\\.apps\\.googleusercontent\\.com)\"")
-                .find(raw)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.unescapeJsonLiteral()
-                ?: return null
-        val secret =
-            Regex("\"clientId\"\\s*:\\s*\"${Regex.escape(id)}\"\\s*,\\s*\"(?:clientSecret|u)\"\\s*:\\s*\"([^\"]+)\"")
-                .find(raw)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.unescapeJsonLiteral()
-                ?: Regex("\"(?:clientSecret|u)\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"clientId\"\\s*:\\s*\"${Regex.escape(id)}\"")
+    /**
+     * The TV page writes its clients as `clientId:"…apps.googleusercontent.com",u:"…"`; older builds
+     * wrote JSON with quoted keys. Both key spellings and both orders are read, and a client without a
+     * secret beside it is skipped, so the first usable pair is the one returned.
+     */
+    private fun extractTvOAuthClient(raw: String): Pair<String, String>? {
+        val ids = Regex("\"?clientId\"?\\s*:\\s*\"([^\"]+\\.apps\\.googleusercontent\\.com)\"").findAll(raw)
+        for (match in ids) {
+            val id = match.groupValues[1].unescapeJsonLiteral()
+            val secret =
+                Regex("\"?clientId\"?\\s*:\\s*\"${Regex.escape(id)}\"\\s*,\\s*\"?(?:clientSecret|u)\"?\\s*:\\s*\"([^\"]+)\"")
                     .find(raw)
                     ?.groupValues
                     ?.getOrNull(1)
-                    ?.unescapeJsonLiteral()
-                ?: return null
-        if (id.isBlank() || secret.isBlank()) return null
-        return id to secret
+                    ?: Regex("\"?(?:clientSecret|u)\"?\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"?clientId\"?\\s*:\\s*\"${Regex.escape(id)}\"")
+                        .find(raw)
+                        ?.groupValues
+                        ?.getOrNull(1)
+            if (!secret.isNullOrBlank()) return id to secret.unescapeJsonLiteral()
+        }
+        return null
     }
 
-    private suspend fun resolveOauthClient(): Pair<String, String>? {
-        if (usesConfiguredOauthClient) return CONFIG_CLIENT_ID to CONFIG_CLIENT_SECRET
-        cachedOauthClient?.let { return it }
+    private suspend fun resolveOAuthClient(): OAuthClient? {
+        cachedOAuthClient?.let { return it }
         return oauthClientMutex.withLock {
-            cachedOauthClient?.let { return@withLock it }
+            cachedOAuthClient?.let { return@withLock it }
             val fetched =
-                runCatching {
+                suspendRunCatching {
                     val req =
                         Request
                             .Builder()
@@ -1660,11 +1287,14 @@ object YouTubeApiClient {
                     client.newCall(req).execute().use { r ->
                         if (!r.isSuccessful) return@use null
                         val body = r.body?.string().orEmpty()
-                        extractTvOauthClient(body)
+                        extractTvOAuthClient(body)
                     }
                 }.getOrNull()
-            if (fetched != null) cachedOauthClient = fetched
-            fetched
+            val client =
+                fetched?.let { (id, secret) -> OAuthClient(id, secret, tv = true) }
+                    ?: if (usesConfiguredOAuthClient) OAuthClient(CONFIG_CLIENT_ID, CONFIG_CLIENT_SECRET, tv = false) else null
+            if (client != null) cachedOAuthClient = client
+            client
         }
     }
 
@@ -1687,13 +1317,13 @@ object YouTubeApiClient {
 
     suspend fun beginLogin(): DeviceCode? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val (clientId, _) = resolveOauthClient() ?: return@runCatching null
+            suspendRunCatching {
+                val oauth = resolveOAuthClient() ?: return@suspendRunCatching null
                 val form =
                     okhttp3.FormBody
                         .Builder()
-                        .add("client_id", clientId)
-                        .add("scope", OAUTH_SCOPE)
+                        .add("client_id", oauth.id)
+                        .add("scope", if (oauth.tv) OAUTH_SCOPE_TV else OAUTH_SCOPE_CONFIGURED)
                         .add(
                             "device_id",
                             java.util.UUID
@@ -1710,17 +1340,18 @@ object YouTubeApiClient {
                 client.newCall(req).execute().use { r ->
                     val body = r.body?.string().orEmpty()
                     if (!r.isSuccessful) {
-                        android.util.Log.w(TAG, "Login begin ${r.code}: ${body.take(300)}")
-                        return@runCatching null
+                        android.util.Log.w(TAG, "Login begin HTTP ${r.code}")
+                        return@suspendRunCatching null
                     }
                     val o = json.parseToJsonElement(body).jsonObject
-                    val deviceCode = o.str("device_code") ?: return@runCatching null
+                    val deviceCode = o.str("device_code") ?: return@suspendRunCatching null
                     val userCode = o.str("user_code") ?: ""
                     val verifyUrl = o.str("verification_url") ?: "https://www.youtube.com/activate"
                     val scanUrl =
                         o.str("verification_url_complete")
                             ?: o.str("verification_url_with_code")
                             ?: if (userCode.isNotBlank()) "$verifyUrl?user_code=$userCode" else verifyUrl
+                    android.util.Log.i(TAG, "Login begin ok expires=${o.str("expires_in")}s interval=${o.str("interval")}s")
                     DeviceCode(
                         deviceCode = deviceCode,
                         userCode = userCode,
@@ -1733,18 +1364,47 @@ object YouTubeApiClient {
             }.getOrNull()
         }
 
-    /** Polls once; returns "GRANTED:<refresh>" | "PENDING" | "DENIED" | "ERROR:<google error>". */
-    suspend fun pollLogin(deviceCode: String): String =
+    /** What one poll of the device-code grant answered. */
+    sealed interface LoginPoll {
+        data class Granted(
+            val refreshToken: String,
+        ) : LoginPoll
+
+        /** Not approved yet: poll again after the interval. */
+        data object Pending : LoginPoll
+
+        /** Google asked for a slower poll: the next interval must grow. */
+        data object SlowDown : LoginPoll
+
+        /** The viewer turned the request down on the other device. */
+        data object Denied : LoginPoll
+
+        /** No OAuth client could be found, so no code can ever be approved. */
+        data object NoClient : LoginPoll
+
+        /** Google rejected the code or the client; waiting longer will not help. */
+        data object Rejected : LoginPoll
+
+        /** The network or an unexpected answer: a code already approved on the phone must survive this. */
+        data object Retry : LoginPoll
+    }
+
+    private val TERMINAL_LOGIN_ERRORS = setOf("invalid_client", "invalid_grant", "expired_token", "invalid_request")
+
+    /** Google answers these with a JSON `error`; anything else (rate limits, a bad form, a 5xx) is retryable. */
+    private val PERMANENT_REFRESH_ERRORS =
+        setOf("invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope")
+
+    suspend fun pollLogin(deviceCode: String): LoginPoll =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val (clientId, clientSecret) = resolveOauthClient() ?: return@runCatching "ERROR:client"
+            suspendRunCatching {
+                val oauth = resolveOAuthClient() ?: return@suspendRunCatching LoginPoll.NoClient
                 val form =
                     okhttp3.FormBody
                         .Builder()
-                        .add("client_id", clientId)
-                        .add("client_secret", clientSecret)
+                        .add("client_id", oauth.id)
+                        .add("client_secret", oauth.secret)
                         .add("code", deviceCode)
-                        .add("device_code", deviceCode)
                         .add("grant_type", OAUTH_GRANT_DEVICE)
                         .build()
                 val req =
@@ -1755,30 +1415,40 @@ object YouTubeApiClient {
                         .build()
                 client.newCall(req).execute().use { r ->
                     val body = r.body?.string().orEmpty()
-                    val o = runCatching { json.parseToJsonElement(body).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+                    val o = suspendRunCatching { json.parseToJsonElement(body).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+                    val refresh = o.str("refresh_token")
                     when {
                         // A grant without a refresh token can't outlive the hour — treat as failure
                         // so the UI doesn't report success and silently lose the session.
-                        o.str("access_token") != null && !o.str("refresh_token").isNullOrBlank() -> {
-                            "GRANTED:" + o.str("refresh_token")
+                        o.str("access_token") != null && !refresh.isNullOrBlank() -> {
+                            android.util.Log.i(TAG, "Login granted (refresh token received)")
+                            LoginPoll.Granted(refresh)
                         }
 
-                        o.str("error") == "authorization_pending" || o.str("error") == "slow_down" -> {
-                            "PENDING"
+                        o.str("error") == "authorization_pending" -> {
+                            LoginPoll.Pending
+                        }
+
+                        o.str("error") == "slow_down" -> {
+                            LoginPoll.SlowDown
                         }
 
                         o.str("error") == "access_denied" -> {
-                            "DENIED"
+                            android.util.Log.w(TAG, "Login denied on the other device")
+                            LoginPoll.Denied
                         }
 
                         else -> {
                             val err = o.str("error") ?: "http_${r.code}"
-                            android.util.Log.w(TAG, "Login poll $err: ${body.take(300)}")
-                            "ERROR:$err"
+                            android.util.Log.w(TAG, "Login poll $err HTTP ${r.code}")
+                            // The TV page client can be rotated while the cached pair is still in use; drop it
+                            // so a Retry asks the page again instead of repeating the same rejection.
+                            if (err == "invalid_client") cachedOAuthClient = null
+                            if (err in TERMINAL_LOGIN_ERRORS) LoginPoll.Rejected else LoginPoll.Retry
                         }
                     }
                 }
-            }.getOrDefault("ERROR:network")
+            }.getOrDefault(LoginPoll.Retry)
         }
 
     /** Exchanges a refresh token for a fresh access token. */
@@ -1793,36 +1463,7 @@ object YouTubeApiClient {
     suspend fun accessTokenWithExpiry(refreshToken: String): Pair<String, Long>? =
         withContext(Dispatchers.IO) {
             try {
-                val (clientId, clientSecret) = resolveOauthClient() ?: return@withContext null
-                val form =
-                    okhttp3.FormBody
-                        .Builder()
-                        .add("client_id", clientId)
-                        .add("client_secret", clientSecret)
-                        .add("refresh_token", refreshToken)
-                        .add("grant_type", "refresh_token")
-                        .build()
-                val req =
-                    Request
-                        .Builder()
-                        .url(OAUTH_TOKEN)
-                        .post(form)
-                        .build()
-                client.newCall(req).execute().use { r ->
-                    val body = r.body?.string().orEmpty()
-                    if (!r.isSuccessful) {
-                        // Permanent rejection: stored grant is dead (revoked, rotated, or endpoint/client mismatch).
-                        if (r.code in 400..499) {
-                            android.util.Log.w(TAG, "Token refresh ${r.code}: ${body.take(300)}")
-                            throw OAuthRejectedException("token refresh ${r.code}")
-                        }
-                        return@use null
-                    }
-                    val o = json.parseToJsonElement(body).jsonObject
-                    val tok = o.str("access_token") ?: return@use null
-                    val expiresIn = o.str("expires_in")?.toLongOrNull()?.coerceAtLeast(300L) ?: 3600L
-                    tok to expiresIn
-                }
+                refreshAccessToken(refreshToken, retriedClient = false)
             } catch (e: OAuthRejectedException) {
                 throw e
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1832,14 +1473,51 @@ object YouTubeApiClient {
             }
         }
 
-    private fun JsonElement.obj(k: String): JsonObject? = (this as? JsonObject)?.let { it[k] as? JsonObject }
-
-    private fun JsonElement.arr(k: String): List<JsonElement>? =
-        runCatching { (this as? JsonObject)?.get(k)?.jsonArray?.toList() }.getOrNull()
-
-    private fun JsonElement.str(k: String): String? = (this as? JsonObject)?.let { (it[k] as? JsonPrimitive)?.content }
-
-    private fun JsonElement.obj(): JsonObject? = this as? JsonObject
+    /**
+     * Only Google's named permanent errors end the stored grant: [YouTubeSession] signs out the moment this
+     * throws, so a 4xx from a rate limit or a malformed form must leave the refresh token in place.
+     */
+    private suspend fun refreshAccessToken(
+        refreshToken: String,
+        retriedClient: Boolean,
+    ): Pair<String, Long>? {
+        val oauth = resolveOAuthClient() ?: return null
+        val form =
+            okhttp3.FormBody
+                .Builder()
+                .add("client_id", oauth.id)
+                .add("client_secret", oauth.secret)
+                .add("refresh_token", refreshToken)
+                .add("grant_type", "refresh_token")
+                .build()
+        val req =
+            Request
+                .Builder()
+                .url(OAUTH_TOKEN)
+                .post(form)
+                .build()
+        return client.newCall(req).execute().use { r ->
+            val body = r.body?.string().orEmpty()
+            val o = suspendRunCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            if (!r.isSuccessful) {
+                val error = o?.str("error")
+                if (error == "invalid_client" && oauth.tv && !retriedClient) {
+                    // The client the TV page hands out is rotated from time to time; the cached pair can outlive
+                    // it. Fetch a new pair once before treating the answer as the grant's death.
+                    cachedOAuthClient = null
+                    android.util.Log.w(TAG, "Token refresh invalid_client; retrying with a fresh TV client")
+                    return refreshAccessToken(refreshToken, retriedClient = true)
+                }
+                android.util.Log.w(TAG, "Token refresh HTTP ${r.code} error=${error ?: "none"}")
+                if (error in PERMANENT_REFRESH_ERRORS) throw OAuthRejectedException("token refresh $error")
+                return null
+            }
+            val root = o ?: return null
+            val tok = root.str("access_token") ?: return null
+            val expiresIn = root.str("expires_in")?.toLongOrNull()?.coerceAtLeast(300L) ?: 3600L
+            tok to expiresIn
+        }
+    }
 }
 
 /** Category presets cycled by Settings → YOUTUBE (indexes stable for AppPreferences). */

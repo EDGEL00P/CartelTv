@@ -16,15 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,27 +40,22 @@ import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 
 /**
- * The picture's colour spilling onto a live layer from its lower corner. It is read while drawing,
- * so a new sample repaints without recomposing anything over the video.
+ * The floor a live layer's backing is laid in: the player's floor with a faint, even cast of the picture's colour,
+ * so the layer takes the picture's hue without a glow laid over it. Call the answer while drawing, so a new sample
+ * repaints without recomposing anything over the video.
  */
 @Composable
-internal fun Modifier.ambientGlow(): Modifier {
-    val light = LocalPlayerLight.current ?: return this
-    return drawBehind {
-        val c = light.value
-        if (c.alpha > 0f) {
-            drawRect(
-                Brush.radialGradient(
-                    listOf(c.copy(alpha = c.alpha * AMBIENT_STRENGTH), Color.Transparent),
-                    center = Offset(0f, size.height),
-                    radius = size.width * 0.7f,
-                ),
-            )
-        }
+internal fun litFloor(): () -> Color {
+    val light = LocalPlayerLight.current
+    val floor = PlayerChrome.floor
+    return {
+        val c = light?.value
+        if (c == null || c.alpha <= 0f) floor else lerp(floor, c.copy(alpha = 1f), FLOOR_CAST * c.alpha)
     }
 }
 
-private const val AMBIENT_STRENGTH = 0.34f
+/** How far the picture's colour moves the floor: enough to read as the picture's, never enough to light the layer. */
+private const val FLOOR_CAST = 0.14f
 
 /** The inks a stage is set in: the app theme on a page, the player's chrome over the picture. */
 internal class StageInks(
@@ -74,7 +66,13 @@ internal class StageInks(
 ) {
     companion object {
         val page: StageInks
-            get() = StageInks(ThemeSemantics.textEmphatic, ThemeSemantics.textSecondary, ThemeSemantics.textTertiary, ThemeSemantics.progressTrack)
+            get() =
+                StageInks(
+                    ThemeSemantics.textEmphatic,
+                    ThemeSemantics.textSecondary,
+                    ThemeSemantics.textTertiary,
+                    ThemeSemantics.progressTrack,
+                )
 
         val picture: StageInks
             get() = StageInks(PlayerChrome.ink, PlayerChrome.inkMuted, PlayerChrome.inkDim, PlayerChrome.track)
@@ -99,6 +97,8 @@ internal fun StageCopy(
     titleSize: TextUnit = ThemeSpec.Type.titleL,
     titleLines: Int = 1,
     descriptionLines: Int = 0,
+    /** The channel is playing a fixture that has not finished, so a programme past its end is still on. */
+    live: Boolean = false,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs)) {
         if (caption != null) {
@@ -124,7 +124,7 @@ internal fun StageCopy(
             note?.let { Text(it, fontSize = ThemeSpec.Type.label, color = inks.dim, maxLines = 1) }
             return@Column
         }
-        StageClock(slot, now, inks)
+        StageClock(slot, now, inks, live)
         slot.description?.takeIf { descriptionLines > 0 && it.isNotBlank() }?.let {
             Text(
                 it,
@@ -143,8 +143,9 @@ private fun StageClock(
     slot: GuideModel.Slot,
     now: Long,
     inks: StageInks,
+    live: Boolean,
 ) {
-    val phase = GuideModel.phase(slot, now)
+    val phase = GuideModel.phase(slot, now, live)
     val times = "${clock(slot.startMs)} – ${clock(slot.stopMs)}"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
         if (phase == GuideModel.Phase.LIVE) {
@@ -152,14 +153,13 @@ private fun StageClock(
                 stringResource(R.string.player_on_now),
                 fontSize = ThemeSpec.Type.micro,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = ThemeSpec.Type.trackCaps,
                 color = ThemeSemantics.live,
                 maxLines = 1,
             )
         }
         Text(
             when (phase) {
-                GuideModel.Phase.LIVE -> "$times  ·  ${GuideModel.leftLabel(slot, now)}"
+                GuideModel.Phase.LIVE -> "$times  ·  ${endsInLabel(slot, now, live)}"
                 GuideModel.Phase.FUTURE -> "$times  ·  ${startsInLabel(slot.startMs - now)}"
                 GuideModel.Phase.PAST -> stringResource(R.string.player_aired, times)
             },
@@ -169,12 +169,17 @@ private fun StageClock(
             maxLines = 1,
         )
         if (phase == GuideModel.Phase.LIVE) {
-            Box(Modifier.weight(1f, fill = false).width(140.dp).height(4.dp).clip(CircleShape).background(inks.track)) {
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .width(140.dp)
+                    .height(4.dp)
+                    .background(inks.track),
+            ) {
                 Box(
                     Modifier
                         .fillMaxWidth(GuideModel.progress(slot, now))
                         .fillMaxHeight()
-                        .clip(CircleShape)
                         .playerLit(),
                 )
             }
@@ -253,7 +258,15 @@ internal fun ChannelSpotlight(
                 inks = StageInks.picture,
                 caption = name,
                 channelName = shown.name,
-                note = if (GuideData.slots.containsKey(shown.streamId)) stringResource(R.string.player_no_guide_information) else stringResource(R.string.player_loading_guide),
+                note =
+                    if (GuideData.slots.containsKey(
+                            shown.streamId,
+                        )
+                    ) {
+                        stringResource(R.string.player_no_guide_information)
+                    } else {
+                        stringResource(R.string.player_loading_guide)
+                    },
                 titleLines = 2,
                 descriptionLines = 3,
             )
@@ -262,13 +275,30 @@ internal fun ChannelSpotlight(
     }
 }
 
-private fun clock(ms: Long): String = ClockFormat.time(ms, AppPreferences.clock24)
+private fun clock(ms: Long): String = ClockFormat.time(ms, AppPreferences.general.clock24)
 
 /** "Starts in 25 min" / "Starts in 2 h 10 min" for a programme that has not begun. */
 @Composable
 internal fun startsInLabel(untilMs: Long): String {
     val m = (untilMs / 60_000L).coerceAtLeast(1)
     return if (m < 60) stringResource(R.string.player_starts_in_min, m) else stringResource(R.string.player_starts_in_h_min, m / 60, m % 60)
+}
+
+/** "Ending now" / "25 min left" / "2 h 10 min left" for a programme that is on air. */
+@Composable
+internal fun endsInLabel(
+    slot: GuideModel.Slot,
+    now: Long,
+    live: Boolean = false,
+): String {
+    // The slot's end has been and gone, but the thing on screen is still running: saying "Ending now" would be false.
+    if (GuideModel.overrunning(slot, now, live)) return stringResource(R.string.player_running_over)
+    val m = GuideModel.minutesLeft(slot, now)
+    return when {
+        m <= 5 -> stringResource(R.string.live_ending_now)
+        m < 60 -> stringResource(R.string.live_min_left, m)
+        else -> stringResource(R.string.live_h_min_left, m / 60, m % 60)
+    }
 }
 
 /** Fits beside the channel list with the group rail open, inside the safe margin of the 960dp canvas. */

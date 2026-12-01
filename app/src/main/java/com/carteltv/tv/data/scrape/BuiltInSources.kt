@@ -12,8 +12,9 @@ import com.carteltv.tv.core.scatterGather
 import com.carteltv.tv.core.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Searches public torrent indexes directly, so sources exist without any Stremio addon.
@@ -28,27 +29,31 @@ object BuiltInSources {
 
     private val EPISODE_MARK = Regex("""(?i)\bs\d{1,2}e\d{1,3}|\b\d{1,2}x\d{2,3}\b""")
 
+    /**
+     * Releases of [request] from every source that applies. Throws [IOException] when no source answered, or when
+     * the TorBox cache check failed, so a dead network reads as a failure and not as "nothing found".
+     */
     suspend fun search(request: ScrapeRequest, sources: List<ScrapeSource> = SOURCES): List<StremioClient.StreamTuple> = withContext(Dispatchers.IO) {
         if (request.isSeries && (request.season == null || request.episode == null)) return@withContext emptyList()
-        val jobs = sources.filter { it.applies(request) }.map { s -> suspend { logged(s, request) } to false }
+        val answered = AtomicInteger()
+        val jobs = sources.filter { it.applies(request) }.map { s -> suspend { logged(s, request).also { answered.incrementAndGet() } } to false }
         val found = scatterGather(jobs, limits = ScatterGatherLimits(concurrency = 4))
+        if (jobs.isNotEmpty() && answered.get() == 0) throw IOException("No built-in source answered")
         val candidates = candidates(request, found).take(MAX_CHECKED)
         Log.i(TAG, "${request.title}: ${found.size} releases found, ${candidates.size} match the title")
         if (candidates.isEmpty()) return@withContext emptyList()
 
-        val torbox = AppPreferences.torboxToken.takeIf { it.isNotBlank() }
+        val torbox = AppPreferences.debrid.torboxToken.takeIf { it.isNotBlank() }
         val cached = torbox?.let { suspendRunCatching { TorboxClient(it).cachedHashes(candidates.map { c -> c.hash }) }.getOrNull() }
-        if (torbox != null && cached == null) {
-            Log.w(TAG, "TorBox cache check failed; showing nothing rather than results that may need a download")
-            return@withContext emptyList()
-        }
+        // Uncached results would need a download first, so a failed check shows nothing and says so.
+        if (torbox != null && cached == null) throw IOException("TorBox cache check failed")
         Log.i(TAG, "${cached?.size ?: 0} of ${candidates.size} are cached on TorBox")
         toStreams(request, candidates, cached, keepUncached = torbox == null)
     }
 
     private suspend fun logged(source: ScrapeSource, request: ScrapeRequest): List<Release> = try {
         source.search(request).also { Log.i(TAG, "${source.id}: ${it.size} releases") }
-    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+    } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "${source.id} failed: ${HttpSupport.redact(e.message)}")
@@ -104,29 +109,12 @@ object BuiltInSources {
                     title = displayTitle(request),
                     infoHash = r.hash,
                     sources = PUBLIC_TRACKERS.map { "tracker:$it" },
-                    behaviorHints = JsonObject(mapOf("filename" to JsonPrimitive(r.name))),
                     name = "Built-in · ${r.source}",
                     description = listOfNotNull(r.source, ReleaseQuality.group(r.name)).joinToString(" · "),
+                    filename = r.name,
                     cached = isCached,
-                    badges = badges(r, isCached),
+                    sizeBytes = r.sizeBytes.takeIf { it > 0 },
+                    seeders = r.seeders,
                 )
             }
-
-    internal fun badges(r: Release, cached: Boolean): List<String> = listOfNotNull(
-        if (cached) "⚡ TorBox" else null,
-        ReleaseQuality.resolutionLabel(r.name),
-        ReleaseQuality.sourceLabel(r.name),
-        ReleaseQuality.hdrLabel(r.name),
-        ReleaseQuality.codecLabel(r.name),
-        ReleaseQuality.audioLabel(r.name),
-        if (ReleaseQuality.isMultiAudio(r.name)) "MULTI" else null,
-        formatSize(r.sizeBytes),
-        "👤 ${r.seeders}",
-    )
-
-    private fun formatSize(bytes: Long): String? = when {
-        bytes <= 0 -> null
-        bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
-        else -> "%d MB".format(bytes shr 20)
-    }
 }

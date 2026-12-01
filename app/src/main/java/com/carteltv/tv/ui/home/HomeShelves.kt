@@ -1,48 +1,62 @@
 @file:OptIn(
-    androidx.compose.foundation.ExperimentalFoundationApi::class,
-    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    ExperimentalFoundationApi::class,
+    ExperimentalComposeUiApi::class,
 )
 
 package com.carteltv.tv.ui.home
 import android.content.Context
-import com.carteltv.tv.data.trakt.TraktClient
-import com.carteltv.tv.nav.Route
-import com.carteltv.tv.ui.catalog.routeFor
-import com.carteltv.tv.ui.catalog.traktRef
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.key
 import com.carteltv.tv.R
 import com.carteltv.tv.data.apps.LauncherApp
 import com.carteltv.tv.data.espn.EspnScoreboardClient
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.WatchHistoryPreferences
 import com.carteltv.tv.data.stremio.StremioClient
+import com.carteltv.tv.data.trakt.TraktClient
 import com.carteltv.tv.data.watch.WatchHistoryStore
 import com.carteltv.tv.data.watch.WatchNextItem
 import com.carteltv.tv.data.watch.WatchNextRepository
+import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.data.xtream.XtreamClient
-import com.carteltv.tv.data.youtube.YouTubeApiClient
+import com.carteltv.tv.data.youtube.YouTubeVideo
+import com.carteltv.tv.nav.AppLauncher
+import com.carteltv.tv.nav.Route
 import com.carteltv.tv.ui.catalog.CatalogRow
+import com.carteltv.tv.ui.catalog.genreOf
+import com.carteltv.tv.ui.catalog.isAdultCategory
+import com.carteltv.tv.ui.catalog.routeFor
+import com.carteltv.tv.ui.catalog.traktRef
+import com.carteltv.tv.ui.components.DeckShape
 import com.carteltv.tv.ui.components.TvDialogs
 import com.carteltv.tv.ui.hero.BigEvent
 import com.carteltv.tv.ui.live.GuideMetadata
-import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.nav.HomeMenuSpec
 import com.carteltv.tv.ui.nav.HomePinSpec
 import com.carteltv.tv.ui.nav.appMenuSpec
 import com.carteltv.tv.ui.nav.streamingApps
 import kotlinx.coroutines.launch
 
-/** What a channel is airing right now; [progress] is the elapsed share of the programme (0 when unknown). */
+/** What a channel is airing right now, with its slot so the card can show the elapsed share as the clock runs. */
 internal data class NowOn(
     val title: String,
-    val progress: Float,
-)
+    val startSec: Long?,
+    val stopSec: Long?,
+) {
+    /** The elapsed share of the programme at [nowMs]; 0 when the guide gave no usable slot. */
+    fun progressAt(nowMs: Long): Float {
+        val from = startSec ?: return 0f
+        val to = stopSec ?: return 0f
+        if (to <= from) return 0f
+        return ((nowMs / 1000 - from).toFloat() / (to - from)).coerceIn(0f, 1f)
+    }
+}
 
-/** One card on a Home shelf. The class says what the card is; [Shelf.face] says how its row lays it out. */
+/** One card on a Home shelf. The class says what the card is; [Shelf.shape] says how its row lays it out. */
 internal sealed interface ShelfEntry {
     /** Stable key for the lazy row. */
     val key: String
@@ -64,6 +78,10 @@ internal sealed interface ShelfEntry {
         val progress: Float = 0f,
         /** Landscape art for the stage behind, when [art] is a poster. */
         val backdrop: String? = null,
+        /** The hero's synopsis from the listing; [DeckStage] leaves out one that is blank. */
+        val overview: String? = null,
+        /** Finds the hero's synopsis from the provider when the listing carried none. */
+        val loadOverview: (suspend () -> String?)? = null,
         override val menu: (() -> Unit)? = null,
         /** OK starts playback rather than opening a page about the title. */
         val plays: Boolean = false,
@@ -96,17 +114,14 @@ internal sealed interface ShelfEntry {
         val locked: Boolean,
         override val menu: () -> Unit,
     ) : ShelfEntry
-
 }
-
-/** How a row lays its cards out. */
-internal enum class ShelfFace { CARD, LIVE_GAME, UPCOMING, RESULT, CHANNEL, SERVICE }
 
 /** One row of Home. */
 internal data class Shelf(
     val key: String,
     val title: String,
-    val face: ShelfFace,
+    /** Posters for titles, wide frames for games, channels and the 16:9 stills of videos and resume points. */
+    val shape: DeckShape,
     val entries: List<ShelfEntry>,
 )
 
@@ -116,6 +131,27 @@ private fun removeMenu(
     title: String,
     remove: () -> Unit,
 ): () -> Unit = { TvDialogs.menu(title, listOf(removeLabel), onPick = { i -> if (i == 0) remove() }) }
+
+/** One installed app as a card: launch on OK, its options on hold-OK, pinned apps still gated. */
+private fun appEntry(
+    ctx: Context,
+    app: LauncherApp,
+    pins: Map<String, String>,
+    onAppMenu: (HomeMenuSpec) -> Unit,
+    onAppPin: (HomePinSpec) -> Unit,
+    onChanged: () -> Unit,
+): ShelfEntry.App {
+    val locked = app.packageName in pins
+    val launch: () -> Unit = { AppLauncher.openApp(ctx, app.packageName) }
+    return ShelfEntry.App(
+        key = "app:${app.packageName}",
+        title = app.label,
+        onClick = launch,
+        app = app,
+        locked = locked,
+        menu = { onAppMenu(appMenuSpec(ctx, app, locked, launch, onAppPin) { onChanged() }) },
+    )
+}
 
 // Per-row limits: a shelf is a browse past the catalogue, not the catalogue.
 internal const val CARDS_PER_SHELF = 16
@@ -134,7 +170,7 @@ internal const val LIVE_SHELF_CHANNELS = 30
  */
 internal fun buildHomeShelves(
     ctx: Context,
-    recents: List<AppPreferences.RecentEntry>,
+    recents: List<WatchHistoryPreferences.RecentEntry>,
     watchNext: List<WatchNextItem>,
     scores: Map<String, List<EspnScoreboardClient.Score>>,
     bigGames: List<BigEvent>,
@@ -145,7 +181,7 @@ internal fun buildHomeShelves(
     cine: List<CatalogRow>,
     apps: List<LauncherApp>,
     cwArt: Map<String, String> = emptyMap(),
-    ytTrending: List<YouTubeApiClient.YouTubeVideo> = emptyList(),
+    ytTrending: List<YouTubeVideo> = emptyList(),
     recommended: List<StremioClient.Metum> = emptyList(),
     /** Channel refs the viewer chose or watched; they show even when the listings say nothing. */
     ownChannels: Set<String> = emptySet(),
@@ -163,7 +199,7 @@ internal fun buildHomeShelves(
 ): List<Shelf> {
     val client = ProviderSession.current
 
-    // ── Live Sports: today's games, live first, then what is upcoming ──
+    // Live Sports: today's games, live first, then what is upcoming.
     // Two games can share a name (a doubleheader), so the feed's own id tells them apart.
     fun gameKey(
         league: String,
@@ -190,7 +226,7 @@ internal fun buildHomeShelves(
             .distinctBy { (league, s) -> gameKey(league, s) }
             .take(GAMES_PER_ROW)
             .map { (league, s) -> gameEntry(league, s) }
-    val favouriteLeague = AppPreferences.sportsFavoriteLeague
+    val favouriteLeague = AppPreferences.sports.sportsFavoriteLeague
 
     fun gameRow(
         games: List<Pair<String, EspnScoreboardClient.Score>>,
@@ -205,7 +241,7 @@ internal fun buildHomeShelves(
     val comingUp = gameRow(today.filter { (_, s) -> s.state == "pre" }, compareBy { it.second.startMs })
     val results =
         gameRow(
-            scores.flatMap { (league, list) -> list.filter { it.state == "post" }.map { league to it } },
+            scores.flatMap { (league, list) -> list.filter { it.state == "post" && !it.calledOff }.map { league to it } },
             compareByDescending { it.second.startMs },
         )
 
@@ -217,7 +253,7 @@ internal fun buildHomeShelves(
                     if (nowPlaying == null && "live:${s.streamId}" !in ownChannels) return@mapNotNull null
                     ShelfEntry.Channel(
                         key = "live:${s.streamId}",
-                        title = nowPlaying?.title ?: s.name,
+                        title = nowPlaying?.title ?: GuideModel.displayName(s.name),
                         onClick = { onPlay(c.liveUrl(s.streamId), s.name, "live:${s.streamId}") },
                         stream = s,
                         onNow = nowPlaying,
@@ -225,12 +261,12 @@ internal fun buildHomeShelves(
                 }
             }.orEmpty()
 
-    // ── Continue watching: the player's own resume points, then what other apps put in Watch Next ──
+    // Continue watching: the player's own resume points, then what other apps put in Watch Next.
     fun norm(t: String) = titleKey(t)
     // One card per show, as the streaming apps have it: the episode played last stands for its show.
     val resumed = resumeRecents(recents, CARDS_PER_SHELF)
     val seenTitles = resumed.flatMap { listOf(norm(it.title), norm(splitTitle(it.title).name)) }.toSet()
-    val hidden = AppPreferences.hiddenWatchNext()
+    val hidden = AppPreferences.watchHistory.hiddenWatchNext()
     val next =
         watchNext
             .filter { norm(it.title) !in seenTitles && WatchHistoryStore.presentable(it.title) }
@@ -250,11 +286,11 @@ internal fun buildHomeShelves(
                 progress = if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f,
                 menu =
                     removeMenu(ctx.getString(R.string.home_remove_continue), parts.name) {
-                        AppPreferences.removeRecentByRef(e.ref)
+                        AppPreferences.watchHistory.removeRecentByRef(e.ref)
                         onChanged()
                     },
-                onClick = { if (e.url.isNotBlank()) onPlay(e.url, e.title, e.ref) },
-                plays = e.url.isNotBlank(),
+                onClick = { onPlay(e.url, e.title, e.ref) },
+                plays = true,
             )
         } +
             next.map { (w, wnKey) ->
@@ -267,7 +303,7 @@ internal fun buildHomeShelves(
                     progress = w.progress,
                     menu =
                         removeMenu(ctx.getString(R.string.home_remove_continue), w.title) {
-                            AppPreferences.hideWatchNext(wnKey)
+                            AppPreferences.watchHistory.hideWatchNext(wnKey)
                             onChanged()
                         },
                     onClick = { AppLauncher.openApp(ctx, w.packageName) { WatchNextRepository.launch(ctx, w) } },
@@ -315,22 +351,11 @@ internal fun buildHomeShelves(
             )
         }
 
-    val pins = AppPreferences.appPins()
+    val pins = AppPreferences.pin.appPins()
     val serviceShortcuts =
         streamingApps(apps)
             .take(12)
-            .map { app ->
-                val locked = app.packageName in pins
-                val launch: () -> Unit = { AppLauncher.openApp(ctx, app.packageName) }
-                ShelfEntry.App(
-                    key = "svc:${app.packageName}",
-                    title = app.label,
-                    onClick = launch,
-                    app = app,
-                    locked = locked,
-                    menu = { onAppMenu(appMenuSpec(ctx, app, locked, launch, onAppPin) { onChanged() }) },
-                )
-            }
+            .map { app -> appEntry(ctx, app, pins, onAppMenu, onAppPin, onChanged) }
 
     fun vodRow(
         name: String,
@@ -339,13 +364,15 @@ internal fun buildHomeShelves(
         Shelf(
             "vod:$name",
             name,
-            ShelfFace.CARD,
+            DeckShape.POSTER,
             list.take(CARDS_PER_SHELF).map { m ->
                 ShelfEntry.Card(
                     key = "m:${m.streamId}",
-                    title = m.name,
+                    title = m.title.name,
                     art = m.icon,
-                    subtitle = m.rating?.toFloatOrNull()?.takeIf { it > 0f }?.let { ctx.getString(R.string.home_rated, it) },
+                    subtitle = m.score?.label,
+                    // A panel lists a title without its plot; the hero asks for it once the card is picked.
+                    loadOverview = client?.let { c -> { c.vodInfo(m.streamId)?.plot } },
                     onClick = { client?.let { c -> onPlay(c.movieUrl(m.streamId, m.ext), m.name, "movie:${m.streamId}") } },
                     plays = true,
                 )
@@ -355,12 +382,13 @@ internal fun buildHomeShelves(
     val streamingRows =
         client?.let { c ->
             val byCategory = movies.groupBy { it.categoryId.orEmpty() }
-            val named = vodCategories.filter { !byCategory[it.category_id].isNullOrEmpty() }
-            val preferred = listOf(
-                "new" to ctx.getString(R.string.home_row_new),
-                "series" to ctx.getString(R.string.home_row_series),
-                "kid" to ctx.getString(R.string.home_row_kids),
-            )
+            val named = vodCategories.filter { !byCategory[it.category_id].isNullOrEmpty() && !isAdultCategory(it) }
+            val preferred =
+                listOf(
+                    "new" to ctx.getString(R.string.home_row_new),
+                    "series" to ctx.getString(R.string.home_row_series),
+                    "kid" to ctx.getString(R.string.home_row_kids),
+                )
             val picked = mutableListOf<Shelf>()
             val used = mutableSetOf<String>()
             preferred.forEach { (hint, label) ->
@@ -371,7 +399,10 @@ internal fun buildHomeShelves(
                 }
             }
             val remaining = named.filter { it.category_id !in used }.take((CATALOG_ROWS - picked.size).coerceAtLeast(0))
-            remaining.forEach { cat -> picked += vodRow(cat.category_name.ifBlank { ctx.getString(R.string.nav_on_demand) }, byCategory[cat.category_id].orEmpty()) }
+            remaining.forEach { cat ->
+                picked +=
+                    vodRow(genreOf(cat).ifBlank { ctx.getString(R.string.nav_on_demand) }, byCategory[cat.category_id].orEmpty())
+            }
             if (picked.isEmpty() && movies.isNotEmpty()) listOf(vodRow(ctx.getString(R.string.nav_on_demand), movies)) else picked
         } ?: run {
             val rows = cine.filter { it.items.isNotEmpty() }
@@ -380,14 +411,19 @@ internal fun buildHomeShelves(
                     Shelf(
                         "cine:${row.title}",
                         row.title,
-                        ShelfFace.CARD,
+                        DeckShape.POSTER,
                         row.items.take(CARDS_PER_SHELF).map { m ->
                             ShelfEntry.Card(
                                 key = "c:${m.id}",
                                 title = m.name,
                                 art = m.poster ?: m.background,
                                 backdrop = m.background,
-                                subtitle = listOfNotNull(m.releaseInfo?.take(4), m.imdbRating).filter { it.isNotBlank() }.joinToString(" \u00b7 ").ifBlank { null },
+                                subtitle =
+                                    listOfNotNull(
+                                        m.releaseInfo?.take(4),
+                                        m.score?.label,
+                                    ).filter { it.isNotBlank() }.joinToString(" \u00b7 ").ifBlank { null },
+                                overview = m.description,
                                 onClick = { onCine(m) },
                             )
                         },
@@ -399,9 +435,16 @@ internal fun buildHomeShelves(
                         Shelf(
                             "popular",
                             ctx.getString(R.string.home_row_popular),
-                            ShelfFace.CARD,
+                            DeckShape.POSTER,
                             row.items.take(24).map { m ->
-                                ShelfEntry.Card(key = "c:${m.id}", title = m.name, art = m.poster ?: m.background, backdrop = m.background, onClick = { onCine(m) })
+                                ShelfEntry.Card(
+                                    key = "c:${m.id}",
+                                    title = m.name,
+                                    art = m.poster ?: m.background,
+                                    backdrop = m.background,
+                                    overview = m.description,
+                                onClick = { onCine(m) },
+                                )
                             },
                         )
                     },
@@ -409,7 +452,7 @@ internal fun buildHomeShelves(
             }
         }
 
-    // ── Recommended: nothing a catalogue row above already shows, however it is spelled there ──
+    // Recommended: nothing a catalogue row above already shows, however it is spelled there.
     val catalogueTitles = streamingRows.flatMap { it.entries }.map { it.title }
     val recommendedShelf =
         unseenTitles(recommended, catalogueTitles) { it.name }.take(CARDS_PER_SHELF).map { m ->
@@ -417,24 +460,63 @@ internal fun buildHomeShelves(
                 key = "rec:${m.id}",
                 title = m.name,
                 art = m.poster ?: m.background,
-                subtitle = listOfNotNull(m.releaseInfo?.take(4), m.imdbRating).filter { it.isNotBlank() }.joinToString(" \u00b7 ").ifBlank { null },
+                subtitle =
+                    listOfNotNull(
+                        m.releaseInfo?.take(4),
+                        m.score?.label,
+                    ).filter { it.isNotBlank() }.joinToString(" \u00b7 ").ifBlank { null },
+                overview = m.description,
                 onClick = { onCine(m) },
             )
         }
 
-    val shelves = buildList<Shelf> {
-        // Games in play lead the page; the labelled continuation shelf follows.
-        if (live.isNotEmpty()) add(Shelf("sports", ctx.getString(R.string.home_row_live_sports), ShelfFace.LIVE_GAME, live))
-        if (watching.isNotEmpty()) add(Shelf("continue", ctx.getString(R.string.catalog_continue_watching), ShelfFace.CARD, watching))
-        if (myListShelf.isNotEmpty()) add(Shelf("mylist", ctx.getString(R.string.home_row_my_list), ShelfFace.CARD, myListShelf))
-        if (episodeShelf.isNotEmpty()) add(Shelf("episodes", ctx.getString(R.string.home_row_new_episodes), ShelfFace.CARD, episodeShelf))
-        if (comingUp.isNotEmpty()) add(Shelf("sports:upcoming", ctx.getString(R.string.home_row_upcoming), ShelfFace.UPCOMING, comingUp))
-        if (results.isNotEmpty()) add(Shelf("sports:results", ctx.getString(R.string.home_row_results), ShelfFace.RESULT, results))
-        if (liveNow.isNotEmpty()) add(Shelf("live", ctx.getString(R.string.nav_live), ShelfFace.CHANNEL, liveNow))
-        if (ytShelf.isNotEmpty()) add(Shelf("yt-trending", ctx.getString(R.string.home_row_youtube), ShelfFace.CARD, ytShelf))
-        if (serviceShortcuts.isNotEmpty()) add(Shelf("streaming-services", ctx.getString(R.string.home_row_streaming), ShelfFace.SERVICE, serviceShortcuts))
-        streamingRows.forEach { add(it) }
-        if (recommendedShelf.isNotEmpty()) add(Shelf("recommended", ctx.getString(R.string.home_row_cinemas), ShelfFace.CARD, recommendedShelf))
-    }.distinctBy { it.key }
-    return arrangeRows(shelves, AppPreferences.homeRows(), AppPreferences.hiddenHomeRows()) { it.key }
+    val shelves =
+        buildList<Shelf> {
+            // Games in play lead the page; the labelled continuation shelf follows.
+            if (live.isNotEmpty()) add(Shelf("sports", ctx.getString(R.string.home_row_live_sports), DeckShape.WIDE, live))
+            if (watching.isNotEmpty()) add(Shelf("continue", ctx.getString(R.string.catalog_continue_watching), DeckShape.WIDE, watching))
+            if (myListShelf.isNotEmpty()) add(Shelf("mylist", ctx.getString(R.string.home_row_my_list), DeckShape.POSTER, myListShelf))
+            if (episodeShelf.isNotEmpty()) {
+                add(
+                    Shelf("episodes", ctx.getString(R.string.home_row_new_episodes), DeckShape.WIDE, episodeShelf),
+                )
+            }
+            if (comingUp.isNotEmpty()) add(Shelf("sports:upcoming", ctx.getString(R.string.home_row_upcoming), DeckShape.WIDE, comingUp))
+            if (results.isNotEmpty()) add(Shelf("sports:results", ctx.getString(R.string.home_row_results), DeckShape.WIDE, results))
+            if (liveNow.isNotEmpty()) add(Shelf("live", ctx.getString(R.string.nav_live), DeckShape.WIDE, liveNow))
+            if (ytShelf.isNotEmpty()) add(Shelf("yt-trending", ctx.getString(R.string.home_row_youtube), DeckShape.WIDE, ytShelf))
+            if (serviceShortcuts.isNotEmpty()) {
+                add(
+                    Shelf("streaming-services", ctx.getString(R.string.home_row_streaming), DeckShape.TILE, serviceShortcuts),
+                )
+            }
+            streamingRows.forEach { add(it) }
+            if (recommendedShelf.isNotEmpty()) {
+                add(
+                    Shelf("recommended", ctx.getString(R.string.home_row_cinemas), DeckShape.POSTER, recommendedShelf),
+                )
+            }
+        }.distinctBy { it.key }
+    return arrangeRows(shelves, AppPreferences.home.homeRows(), AppPreferences.home.hiddenHomeRows()) { it.key }
+}
+
+/**
+ * Every installed app as one rail, for the reduced launch: the deck still has something to offer and nothing on
+ * it needs a provider or the vault. Null when the TV lists no apps, so Home falls back to its own empty pane.
+ */
+internal fun appsShelf(
+    ctx: Context,
+    apps: List<LauncherApp>,
+    onAppMenu: (HomeMenuSpec) -> Unit,
+    onAppPin: (HomePinSpec) -> Unit,
+    onChanged: () -> Unit,
+): Shelf? {
+    if (apps.isEmpty()) return null
+    val pins = AppPreferences.pin.appPins()
+    return Shelf(
+        "apps",
+        ctx.getString(R.string.nav_apps),
+        DeckShape.TILE,
+        apps.map { app -> appEntry(ctx, app, pins, onAppMenu, onAppPin, onChanged) },
+    )
 }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.carteltv.tv.data.network.Connectivity
 import com.carteltv.tv.data.network.HttpSupport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -86,7 +88,7 @@ object Lightning {
     }
 
     fun watch(lat: Double, lon: Double) {
-        if (kotlin.math.abs(lat - watchLat) > 0.5 || kotlin.math.abs(lon - watchLon) > 0.5) {
+        if (abs(lat - watchLat) > 0.5 || abs(lon - watchLon) > 0.5) {
             synchronized(strikes) { strikes.clear() }
             version++
         }
@@ -107,9 +109,9 @@ object Lightning {
     private suspend fun runLoop() {
         var attempt = 0
         while (scope.isActive) {
-            if (!com.carteltv.tv.data.network.Connectivity.isOnline) {
+            if (!Connectivity.isOnline) {
                 link = Link.RECONNECTING
-                com.carteltv.tv.data.network.Connectivity.awaitOnline()
+                Connectivity.awaitOnline()
                 attempt = 0
             }
             link = if (attempt == 0) Link.CONNECTING else Link.RECONNECTING
@@ -152,7 +154,7 @@ object Lightning {
     }
 
     private fun ingest(raw: String) {
-        val s = runCatching {
+        val s = suspendRunCatching {
             val o = HttpSupport.json.parseToJsonElement(decode(raw)).jsonObject
             val ns = o["time"]?.jsonPrimitive?.content?.toLongOrNull() ?: return
             val lat = o["lat"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: return

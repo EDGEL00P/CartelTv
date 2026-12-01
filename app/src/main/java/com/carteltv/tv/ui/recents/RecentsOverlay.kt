@@ -2,23 +2,18 @@ package com.carteltv.tv.ui.recents
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -31,45 +26,53 @@ import com.carteltv.tv.R
 import com.carteltv.tv.data.apps.AppLaunchHistory
 import com.carteltv.tv.data.apps.InstalledAppsCache
 import com.carteltv.tv.data.apps.LauncherApp
-import com.carteltv.tv.ui.components.Chip
 import com.carteltv.tv.ui.components.EmptyState
 import com.carteltv.tv.ui.components.PageLoading
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.awaitFocus
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.components.entryFocus
-import com.carteltv.tv.ui.components.railEdgeFade
+import com.carteltv.tv.ui.components.keyFocusTarget
+import com.carteltv.tv.ui.components.scrollEdgeFade
+import com.carteltv.tv.ui.components.trapFocus
 import com.carteltv.tv.ui.components.railWrapItem
 import com.carteltv.tv.ui.components.railWrapToStart
 import com.carteltv.tv.ui.components.rememberAppIcon
+import com.carteltv.tv.ui.components.rememberKeyFocusRegistry
 import com.carteltv.tv.ui.components.rememberRailWrapState
 import com.carteltv.tv.ui.components.restoreRowFocus
+import com.carteltv.tv.ui.components.tryFocus
 import com.carteltv.tv.nav.AppLauncher
 import com.carteltv.tv.ui.nav.PagePadding
 import com.carteltv.tv.ui.nav.ScreenPage
 import com.carteltv.tv.ui.nav.cardSurface
-import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Native TV Recent Apps Switcher.
  *
- * Shows recently foregrounded apps as large glass cards side-by-side:
+ * Shows recently foregrounded apps as large cards side-by-side:
  *  - OK launches the app and dismisses the switcher
  *  - DPAD UP closes the app's background process and removes the card
  *  - BACK dismisses
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun RecentsOverlay(onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val firstCard = remember { FocusRequester() }
     var items by remember { mutableStateOf<List<LauncherApp>?>(null) }
     val dismissed = remember { mutableStateListOf<String>() }
+    val cardFocus = rememberKeyFocusRegistry()
+    // A dismissed card whose neighbour sat past the row's edge: the neighbour takes focus once it slides into its place.
+    var focusNext by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusNext) {
+        val next = focusNext ?: return@LaunchedEffect
+        withFrameNanos { }
+        cardFocus[next]?.awaitFocus()
+        focusNext = null
+    }
 
     BackHandler { onClose() }
 
@@ -92,13 +95,7 @@ fun RecentsOverlay(onClose: () -> Unit) {
                     } else {
                         false
                     }
-                }.focusProperties {
-                    // Keep focus trapped inside the overlay; BACK/ESCAPE handled above.
-                    left = FocusRequester.Cancel
-                    right = FocusRequester.Cancel
-                    up = FocusRequester.Cancel
-                    down = FocusRequester.Cancel
-                },
+                }.trapFocus(),
     ) {
         // A switcher holds a handful of cards, so they sit in the middle of the page instead of at its top.
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -109,22 +106,15 @@ fun RecentsOverlay(onClose: () -> Unit) {
                 }
 
                 visible.isEmpty() -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(stringResource(R.string.recents_empty))
-                        Spacer(Modifier.height(ThemeSpec.Space.cozy))
-                        // The only control on this page, so it is also the entry focus: ring, lift and fill land on it at once.
-                        Chip(
-                            androidx.compose.ui.res
-                                .stringResource(com.carteltv.tv.R.string.recents_back_dismiss),
-                            selected = false,
-                            modifier = Modifier.entryFocus(requester = firstCard),
-                            onClick = onClose,
-                        )
-                    }
+                    EmptyState(
+                        stringResource(R.string.recents_empty),
+                        hint = stringResource(R.string.recents_empty_hint),
+                        actionLabel = stringResource(R.string.common_back),
+                        onAction = onClose,
+                    )
                 }
 
-                // One switcher rail now: the row wraps its height, so the centring Box finally puts the cards
-                // mid-page like the stock TV switcher, instead of a grid that filled the page from its top.
+                // One rail that wraps its height, so the centring Box puts the cards mid-page like the stock TV switcher.
                 else -> {
                     val rowState = rememberLazyListState()
                     val wrapState = rememberRailWrapState()
@@ -134,7 +124,7 @@ fun RecentsOverlay(onClose: () -> Unit) {
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = ThemeSpec.Space.md)
-                                .railEdgeFade(rowState)
+                                .scrollEdgeFade(rowState)
                                 .railWrapToStart(wrapState, rowState, visible.size, firstCard)
                                 .restoreRowFocus(),
                         contentPadding = PagePadding,
@@ -143,27 +133,26 @@ fun RecentsOverlay(onClose: () -> Unit) {
                         itemsIndexed(visible, key = { _, app -> app.packageName }) { idx, app ->
                             RecentAppCard(
                                 app = app,
-                                // Keyed on the count: dismissing a card makes the next one the entry card.
                                 modifier =
                                     Modifier
                                         .railWrapItem(wrapState, idx)
+                                        .keyFocusTarget(cardFocus, RECENTS_ZONE, app.packageName)
                                         .then(
                                             if (idx == 0) {
-                                                Modifier.entryFocus(key = visible.size, requester = firstCard)
+                                                Modifier.entryFocus(requester = firstCard)
                                             } else {
                                                 Modifier
                                             },
                                         ),
                                 onOpen = { AppLauncher.openApp(ctx, app.packageName, onOpened = onClose) },
                                 onDismissApp = {
+                                    // The card leaves while it holds focus, so the next card takes it, or the one
+                                    // before when it was the last; never the first card of the row.
+                                    val next = (visible.getOrNull(idx + 1) ?: visible.getOrNull(idx - 1))?.packageName
+                                    if (next != null && cardFocus[next]?.tryFocus() != true) focusNext = next
                                     dismissed.add(app.packageName)
-                                    scope.launch(Dispatchers.IO) { AppLaunchHistory.closeApp(ctx, app.packageName) }
-                                    if (visible.size <= 1) {
-                                        scope.launch {
-                                            delay(220)
-                                            onClose()
-                                        }
-                                    }
+                                    AppLaunchHistory.closeApp(ctx, app.packageName)
+                                    if (visible.size <= 1) onClose()
                                 },
                             )
                         }
@@ -174,8 +163,13 @@ fun RecentsOverlay(onClose: () -> Unit) {
     }
 }
 
-/** Rail width for a recent-app card: icon and label beside each other, with the caption clearing below, like the stock TV switcher. */
+/** Focus memory zone of the switcher's cards, keyed by package. */
+private const val RECENTS_ZONE = "recents"
+
+/** Rail width for a recent-app card: icon and label beside each other, with the focused card's hint below. */
 private val RecentCardW = 220.dp
+
+private val RecentIconSize = 44.dp
 
 @Composable
 private fun RecentAppCard(
@@ -192,7 +186,7 @@ private fun RecentAppCard(
         modifier =
             modifier
                 .width(RecentCardW)
-                .heightIn(min = 164.dp)
+                .aspectRatio(16f / 9f)
                 .cardSurface(focused, ThemeSpec.Focus.liftCompact)
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
@@ -201,21 +195,16 @@ private fun RecentAppCard(
                     } else {
                         false
                     }
-                }.clickableNoIndication(interaction, onOpen)
+                }.clickableTv(interaction, onClick = onOpen)
                 .padding(ThemeSpec.Space.md),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (iconBmp != null) {
-                val iconShape = RoundedCornerShape(ThemeSpec.Card.corner)
                 Image(
                     bitmap = iconBmp,
-                    contentDescription = app.label,
-                    modifier =
-                        Modifier
-                            .size(44.dp)
-                            .clip(iconShape)
-                            .border(1.dp, if (focused) ThemeSemantics.accent else ThemeSemantics.hairline, iconShape),
+                    contentDescription = null,
+                    modifier = Modifier.size(RecentIconSize).clip(RoundedCornerShape(ThemeSpec.Card.corner)),
                 )
                 Spacer(Modifier.width(ThemeSpec.Space.cozy))
             }
@@ -230,22 +219,18 @@ private fun RecentAppCard(
                 )
             }
         }
-        // The card's ring and lift already say "focused"; the caption keeps one quiet colour in both states,
-        // with a live accent dot marking a running app that is not currently focused.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!focused) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(ThemeSemantics.accent))
-                Spacer(Modifier.width(ThemeSpec.Space.xs))
-            }
+        // The history cannot tell a running app from one used earlier, so the card states no status; the focused
+        // card says what its keys do.
+        if (focused) {
             Text(
-                stringResource(if (focused) R.string.recents_hint else R.string.recents_running),
+                stringResource(R.string.recents_hint),
                 fontSize = ThemeSpec.Type.label,
-                color = if (focused) ThemeSemantics.textSecondary else ThemeSemantics.accent,
+                color = ThemeSemantics.textSecondary,
                 fontFamily = ThemeSpec.Font.broadcast,
                 letterSpacing = TextUnit.Unspecified,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

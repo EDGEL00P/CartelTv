@@ -5,8 +5,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.util.Log
+import com.carteltv.tv.alert.KickoffAlertScheduler
+import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.engine.stability.ExactAlarms
 import com.carteltv.tv.engine.stability.SecretVault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -16,7 +19,6 @@ import kotlinx.serialization.encodeToString
  * AlarmManager alarms, reboot-survivable via BOOT_COMPLETED re-arm.
  */
 object RecordingScheduler {
-
     @Serializable
     data class Job(
         val id: String,
@@ -34,48 +36,54 @@ object RecordingScheduler {
         /** The league and scoreboard name of the game being recorded; null for an ordinary programme. */
         val feed: String? = null,
         val game: String? = null,
+        /** The [SeriesRecordings] series this airing was booked for; null for a one-off. */
+        val series: String? = null,
     )
 
     /** Alarm time: program start pulled forward by the before-padding. */
     fun armTime(job: Job): Long = job.startMs - job.padBeforeMs.coerceAtLeast(0L)
 
     /** Capture length: program length plus both paddings. */
-    fun captureDuration(job: Job): Long =
-        job.durationMs + job.padBeforeMs.coerceAtLeast(0L) + job.padAfterMs.coerceAtLeast(0L)
+    fun captureDuration(job: Job): Long = job.durationMs + job.padBeforeMs.coerceAtLeast(0L) + job.padAfterMs.coerceAtLeast(0L)
 
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.json
+    private val json get() = HttpSupport.json
 
     // All ledger read-modify-writes share this lock: schedule (UI), prune (IO catch-up),
     // and TriggerReceiver (main) would otherwise lose one side's update.
     private val ledgerLock = Any()
 
     fun all(): List<Job> =
-        SecretVault.decrypt(AppPreferences.scheduledJobsRaw)?.let { raw ->
+        SecretVault.decrypt(AppPreferences.general.scheduledJobsRaw, "sched_jobs")?.let { raw ->
             runCatching { json.decodeFromString<List<Job>>(raw) }.getOrDefault(emptyList())
         } ?: emptyList()
 
     private fun write(jobs: List<Job>) {
         // Encrypt may fail (null): skip the write rather than blank the ledger.
-        val cipher = SecretVault.encrypt(json.encodeToString(jobs)) ?: return
-        AppPreferences.scheduledJobsRaw = cipher
+        val cipher = SecretVault.encrypt(json.encodeToString(jobs), "sched_jobs") ?: return
+        AppPreferences.general.scheduledJobsRaw = cipher
     }
 
     /** One arming law: exact when permitted, inexact-while-idle otherwise (mirrors schedule()). */
-    private fun arm(am: AlarmManager, startMs: Long, pi: PendingIntent) {
-        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, startMs, pi)   // inexact fallback
-        } else {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, startMs, pi)
-        }
+    private fun arm(
+        ctx: Context,
+        startMs: Long,
+        pi: PendingIntent,
+    ) {
+        runCatching { ExactAlarms.set(ctx, startMs, pi) }.onFailure { Log.w(TAG, "alarm not armed", it) }
     }
 
-    private fun alarmManager(ctx: Context) =
-        ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private const val TAG = "RecordingScheduler"
 
-    private fun pi(ctx: Context, job: Job): PendingIntent {
-        val i = Intent(ctx, TriggerReceiver::class.java)
-            .setAction("com.carteltv.tv.recording.TRIGGER")
-            .putExtra("job", json.encodeToString(job))
+    private fun alarmManager(ctx: Context) = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    private fun pi(
+        ctx: Context,
+        job: Job,
+    ): PendingIntent {
+        val i =
+            Intent(ctx, TriggerReceiver::class.java)
+                .setAction("com.carteltv.tv.recording.TRIGGER")
+                .putExtra("job", json.encodeToString(job))
         // Id-distinct request code: two jobs hashing alike must not share a
         // PendingIntent (the later arm would silently erase the earlier).
         val requestCode = (job.id.hashCode() * 31 + job.startMs.hashCode())
@@ -89,73 +97,123 @@ object RecordingScheduler {
 
     /** Schedules a capture to device storage, padded by the user's DVR padding preferences. */
     fun schedule(
-        ctx: Context, title: String, url: String, startMs: Long, durationMs: Long,
-        feed: String? = null, game: String? = null,
+        ctx: Context,
+        title: String,
+        url: String,
+        startMs: Long,
+        durationMs: Long,
+        feed: String? = null,
+        game: String? = null,
+        series: String? = null,
     ): Job {
-        val job = Job(
-            id = "sched_${System.currentTimeMillis()}",
-            title = title, url = url, startMs = startMs, durationMs = durationMs,
-            padBeforeMs = (AppPreferences.recPadBeforeMin * 60_000L).coerceAtLeast(0L),
-            padAfterMs = (AppPreferences.recPadAfterMin * 60_000L).coerceAtLeast(0L),
-            feed = feed, game = game,
-        )
+        val job =
+            Job(
+                id = "sched_${System.currentTimeMillis()}",
+                title = title,
+                url = url,
+                startMs = startMs,
+                durationMs = durationMs,
+                padBeforeMs = (AppPreferences.general.recPadBeforeMin * 60_000L).coerceAtLeast(0L),
+                padAfterMs = (AppPreferences.general.recPadAfterMin * 60_000L).coerceAtLeast(0L),
+                feed = feed,
+                game = game,
+                series = series,
+            )
         synchronized(ledgerLock) { write(all() + job) }
 
-        val am = alarmManager(ctx)
-        arm(am, armTime(job), pi(ctx, job))
+        arm(ctx, armTime(job), pi(ctx, job))
         return job
     }
 
-    fun cancel(ctx: Context, jobId: String): Boolean = synchronized(ledgerLock) {
-        val jobs = all()
-        val victim = jobs.firstOrNull { it.id == jobId } ?: return false
-        alarmManager(ctx).cancel(pi(ctx, victim))
-        write(jobs.filterNot { it.id == jobId })
-        return true
-    }
+    fun cancel(
+        ctx: Context,
+        jobId: String,
+    ): Boolean =
+        synchronized(ledgerLock) {
+            val jobs = all()
+            val victim = jobs.firstOrNull { it.id == jobId } ?: return false
+            alarmManager(ctx).cancel(pi(ctx, victim))
+            write(jobs.filterNot { it.id == jobId })
+            return true
+        }
 
-    /** Due jobs, WITHOUT pruning — the caller must prune only after a start was accepted,
-     *  otherwise a refused foreground start (API 31+ cold start) silently loses the recording. */
-    fun dueNow(ctx: Context): List<Job> {
+    /** When the padded capture window closes. */
+    fun endTime(job: Job): Long = armTime(job) + captureDuration(job)
+
+    /** Whether a capture over [fromMs] to [untilMs] would cut into a booked or running one: one capture runs at a time. */
+    fun clashes(
+        fromMs: Long,
+        untilMs: Long,
+    ): Boolean =
+        all().any { fromMs < endTime(it) && armTime(it) < untilMs } ||
+            (RecordingService.capturing && fromMs < RecordingService.captureEndsAt)
+
+    /** Fires every job whose alarm time has passed, for a process that died or was off when an alarm was due. */
+    fun fireDue(ctx: Context) {
         val now = System.currentTimeMillis()
-        return all().filter { armTime(it) <= now }
+        all().filter { armTime(it) <= now }.forEach { fire(ctx, it) }
     }
 
-    /** Drop a fired job from the ledger. Call only after its start was accepted. */
-    fun prune(ctx: Context, job: Job) = synchronized(ledgerLock) {
-        write(all().filterNot { it.id == job.id })
-    }
-
-    /** A start was refused: retry shortly instead of dropping or replaying immediately. */
-    fun retrySoon(ctx: Context, job: Job, retryMs: Long = 2 * 60_000L) {
-        arm(alarmManager(ctx), System.currentTimeMillis() + retryMs, pi(ctx, job))
-    }
-
-    /** Re-arms every future job after reboot. Guarded: exact alarms may be revoked (would throw). */
-    fun rearmAll(ctx: Context) {
-        val am = alarmManager(ctx)
-        val now = System.currentTimeMillis()
-        all().filter { armTime(it) > now }.forEach { job ->
-            arm(am, armTime(job), pi(ctx, job))
+    /**
+     * Starts [job] for what is left of its window and drops it from the ledger. One lock covers the check, the
+     * start and the drop, so the alarm and the app-start catch-up never both start it. A job whose window has
+     * closed is dropped unstarted; a refused background start (API 31+) keeps the job and retries shortly.
+     */
+    private fun fire(
+        ctx: Context,
+        job: Job,
+    ) {
+        synchronized(ledgerLock) {
+            val jobs = all()
+            if (jobs.none { it.id == job.id }) return
+            if (endTime(job) > System.currentTimeMillis()) {
+                try {
+                    RecordingService.start(ctx, job)
+                } catch (_: IllegalStateException) {
+                    retrySoon(ctx, job)
+                    return
+                }
+            }
+            write(jobs.filterNot { it.id == job.id })
         }
     }
 
-    /** Alarm receiver: kicks the RecordingService at fire time and prunes the job so restarts never replay it. */
+    private fun retrySoon(
+        ctx: Context,
+        job: Job,
+    ) {
+        arm(ctx, System.currentTimeMillis() + RETRY_MS, pi(ctx, job))
+    }
+
+    private const val RETRY_MS = 2 * 60_000L
+
+    /** Re-arms every future job after a reboot or a change to the exact-alarm grant. */
+    fun rearmAll(ctx: Context) {
+        val now = System.currentTimeMillis()
+        all().filter { armTime(it) > now }.forEach { job -> arm(ctx, armTime(job), pi(ctx, job)) }
+    }
+
+    /** Arms every pending job the moment the viewer allows exact alarms, so none stays on its inexact alarm. */
+    class ExactAlarmReceiver : BroadcastReceiver() {
+        override fun onReceive(
+            ctx: Context,
+            intent: Intent,
+        ) {
+            if (!ExactAlarms.isGrantChanged(intent) || !ExactAlarms.allowed(ctx)) return
+            rearmAll(ctx.applicationContext)
+            KickoffAlertScheduler.rearmAll(ctx.applicationContext)
+        }
+    }
+
+    /** Alarm receiver: fires the job at its alarm time. */
     class TriggerReceiver : BroadcastReceiver() {
-        override fun onReceive(ctx: Context, intent: Intent) {
+        override fun onReceive(
+            ctx: Context,
+            intent: Intent,
+        ) {
             val jobJson = intent.getStringExtra("job") ?: return
             val job = runCatching { json.decodeFromString<Job>(jobJson) }.getOrNull() ?: return
-            val appCtx = ctx.applicationContext
-            // Background starts can be refused on Android 12+; retry shortly and keep the job queued if so.
-            try {
-                RecordingService.start(appCtx, job)
-            } catch (_: IllegalStateException) {
-                runCatching { retrySoon(appCtx, job) }
-                return
-            }
-            // A start was accepted above, so the prune law is satisfied; prune() keeps the
-            // whole read-modify-write under ledgerLock so a concurrent alarm cannot resurrect this job.
-            prune(appCtx, job)
+            fire(ctx.applicationContext, job)
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.carteltv.tv.ui.youtube
 
+import com.carteltv.tv.data.youtube.YouTubeVideoId
+
 /**
  * Lets a YouTube item opened from Home or Continue watching land straight on playback. A watch-page URL is HTML,
  * not media: only the YouTube screen resolves it to streams, so the generic player must never be handed one.
@@ -11,14 +13,17 @@ object YouTubeDeepLink {
 
     @Volatile private var pending: Request? = null
 
-    /** The video a `yt:<id>` reference names, or null when [refId] is not a YouTube reference. */
+    /** The video a `yt:<id>` reference names, or null when [refId] is not a YouTube reference or names no video. */
     fun requestFor(refId: String, title: String): Request? =
         refId.takeIf { it.startsWith(REF_PREFIX) }
             ?.removePrefix(REF_PREFIX)
-            ?.takeIf { it.isNotBlank() }
+            ?.let { YouTubeVideoId.normalize(it) }
             ?.let { Request(it, title) }
 
-    fun post(request: Request) { pending = request }
+    /** Queues [request]; one that names no video is dropped rather than opening a player that cannot play it. */
+    fun post(request: Request) {
+        YouTubeVideoId.normalize(request.videoId)?.let { pending = Request(it, request.title) }
+    }
 
     fun take(): Request? = pending.also { pending = null }
 }

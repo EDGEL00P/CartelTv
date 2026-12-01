@@ -9,53 +9,77 @@ engine/mat/MatPacker.kt is a Kotlin port of Kodi's CPackerMAT:
   SPDX-License-Identifier: GPL-2.0-or-later
 The file header carries these notices and must keep them.
 
+engine/stability/ConnectionBudget.kt is derived from OwnTV_Core's
+core/src/main/java/tv/own/owntv/core/live/ConnectionBudget.kt (https://github.com/ahXN00/OwnTV_Core).
+  Licensed under GPL-3.0 (GPLv3, as the OwnTV_Core repository states it).
+
+data/espn/LeagueStandings.kt is derived from NuvioPlusIPTV's
+app/src/main/java/com/nuvio/tv/livetv/sports/SportsStandings.kt (https://github.com/homelessbrian/NuvioPlusIPTV).
+  Licensed under GPL-3.0.
+
+engine/playback/RingFile.kt and engine/playback/LivePause.kt are derived from Ultra TV's
+CircularFileBuffer and TimeshiftProxy (https://github.com/vantaflow/ultra-tv).
+  Copyright (c) 2026 Ultra TV contributors. Licensed under the MIT License.
+
 Third-party assets:
   Phosphor Icons, phosphor-icons/core v2.0.8 (app/src/main/res/drawable/ph_*.xml, converted unchanged from the SVGs).
     Copyright (c) 2020-2023 Phosphor Icons. MIT License.
   Meteocons weather icons, @meteocons/svg-static 3.0.0-next.10 by Bas Milius.
-    Original fill-style SVGs: third_party/meteocons-svg-3.0.0-next.10/.
     Android vector conversions: app/src/main/res/drawable/mc_*_svg.xml. MIT License.
     Night faces (mc_*_night*_svg.xml) are those conversions with the sun replaced by a crescent moon drawn for this app.
-  Weather photograph (app/src/main/res/drawable-nodpi/wx_snow.jpg), cropped to 16:9 and resized.
-    Wikimedia Commons, CC0 1.0 Public Domain Dedication; no attribution required, credited here anyway:
-    Fog covers Hurricane Ridge (Unsplash).jpg by Jeremy Gallman jeremyfilm
-  Theme photographs (app/src/main/res/drawable-nodpi/theme_*.jpg), cropped to 16:9 and resized.
-    Scenery: Wikimedia Commons, CC0 1.0 Public Domain Dedication (originally Unsplash); credited here anyway:
-    spring_day: Pink-blossom-novosibirsk by Kseniya Petukhova; spring_night: Treetop with blossom and sky by Twinkling Lights
-    summer_day: Coastal bay cliffs by Thomas Kelley; summer_night: Land Extended Pier Night by Ben White
-    autumn_day: Lake island in the autumn by Jeff Hopper; autumn_night: Starry nebula over a forest by Jamison McAndie
-    winter_day: Forest snow in sun by Jaxon Stevens; winter_night: Polar lights over dark trees by Vincent Guth
-    christmas: Christmas lights and lamps by Jez Timms; fireworks: Bridgeport fireworks by Edewaa Foster
+  Theme wallpapers (app/src/main/assets/wallpapers/<theme>/<scene|glamour>/*.jpg), cropped to 16:9 and resized.
+    Scenes: Wikimedia Commons, CC0 1.0 Public Domain Dedication (originally Unsplash); credited here anyway:
+    default/spring_day: Pink-blossom-novosibirsk by Kseniya Petukhova; default/spring_night: Treetop with blossom and sky by Twinkling Lights
+    default/autumn_day: Lake island in the autumn by Jeff Hopper; default/autumn_night: Starry nebula over a forest by Jamison McAndie
+    summer/day: Coastal bay cliffs by Thomas Kelley; summer/night: Land Extended Pier Night by Ben White
+    winter/day: Forest snow in sun by Jaxon Stevens; winter/night: Polar lights over dark trees by Vincent Guth
+    christmas: Christmas lights and lamps by Jez Timms; new_year: Bridgeport fireworks by Edewaa Foster
     halloween: Pumpkin farm by Lesly B. Juarez; valentines: Hogakustenbron in the pink and the clouds by Anders Jilden
-    easter: Beautiful tulip field by Thomas Cigolla; st_patricks: Snow on green mountains by Zach Taiji
-    thanksgiving: Harvesting the Wheat Crop by meric tuna
-    Glamour (theme_*_glam), Pexels License (https://www.pexels.com/license/), in the order spring, summer, autumn, winter, christmas, halloween,
-    valentines, easter, st_patricks, thanksgiving, fireworks:
-    https://www.pexels.com/photo/29755294/ https://www.pexels.com/photo/38687674/ https://www.pexels.com/photo/23020466/
+    easter: Beautiful tulip field by Thomas Cigolla
+    Scenes, Pexels License (https://www.pexels.com/license/), in the order australia_day, anzac_day, kings_birthday,
+    melbourne_cup, labour_day:
+    https://www.pexels.com/photo/36837760/ https://www.pexels.com/photo/12807445/ https://www.pexels.com/photo/15831202/
+    https://www.pexels.com/photo/34665172/ https://www.pexels.com/photo/27694455/
+    Glamour, Pexels License (https://www.pexels.com/license/), in the order default/spring, default/autumn, summer, winter,
+    christmas, halloween, valentines, easter, new_year:
+    https://www.pexels.com/photo/29755294/ https://www.pexels.com/photo/23020466/ https://www.pexels.com/photo/38687674/
     https://www.pexels.com/photo/20071946/ https://www.pexels.com/photo/29670639/ https://www.pexels.com/photo/40225625/
-    https://www.pexels.com/photo/12524309/ https://www.pexels.com/photo/40770531/ https://www.pexels.com/photo/14510305/
-    https://www.pexels.com/photo/38632164/ https://www.pexels.com/photo/31041707/
-    Lunar New Year (theme_lunar_new_year and its _glam cut, hl_glam_lunar_new_year), Pexels License:
-    https://www.pexels.com/photo/14512855/ https://www.pexels.com/photo/18983992/
-  Holiday photographs (app/src/main/res/drawable-nodpi/hl_*.jpg), real stock photography, cropped/composited to 16:9 and resized.
-    Each backdrop starts as a Pexels photograph (Pexels License, https://www.pexels.com/license/; attribution is not
-    required, credited here anyway), then a posed model in holiday-themed festive dress is composited into the scene
-    with an image-editing model (the model renders at 2048x2048, which is center-cropped to 16:9 and resampled
-    to 3840x2160). Base photographs:
-    hl_christmas.jpg: Christmas Socks Hanging at a Fireplace (6184763) by cottonbro studio, https://www.pexels.com/photo/6184763/
-    hl_thanksgiving.jpg: Autumn Thanksgiving Table Setting with Candles (38933419) by Zion Smith, https://www.pexels.com/photo/38933419/
-    hl_halloween.jpg: Spooky Halloween Night with Fog and Jack-o-lantern (40398551), https://www.pexels.com/photo/40398551/
-    hl_fireworks.jpg: New Year Fireworks at Night (20093607), https://www.pexels.com/photo/20093607/
-    hl_valentine.jpg: Romantic Valentine's Day Cake with Candles (31328163) by Beyza Yalçın, https://www.pexels.com/photo/31328163/
-    hl_stpatrick.jpg: Green Paper Clover on the Background of White and Green Paper (6834999) by alleksana, https://www.pexels.com/photo/6834999/
-    hl_easter.jpg: Easter Eggs in Pastel Colors (4108617) by Polina Zimmerman, https://www.pexels.com/photo/4108617/
-    hl_bonfire.jpg: Vibrant Nighttime Bonfire with Sparks (31323006) by Alisha Harman, https://www.pexels.com/photo/31323006/
-    hl_poppy.jpg: Beautiful Poppy Field at Sunset in Budapest (32637548) by Woods and Lights Photography, https://www.pexels.com/photo/32637548/
-    hl_boxing.jpg: Cozy Winter Scene with Candlelit Cabin Decor (30427067) by Beyzanur K., https://www.pexels.com/photo/30427067/
-  Greeting photographs (app/src/main/res/drawable-nodpi/greeting_*.jpg), real camera photography only.
-    Pexels License (https://www.pexels.com/license/); cropped and resized to 16:9, with some images horizontally
-    flipped to keep the subject clear of hero copy. No generated, composited or retouched people:
-    greeting_morning.jpg: Woman in Beige Nightdress Enjoying the Sunlight While Sitting on the Bed (10069249) by cottonbro studio, https://www.pexels.com/photo/10069249/
-    greeting_afternoon.jpg: Confident Woman with City Skyline Background (33044771) by Zulfugar Karimov, https://www.pexels.com/photo/33044771/
-    greeting_evening.jpg: Woman in Dress Sitting in Grass on Sunset (8463974) by Anastasia Bekker, https://www.pexels.com/photo/8463974/
-    greeting_night.jpg: Young Woman Standing on a Sidewalk in City at Night (19943764) by Khoa Võ, https://www.pexels.com/photo/19943764/
+    https://www.pexels.com/photo/12524309/ https://www.pexels.com/photo/40770531/ https://www.pexels.com/photo/31041707/
+  Holiday photographs (app/src/main/res/drawable-nodpi/hl_*.jpg), Unsplash License (https://unsplash.com/license),
+    cut to 2.24:1 and resized to 1920x856. Attribution is not required; credited here anyway.
+    hl_new_year.jpg: Fireworks at night by kazuend, https://unsplash.com/photos/fireworks-at-night-tsMVvBbpyGM
+    hl_lunar_new_year.jpg: Orange paper lanterns during night time by Elvir K, https://unsplash.com/photos/orange-paper-lanterns-during-night-time-0y6Y56Pw6DA
+    hl_valentine.jpg: Shallow focus photography of red rose by Ivan Jevtic, https://unsplash.com/photos/shallow-focus-photography-of-red-rose-p7mo8-CG5Gs
+    hl_st_patrick.jpg: Green leaves on brown brick by Olena Shmahalo, https://unsplash.com/photos/green-leaves-on-brown-brick-kuF-KjyNgZU
+    hl_easter.jpg: Red green and yellow floral egg decors by Bianca Ackermann, https://unsplash.com/photos/red-green-and-yellow-floral-egg-decors-cdWOVKUo4KI
+    hl_national_day.jpg: Photography of fireworks during nighttime by Anthony Da Cruz, https://unsplash.com/photos/photography-of-fireworks-during-nighttime-Tdm8mnRWLSc
+    hl_halloween.jpg: Jack o'lantern by David Menidrey, https://unsplash.com/photos/jack-olantern-MYRG0ptGh50
+    hl_thanksgiving.jpg: Orange pumpkins by Tim Mossholder, https://unsplash.com/photos/orange-pumpkins-151jUk8Y4gY
+    hl_christmas.jpg: Shallow focus photography of red bauble on christmas tree by freestocks, https://unsplash.com/photos/shallow-focus-photography-of-red-bauble-on-christmas-tree--Qf9JKLysUg
+    hl_new_years_eve.jpg: Closeup photo of fireworks by Laura Ockel, https://unsplash.com/photos/closeup-photo-of-fireworks-EvZMjKMe90E
+    hl_bonfire_night.jpg: Time-lapse photography of a burning bonfire surrounded by people in a camp by Georgiana Pop (Avram), https://unsplash.com/photos/time-lapse-photography-of-a-burning-bonfire-surrounded-by-people-in-a-camp-gASJ-p0Mblw
+    hl_boxing_day.jpg: Tied mat on plant by Monika Stawowy, https://unsplash.com/photos/tied-mat-on-plant-Jfj8TLJoqJg
+    hl_remembrance.jpg: Field of red flowers during golden hour by Javier Cañada, https://unsplash.com/photos/field-of-red-flowers-during-golden-hour-lpqgCtnyhjw
+  Holiday glamour photographs (app/src/main/res/drawable-nodpi/hl_glam_*.jpg), Pexels License
+    (https://www.pexels.com/license/), cut to 2.24:1 and resized to 1920x856; the widget also loads each one's
+    full frame from images.pexels.com at runtime and keeps these files as the offline fallback.
+    hl_glam_new_year.jpg: https://www.pexels.com/photo/27745486/
+    hl_glam_valentine.jpg: https://www.pexels.com/photo/4804138/
+    hl_glam_st_patrick.jpg: https://www.pexels.com/photo/15854447/
+    hl_glam_easter.jpg: https://www.pexels.com/photo/20187236/
+    hl_glam_halloween.jpg: https://www.pexels.com/photo/40225383/
+    hl_glam_christmas.jpg: https://www.pexels.com/photo/29670639/
+    hl_glam_new_years_eve.jpg: https://www.pexels.com/photo/30685191/
+    hl_glam_bonfire_night.jpg: https://www.pexels.com/photo/29289732/
+    hl_glam_boxing_day.jpg: https://www.pexels.com/photo/1128258/
+
+Fonts (app/src/main/res/font), all SIL Open Font License 1.1:
+  The licence text ships in the APK at assets/licenses/OFL-1.1.txt, with the per-family
+  attribution in assets/licenses/fonts.txt. Every bundled face is a modified version: subset to
+  Latin + UI symbols, pinned to upright/unrounded/normal width, and renamed (CTV Sans, CTV Mono)
+  per the upstream TRADEMARKS.md, so no Reserved Font Name is used.
+    sans_flex.ttf — Google Sans Flex, Copyright Google LLC. Source: google/fonts commit
+      5026800714d07231937d92eb4cceabf06e05d74e.
+    sans_code.ttf — Google Sans Code, Copyright Google LLC. Same source commit.
+    atkinson_hyperlegible_next.ttf — Atkinson Hyperlegible Next, Copyright Braille Institute of
+      America, Inc.

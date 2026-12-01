@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,12 +33,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
 import com.carteltv.tv.core.suspendRunCatching
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.scrape.ReleaseQuality
 import com.carteltv.tv.engine.playback.PlaybackSync
 import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.trapFocus
@@ -56,13 +57,30 @@ import kotlin.math.abs
 class PlayerTiming internal constructor(
     private val refId: String,
     private val live: Boolean,
+    streamUrl: String = "",
 ) {
+    /** The release group of the playing file, when its name carries one; rips of a title sync differently. */
+    private val releaseGroup: String? =
+        streamUrl
+            .substringAfterLast('/')
+            .takeIf { it.isNotBlank() }
+            ?.let {
+                com.carteltv.tv.data.scrape.ReleaseQuality
+                    .group(it)
+            }
+
     /** What the player's sample streams and audio sink read while they run. */
     val sync =
         PlaybackSync(
-            subtitleMs = if (live) 0 else AppPreferences.titleSubtitleOffsetMs(refId),
-            audioMs = AppPreferences.audioSyncMs,
+            subtitleMs = subtitleStart(),
+            audioMs = AppPreferences.playback.audioSyncMs,
         )
+
+    private fun subtitleStart(): Int {
+        if (live) return 0
+        val groupOffset = releaseGroup?.let { AppPreferences.playback.titleGroupSubtitleOffsetMs(refId, it) }
+        return groupOffset ?: AppPreferences.playback.titleSubtitleOffsetMs(refId)
+    }
 
     private var subtitleMs by mutableIntStateOf(sync.subtitleMs)
     private var audioMs by mutableIntStateOf(sync.audioMs)
@@ -80,12 +98,15 @@ class PlayerTiming internal constructor(
         if (type == TrackType.AUDIO) {
             sync.audioMs = ms
             audioMs = sync.audioMs
-            AppPreferences.audioSyncMs = audioMs
+            AppPreferences.playback.audioSyncMs = audioMs
             if (audioMs != 0) endTunneling(player)
         } else {
             sync.subtitleMs = ms
             subtitleMs = sync.subtitleMs
-            if (refId.isNotBlank()) AppPreferences.setTitleSubtitleOffsetMs(refId, subtitleMs)
+            if (refId.isNotBlank()) {
+                AppPreferences.playback.setTitleSubtitleOffsetMs(refId, subtitleMs)
+                releaseGroup?.let { AppPreferences.playback.setTitleGroupSubtitleOffsetMs(refId, it, subtitleMs) }
+            }
         }
     }
 
@@ -161,16 +182,20 @@ internal fun TimingBar(
             Modifier
                 .trapFocus()
                 .widthIn(max = 620.dp)
-                .playerGlass(RoundedCornerShape(ThemeSpec.Card.cornerLg), heavy = true)
+                .playerPane(RoundedCornerShape(ThemeSpec.Card.cornerLg))
                 .focusRequester(focus)
                 .onPreviewKeyEvent { ev ->
                     val nudge =
                         when (ev.key) {
                             Key.DirectionLeft -> -step
+
                             Key.DirectionRight -> step
+
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> 0
+
                             // Up and Down have nowhere to go; swallowing them keeps focus on the strip.
                             Key.DirectionUp, Key.DirectionDown -> return@onPreviewKeyEvent true
+
                             else -> return@onPreviewKeyEvent false
                         }
                     if (ev.type == KeyEventType.KeyDown) onSet(if (nudge == 0) 0 else ms + nudge)
@@ -207,7 +232,12 @@ internal fun TimingBar(
                     style = PlayerTabular,
                     color = PlayerChrome.onFocusFill,
                     maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).background(PlayerChrome.focusFill).padding(horizontal = ThemeSpec.Space.lg, vertical = 3.dp),
+                    modifier =
+                        Modifier
+                            .clip(
+                                ThemeSpec.Card.tagShape,
+                            ).background(PlayerChrome.focusFill)
+                            .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.xs),
                 )
                 Text(
                     timingEffect(type, ms),

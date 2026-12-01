@@ -22,10 +22,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carteltv.tv.data.preferences.AppPreferences
 import com.carteltv.tv.data.xtream.ProviderSession
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.theme.*
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 
 /**
  * One-line provider health warnings above Live TV and the guide (XCIPTV's maintenance pattern).
@@ -36,16 +38,16 @@ import java.util.Date
 fun ProviderStatusBanner() {
     val session by ProviderSession.currentFlow.collectAsStateWithLifecycle()
     if (session == null) return
-    val p = AppPreferences.activeProvider() ?: return
+    val p = AppPreferences.provider.activeProvider() ?: return
     val h = p.health ?: return
-    val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(Date())
+    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     val (msg, danger) = when {
         h.isWarning -> stringResource(R.string.provider_account_warning, p.name, h.status?.lowercase().orEmpty()) to true
         (h.maxCons ?: 0) > 0 && (h.activeCons ?: 0) > (h.maxCons ?: 0) ->
             stringResource(R.string.provider_connections_warning, h.maxCons ?: 0) to true
         h.expiryMs > 0 && h.daysLeft in 0..7 -> {
-            if (AppPreferences.providerExpiryNoticeDay == today) return
+            if (AppPreferences.player.providerExpiryNoticeDay == today) return
             val until = DateFormat.getDateInstance().format(Date(h.expiryMs))
             (if (h.daysLeft == 0) stringResource(R.string.provider_expiry_today, p.name, until) else pluralStringResource(R.plurals.provider_subscription_expiry_days, h.daysLeft, p.name, until, h.daysLeft)) to false
         }
@@ -62,8 +64,8 @@ fun ProviderStatusBanner() {
             .background(if (danger) ThemeSemantics.danger.copy(alpha = 0.18f) else ThemeSemantics.surfaceRest)
             .onFocusChanged { focused = it.isFocused }
             .focusRing(focused, RoundedCornerShape(ThemeSpec.Card.cornerSm))
-            .clickableNoIndication {
-                if (!danger) AppPreferences.providerExpiryNoticeDay = today
+            .clickableTv {
+                if (!danger) AppPreferences.player.providerExpiryNoticeDay = today
             }
             .focusable()
             .padding(horizontal = ThemeSpec.Space.cozy, vertical = ThemeSpec.Space.sm),

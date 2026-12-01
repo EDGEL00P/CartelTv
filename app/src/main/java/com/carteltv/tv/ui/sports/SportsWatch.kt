@@ -1,9 +1,9 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.sports
 
-import com.carteltv.tv.R
-import androidx.compose.ui.res.stringResource
+import android.util.Log
+import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,14 +15,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,29 +33,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
-import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.R
 import com.carteltv.tv.data.espn.GameChannelResolver
 import com.carteltv.tv.data.espn.LeagueCatalog
 import com.carteltv.tv.data.espn.ScoreboardModel
@@ -63,9 +63,10 @@ import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.engine.playback.LenientMediaSourceFactory
 import com.carteltv.tv.engine.playback.LiveRetryDataSource
+import com.carteltv.tv.engine.stability.ChannelTuneRecoveryPolicy
 import com.carteltv.tv.engine.stability.LiveLoadErrorPolicy
+import com.carteltv.tv.engine.stability.PlaybackFailure
 import com.carteltv.tv.ui.components.FilterChip
-import com.carteltv.tv.ui.components.awaitFocus
 import com.carteltv.tv.ui.components.rememberAppStarted
 import com.carteltv.tv.ui.components.rememberClock
 import com.carteltv.tv.ui.components.restoreRowFocus
@@ -76,7 +77,9 @@ import com.carteltv.tv.ui.player.cartelLiveMediaItem
 import com.carteltv.tv.ui.player.providerDataSource
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import com.carteltv.tv.ui.theme.glassPanel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // The previewed game: its channels, the one player behind both pictures, and the game view.
 
@@ -119,6 +122,9 @@ internal class LiveFeed(
     }
 }
 
+/** Bounded transient-error retries for the embedded feed before it is dropped. */
+private const val FEED_RETRIES = 3
+
 /** One player for the feed's current channel, released whenever the app is not on screen. */
 @Composable
 internal fun rememberFeedPlayer(feed: LiveFeed?): ExoPlayer? {
@@ -148,23 +154,44 @@ internal fun rememberFeedPlayer(feed: LiveFeed?): ExoPlayer? {
                 }
             }
         }
+    val scope = rememberCoroutineScope()
     DisposableEffect(player) {
         if (player == null) return@DisposableEffect onDispose {}
+        var transientRetries = 0
+        var retryJob: Job? = null
         val listener =
             object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) transientRetries = 0
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                         player.seekToDefaultPosition()
                         player.prepare()
-                    } else {
-                        // The message can carry the stream URL, and provider URLs carry the account's sign-in.
-                        android.util.Log.w("CartelSports", "Feed error [${error.errorCodeName}]")
-                        feed?.drop()
+                        return
                     }
+                    // A transient feed drop reloads at the live edge a bounded number of times before it is dropped.
+                    val sessionLimit = PlaybackFailure.of(error) == PlaybackFailure.SessionLimit
+                    val transient = ChannelTuneRecoveryPolicy.classify(error) == ChannelTuneRecoveryPolicy.Failure.TRANSIENT
+                    if (!sessionLimit && transient && transientRetries < FEED_RETRIES) {
+                        transientRetries++
+                        retryJob =
+                            scope.launch {
+                                delay(1_000L shl (transientRetries - 1))
+                                player.seekToDefaultPosition()
+                                player.prepare()
+                            }
+                        return
+                    }
+                    // The message can carry the stream URL, and provider URLs carry the account's sign-in.
+                    Log.w("CartelSports", "Feed error [${error.errorCodeName}]")
+                    feed?.drop()
                 }
             }
         player.addListener(listener)
         onDispose {
+            retryJob?.cancel()
             player.removeListener(listener)
             player.release()
         }
@@ -182,7 +209,7 @@ internal fun FeedPicture(
             PlayerView(view).apply {
                 useController = false
                 isFocusable = false
-                descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 keepScreenOn = true
             }
@@ -193,11 +220,10 @@ internal fun FeedPicture(
     )
 }
 
-private val PictureWidth = 608.dp
-private val PictureHeight = 342.dp
-private val Edge = 36.dp
-private val PictureShape = RoundedCornerShape(16.dp)
-private val RowShape = 10.dp
+// 16:9, sized so the picture, its caption and the other games' row fit inside the safe area.
+private val PictureWidth = 560.dp
+private val PictureHeight = 315.dp
+private val PictureShape = RoundedCornerShape(ThemeSpec.Card.cornerLg)
 
 /**
  * The game view: the picture with its score bug, what is on air, the game's channels down the side and the other
@@ -222,87 +248,84 @@ internal fun GameView(
         val now = rememberClock(1_000L).time
         val bug = ScoreboardModel.build(g, now, zone, shielded)
         val colors = teamColors(g)
-        val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { suspendRunCatching { first.awaitFocus() } }
-        Box(
+        Row(
             Modifier
                 .fillMaxSize()
                 .background(ThemeSemantics.stage)
-                .background(teamWash(colors)),
+                .background(teamWash(colors))
+                .padding(horizontal = ThemeSpec.Safe.horizontal, vertical = ThemeSpec.Safe.vertical),
+            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.gutter),
         ) {
-            Box(Modifier.offset(Edge, 24.dp).size(PictureWidth, PictureHeight)) {
-                BoardCard(
-                    Brush.linearGradient(listOf(Color.Black, Color.Black)),
-                    Modifier.fillMaxSize(),
-                    onFocused = {},
-                    onClick = onFullScreen,
-                ) {}
-                Box(Modifier.fillMaxSize().padding(3.dp).clip(PictureShape)) {
-                    if (player != null) FeedPicture(player, Modifier.fillMaxSize())
-                }
-                val stopped = feed.stopped
-                if (stopped != null) {
+            Column(Modifier.width(PictureWidth), verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.md)) {
+                Box(Modifier.size(PictureWidth, PictureHeight)) {
+                    BoardCard(Modifier.fillMaxSize(), onClick = onFullScreen) {}
+                    // Inset by the ring's width, so the focus ring draws around the picture rather than over it.
+                    Box(Modifier.fillMaxSize().padding(ThemeSpec.Focus.ringWidth).clip(PictureShape)) {
+                        if (player != null) FeedPicture(player, Modifier.fillMaxSize())
+                    }
+                    val stopped = feed.stopped
+                    if (stopped != null) {
+                        Banner(
+                            if (feed.exhausted) {
+                                stringResource(R.string.sports_no_channel_switch, channelName(stopped))
+                            } else {
+                                stringResource(
+                                    R.string.sports_switched_channel,
+                                    channelName(stopped),
+                                    feed.current?.let(::channelName).orEmpty(),
+                                )
+                            },
+                            Modifier.align(Alignment.TopStart).padding(ThemeSpec.Space.lg),
+                        )
+                    }
                     Banner(
-                        if (feed.exhausted) {
-                            stringResource(R.string.sports_no_channel_switch, channelName(stopped))
-                        } else {
-                            stringResource(R.string.sports_switched_channel, channelName(stopped), feed.current?.let(::channelName).orEmpty())
-                        },
-                        Modifier.align(Alignment.TopStart).padding(12.dp),
+                        listOfNotNull(
+                            "${bug.away.name} ${bug.away.score.orEmpty()}".trim(),
+                            "${bug.home.name} ${bug.home.score.orEmpty()}".trim(),
+                            bug.status,
+                        ).joinToString("   "),
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = ThemeSpec.Space.lg),
                     )
                 }
-                Banner(
-                    listOfNotNull(
-                        "${bug.away.name} ${bug.away.score.orEmpty()}".trim(),
-                        "${bug.home.name} ${bug.home.score.orEmpty()}".trim(),
-                        bug.status,
-                    ).joinToString("   "),
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                )
-            }
-            Row(Modifier.offset(Edge, 376.dp).width(PictureWidth), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.sports_matchup_at, bug.away.name, bug.home.name),
-                        fontSize = ThemeSpec.Type.body,
-                        fontFamily = ThemeSpec.Font.display,
-                        fontWeight = FontWeight.Bold,
-                        color = ThemeSemantics.onMedia,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.sports_matchup_at, bug.away.name, bug.home.name),
+                            fontSize = ThemeSpec.Type.body,
+                            fontFamily = ThemeSpec.Font.display,
+                            fontWeight = FontWeight.Bold,
+                            color = ThemeSemantics.onMedia,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Muted(
+                            listOfNotNull(LeagueCatalog.displayName(league), bug.place ?: bug.networks.firstOrNull()).joinToString(" · "),
+                            ThemeSpec.Type.micro,
+                        )
+                    }
                     Muted(
-                        listOfNotNull(LeagueCatalog.displayName(league), bug.place ?: bug.networks.firstOrNull()).joinToString(" · "),
+                        stringResource(
+                            R.string.sports_watching_on,
+                            feed.current?.let(::channelName).orEmpty(),
+                            feed.index + 1,
+                            feed.channels.size,
+                        ),
                         ThemeSpec.Type.micro,
+                        Modifier.padding(start = ThemeSpec.Space.md),
                     )
                 }
-                Muted(
-                    stringResource(R.string.sports_watching_on, feed.current?.let(::channelName).orEmpty(), feed.index + 1, feed.channels.size),
-                    ThemeSpec.Type.micro,
-                    Modifier.padding(start = ThemeSpec.Space.md),
-                )
-            }
-            ChannelList(
-                feed,
-                first,
-                shielded,
-                onShield,
-                onPick,
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 24.dp, end = Edge, bottom = 24.dp)
-                    .width(268.dp)
-                    .fillMaxHeight(),
-            )
-            LazyRow(
-                Modifier.offset(Edge - 6.dp, 414.dp).width(PictureWidth + 12.dp).restoreRowFocus(),
-                contentPadding = PaddingValues(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-            ) {
-                items(others, key = ::gameKey) { other ->
-                    OtherGame(other, shielded) { onSwitch(other) }
+                // Wider than the column by its focus room on each side, so the cards line up with the picture's edges.
+                LazyRow(
+                    Modifier.requiredWidth(PictureWidth + ThemeSpec.Space.cozy * 2).restoreRowFocus(),
+                    contentPadding = PaddingValues(ThemeSpec.Space.cozy),
+                    horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
+                ) {
+                    items(others, key = ::gameKey) { other ->
+                        OtherGame(other, shielded) { onSwitch(other) }
+                    }
                 }
             }
+            ChannelList(feed, shielded, onShield, onPick, Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
@@ -324,22 +347,24 @@ private fun Banner(
         overflow = TextOverflow.Ellipsis,
         modifier =
             modifier
-                .clip(RoundedCornerShape(9.dp))
+                .clip(ThemeSpec.Card.tagShape)
                 .background(ThemeSemantics.mediaInk.copy(alpha = 0.90f))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = ThemeSpec.Space.lg, vertical = ThemeSpec.Space.cozy),
     )
 }
 
 @Composable
 private fun ChannelList(
     feed: LiveFeed,
-    first: FocusRequester,
     shielded: Boolean,
     onShield: () -> Unit,
     onPick: (Int) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier.glassPanel(PictureShape).padding(12.dp)) {
+    // The list opens on the channel playing now, so it is the first composed card and takes entry focus. A
+    // fallback requester cannot do this safely: the card is disposed when the list is scrolled away from it.
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = feed.index)
+    Column(modifier.padding(ThemeSpec.Space.lg)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.sports_channels_tab),
@@ -353,8 +378,9 @@ private fun ChannelList(
         }
         Spacer(Modifier.height(ThemeSpec.Space.sm))
         LazyColumn(
-            Modifier.restoreRowFocus(first),
-            contentPadding = PaddingValues(6.dp),
+            Modifier.restoreRowFocus(),
+            state = state,
+            contentPadding = PaddingValues(ThemeSpec.Space.cozy),
             verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
         ) {
             itemsIndexed(feed.channels, key = { _, it -> it.stream.streamId }) { i, match ->
@@ -362,10 +388,9 @@ private fun ChannelList(
                 val dead = i in feed.dropped
                 val fill = if (on) ThemeSemantics.accent.copy(alpha = 0.3f) else ThemeSemantics.signature.copy(alpha = 0.07f)
                 BoardCard(
-                    Brush.linearGradient(listOf(fill, fill)),
-                    Modifier.fillMaxWidth().then(if (on) Modifier.focusRequester(first) else Modifier),
-                    onFocused = {},
+                    Modifier.fillMaxWidth(),
                     onClick = { onPick(i) },
+                    fill = SolidColor(fill),
                 ) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,15 +403,22 @@ private fun ChannelList(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            val state = if (dead) stringResource(R.string.sports_dropped) else if (on) stringResource(R.string.sports_playing) else null
-                            state?.let { Text(it, fontSize = ThemeSpec.Type.between(10f), color = ThemeSemantics.accentBright, maxLines = 1) }
+                            val state =
+                                if (dead) {
+                                    stringResource(R.string.sports_dropped)
+                                } else if (on) {
+                                    stringResource(R.string.sports_playing)
+                                } else {
+                                    null
+                                }
+                            state?.let { Text(it, fontSize = ThemeSpec.Type.micro, color = ThemeSemantics.accentBright, maxLines = 1) }
                         }
-                        Muted(matchReasonLabel(match.reason), ThemeSpec.Type.between(10f))
+                        Muted(matchReasonLabel(match.reason), ThemeSpec.Type.micro)
                     }
                 }
             }
             if (feed.channels.size > 1) {
-                item(key = "note") { Muted(stringResource(R.string.sports_next_failover), ThemeSpec.Type.between(10f)) }
+                item(key = "note") { Muted(stringResource(R.string.sports_next_failover), ThemeSpec.Type.micro) }
             }
         }
     }
@@ -401,9 +433,9 @@ private fun OtherGame(
     val (league, g) = game
     val now = rememberClock(60_000L).time
     val bug = ScoreboardModel.build(g, now, SportsTimeZone.live, shielded)
-    BoardCard(teamWash(teamColors(g)), Modifier.size(146.dp, 100.dp), onFocused = {}, onClick = onClick) {
+    BoardCard(Modifier.size(146.dp, 100.dp), onClick = onClick, fill = teamWash(teamColors(g))) {
         Column(Modifier.fillMaxSize()) {
-            Muted("${LeagueCatalog.displayName(league)} · ${bug.status}", ThemeSpec.Type.between(10f))
+            Muted("${LeagueCatalog.displayName(league)} · ${bug.status}", ThemeSpec.Type.micro)
             Spacer(Modifier.weight(1f))
             CardSide(bug.away, bug, away = true, record = false)
             CardSide(bug.home, bug, away = false, record = false)
@@ -411,4 +443,5 @@ private fun OtherGame(
     }
 }
 
-@Composable internal fun spoilerLabel(shielded: Boolean): String = stringResource(if (shielded) R.string.sports_spoiler_on else R.string.sports_spoiler_off)
+@Composable internal fun spoilerLabel(shielded: Boolean): String =
+    stringResource(if (shielded) R.string.sports_spoiler_on else R.string.sports_spoiler_off)

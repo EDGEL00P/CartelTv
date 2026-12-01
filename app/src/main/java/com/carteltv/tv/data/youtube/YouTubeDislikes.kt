@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import java.util.Locale
 import java.util.Optional
 
 /** Return YouTube Dislike: community estimate of dislikes, from returnyoutubedislikeapi.com. */
@@ -34,7 +35,7 @@ object YouTubeDislikes {
     }
 
     internal fun parse(raw: String): Votes? {
-        val o: JsonObject = runCatching { HttpSupport.json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val o: JsonObject = suspendRunCatching { HttpSupport.json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         if ((o["deleted"] as? JsonPrimitive)?.content == "true") return null
         val likes = (o["likes"] as? JsonPrimitive)?.content?.toLongOrNull() ?: return null
         val dislikes = (o["dislikes"] as? JsonPrimitive)?.content?.toLongOrNull() ?: return null
@@ -49,7 +50,7 @@ object YouTubeDislikes {
     }
 
     private fun trim(d: Double): String {
-        val s = "%.1f".format(java.util.Locale.US, d)
+        val s = "%.1f".format(Locale.US, d)
         return if (s.endsWith(".0")) s.dropLast(2) else s
     }
 }

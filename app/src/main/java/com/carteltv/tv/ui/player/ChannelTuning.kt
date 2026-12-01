@@ -1,6 +1,7 @@
 package com.carteltv.tv.ui.player
 
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.preferences.PlayerPreferences
 import com.carteltv.tv.data.xtream.ChannelDuplicates
 import com.carteltv.tv.data.xtream.GuideModel
 import com.carteltv.tv.data.xtream.LiveChannels
@@ -8,17 +9,18 @@ import com.carteltv.tv.data.xtream.ProviderSession
 import com.carteltv.tv.data.xtream.XtreamClient
 
 /** Digits typed on the remote while a live channel plays: 4, 8, 2 is channel 482, taken once the viewer pauses. */
-internal class NumberEntry(private val maxDigits: Int = 4) {
+internal class NumberEntry {
     var text: String = ""
         private set
 
     val active: Boolean get() = text.isNotEmpty()
 
-    /** True when the number is as long as it can be, so there is nothing left to wait for. */
-    fun press(digit: Int): Boolean {
+    /** True when the number has as many digits as the highest channel's, so there is nothing left to wait for. */
+    val full: Boolean get() = text.length >= highestChannelNumber(LiveChannels.cached()).toString().length
+
+    fun press(digit: Int) {
         require(digit in 0..9) { "not a digit: $digit" }
-        text = if (text.length >= maxDigits) digit.toString() else text + digit
-        return text.length == maxDigits
+        text = if (full) digit.toString() else text + digit
     }
 
     /** The number typed so far, and the entry starts over. */
@@ -91,25 +93,31 @@ internal fun channelNumberOf(pool: List<XtreamClient.LiveStream>, stream: Xtream
     return if (index.providerNumbers) stream.num else index.positions[stream.streamId]?.plus(1) ?: 0
 }
 
+/** The highest number [channelNumberOf] gives in [pool]; a column sized for it fits every channel's number. */
+internal fun highestChannelNumber(pool: List<XtreamClient.LiveStream>): Int {
+    val index = ChannelTuning.index(pool)
+    return if (index.providerNumbers) index.byNumber.keys.maxOrNull() ?: 0 else pool.size
+}
+
 /** The channel the remote's number names, in the same terms [channelNumberOf] counts by. */
 internal fun channelByNumber(pool: List<XtreamClient.LiveStream>, number: Int): XtreamClient.LiveStream? {
     val index = ChannelTuning.index(pool)
     return if (index.providerNumbers) index.byNumber[number] else pool.getOrNull(number - 1)
 }
 
-private fun slotFor(stream: XtreamClient.LiveStream): AppPreferences.MultiViewSlot? {
+private fun slotFor(stream: XtreamClient.LiveStream): PlayerPreferences.MultiViewSlot? {
     val client = ProviderSession.current ?: return null
-    return AppPreferences.MultiViewSlot("live:${stream.streamId}", stream.name, client.liveUrl(stream.streamId))
+    return PlayerPreferences.MultiViewSlot("live:${stream.streamId}", stream.name, client.liveUrl(stream.streamId))
 }
 
 /** The channel typed as [number] on the remote, null when the list has none by that number. */
-internal fun channelSlotByNumber(number: Int): AppPreferences.MultiViewSlot? =
+internal fun channelSlotByNumber(number: Int): PlayerPreferences.MultiViewSlot? =
     channelByNumber(LiveChannels.cached(), number)?.let(::slotFor)
 
 /** The channel watched before the one playing as [refId]; a recent in a hidden group still counts. */
-internal fun lastChannelSlot(refId: String): AppPreferences.MultiViewSlot? {
+internal fun lastChannelSlot(refId: String): PlayerPreferences.MultiViewSlot? {
     val current = refId.removePrefix("live:").toLongOrNull() ?: return null
-    val id = previousLiveId(AppPreferences.recentLive(), current) ?: return null
+    val id = previousLiveId(AppPreferences.player.recentLive(), current) ?: return null
     return LiveChannels.byId(id)?.let(::slotFor)
 }
 
@@ -117,7 +125,7 @@ internal fun lastChannelSlot(refId: String): AppPreferences.MultiViewSlot? {
  * The channel [direction] places from the one playing as [refId], within the list it was tuned from
  * when that holds it, else the whole provider list. Null when the channel list is not loaded yet or holds no other channel.
  */
-internal fun neighbourChannel(refId: String, direction: Int): AppPreferences.MultiViewSlot? {
+internal fun neighbourChannel(refId: String, direction: Int): PlayerPreferences.MultiViewSlot? {
     val id = refId.removePrefix("live:").toLongOrNull() ?: return null
     val pool = ChannelTuning.zapList.takeIf { list -> list.any { it.streamId == id } } ?: LiveChannels.cached()
     val index = ChannelTuning.index(pool)

@@ -2,6 +2,7 @@ package com.carteltv.tv.data.provider
 
 import com.carteltv.tv.data.preferences.Credentials
 import kotlinx.serialization.Serializable
+import java.util.UUID
 
 /** How a provider is reached. [host] is the server (Xtream), the playlist link (M3U) or the portal link (Stalker). */
 enum class ProviderType(
@@ -38,11 +39,7 @@ data class Provider(
     val kind: ProviderType get() = ProviderType.of(type)
 
     companion object {
-        fun newId(): String =
-            java.util.UUID
-                .randomUUID()
-                .toString()
-                .take(8)
+        fun newId(): String = UUID.randomUUID().toString().take(8)
 
         fun of(
             c: Credentials,

@@ -2,7 +2,7 @@ package com.carteltv.tv.data.youtube
 
 /**
  * Pure SponsorBlock scheduling: normalises raw segments and decides, from the player position,
- * whether to seek, mute or wait. No player or coroutine dependencies, so it is unit-testable.
+ * whether to seek, mute or wait. No player or coroutine dependencies.
  */
 class YouTubeSegmentPlan(raw: List<YouTubeApiClient.Segment>) {
 
@@ -11,9 +11,6 @@ class YouTubeSegmentPlan(raw: List<YouTubeApiClient.Segment>) {
         data class Seek(val toSec: Double, val segment: YouTubeApiClient.Segment) : Decision
         data class Mute(val segment: YouTubeApiClient.Segment?, val entered: Boolean) : Decision
     }
-
-    /** "full" entries label the whole video and are not time ranges; surfaced separately. */
-    val fullVideoLabel: String? = raw.firstOrNull { it.action == "full" }?.category
 
     val skips: List<YouTubeApiClient.Segment> = mergeSkips(raw.filter { it.action == "skip" })
     private val mutes: List<YouTubeApiClient.Segment> = raw

@@ -1,10 +1,10 @@
 package com.carteltv.tv.data.espn
 
 import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -31,7 +31,7 @@ class BoxingClient : ScoreboardSource {
             listOf(day, day.plusDays(1)).flatMap { d ->
                 parse(HttpSupport.get("$URL?d=${d.format(DateTimeFormatter.ISO_LOCAL_DATE)}&l=$LEAGUE_ID"), System.currentTimeMillis())
             }.distinctBy { it.name to it.startMs }
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
@@ -55,28 +55,28 @@ class BoxingClient : ScoreboardSource {
         private val FINISHED = setOf("FT", "AOT", "AET", "MATCH FINISHED", "FINISHED")
         private val VS = Regex("""\s+vs\.?\s+""",RegexOption.IGNORE_CASE)
 
-        /** Pure parse of an eventsday document, for tests: fights that name both boxers and were not postponed. */
-        fun parse(json: String, nowMs: Long): List<EspnScoreboardClient.Score> {
+        /** Fights in an eventsday document that name both boxers and were not postponed. */
+        private fun parse(json: String, nowMs: Long): List<EspnScoreboardClient.Score> {
             val events = HttpSupport.lenientJson.parseToJsonElement(json) as? JsonObject ?: return emptyList()
             return (events["events"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let { ev -> fight(ev, nowMs) } }
         }
 
         private fun fight(ev: JsonObject, nowMs: Long): EspnScoreboardClient.Score? {
-            val name = ev.text("strEvent") ?: return null
-            if (ev.text("strPostponed").equals("yes", ignoreCase = true)) return null
+            val name = ev.str("strEvent") ?: return null
+            if (ev.str("strPostponed").equals("yes", ignoreCase = true)) return null
             // "Kabayel vs Hysa": the first-named boxer is on the left of the bug, as the bill reads.
             val boxers = name.split(VS).map { it.trim() }.takeIf { it.size == 2 && it.all(String::isNotEmpty) } ?: return null
-            val startMs = ev.text("strTimestamp")?.let { raw ->
+            val startMs = ev.str("strTimestamp")?.let { raw ->
                 runCatching { LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
             } ?: 0L
-            val finished = ev.text("strStatus")?.uppercase()?.trim() in FINISHED
+            val finished = ev.str("strStatus")?.uppercase()?.trim() in FINISHED
             val state = when {
                 finished -> "post"
                 startMs <= 0L || nowMs < startMs -> "pre"
                 nowMs < startMs + CARD_MS -> "in"
                 else -> "post"
             }
-            val city = ev.text("strCity")?.substringBefore(',')?.trim()
+            val city = ev.str("strCity")?.substringBefore(',')?.trim()
             return EspnScoreboardClient.Score(
                 name = name,
                 detail = if (state == "in") "Fight night" else "",
@@ -85,11 +85,11 @@ class BoxingClient : ScoreboardSource {
                 logoB = null, abbrB = shortName(boxers[0]), scoreB = null,
                 nameA = boxers[1], nameB = boxers[0],
                 startMs = startMs,
-                leagueLogo = ev.text("strLeagueBadge"),
-                venue = ev.text("strVenue"),
-                location = listOfNotNull(city, ev.text("strCountry")).filter { it.isNotEmpty() }.distinct().joinToString(", ").ifEmpty { null },
+                leagueLogo = ev.str("strLeagueBadge"),
+                venue = ev.str("strVenue"),
+                location = listOfNotNull(city, ev.str("strCountry")).filter { it.isNotEmpty() }.distinct().joinToString(", ").ifEmpty { null },
                 leaguePath = BOXING,
-                image = ev.text("strThumb"),
+                image = ev.str("strThumb"),
             )
         }
 
@@ -98,7 +98,5 @@ class BoxingClient : ScoreboardSource {
             val parts = full.split(' ').filter { it.isNotEmpty() }
             return if (parts.size < 2) full else "${parts.first().first()}. ${parts.drop(1).joinToString(" ")}"
         }
-
-        private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
     }
 }

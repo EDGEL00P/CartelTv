@@ -4,8 +4,6 @@ import android.content.SharedPreferences
 
 /**
  * HomeAuthority / device assessment preferences: ledger, revival flag, assessment notes.
- *
- * Extracted from [AppPreferences] — launcher authority state has its own responsibility.
  */
 class AuthorityPreferences(private val sp: SharedPreferences) {
 

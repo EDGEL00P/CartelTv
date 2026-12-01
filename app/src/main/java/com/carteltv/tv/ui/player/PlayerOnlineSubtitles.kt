@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.ui.player
 
@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,6 +31,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Text
@@ -71,25 +73,53 @@ class PlayerOnlineSubtitles internal constructor(
 
     internal val offered: Boolean get() = ref != null
 
-    /** Null until [search] has answered; a search that could not be made answers with nothing. */
+    /** Null until [search] has answered. */
     internal var results by mutableStateOf<List<OnlineSubtitles.Entry>?>(null)
+        private set
+
+    /** True when the last [search] could not be made; calling it again retries. */
+    internal var searchFailed by mutableStateOf(false)
         private set
 
     internal suspend fun search() {
         val ref = ref ?: return
         if (results != null) return
+        searchFailed = false
         val wanted =
-            AppPreferences.subtitleLangs() +
-                listOfNotNull(subtitlePrefLanguage(AppPreferences.preferredSubtitleLanguage), Locale.getDefault().language, "en")
-        results = orderSubtitles(suspendRunCatching { OnlineSubtitles.find(ref) }.getOrDefault(emptyList()), wanted)
+            AppPreferences.language.subtitleLangs() +
+                listOfNotNull(subtitlePrefLanguage(AppPreferences.language.preferredSubtitleLanguage), Locale.getDefault().language, "en")
+        suspendRunCatching { OnlineSubtitles.find(ref) }
+            .onSuccess { results = orderSubtitles(it, wanted) }
+            .onFailure { searchFailed = true }
     }
 
     /** The subtitle this title was last shown with, for the item its player starts on. */
     internal fun remembered(): MediaItem.SubtitleConfiguration? {
         if (ref == null) return null
-        val file = AppPreferences.titleOnlineSubtitle(refId)?.let { File(dir, it) }?.takeIf { it.isFile } ?: return null
+        val file =
+            AppPreferences.playback
+                .titleOnlineSubtitle(refId)
+                ?.let { File(dir, it) }
+                ?.takeIf { it.isFile } ?: return null
         attached = file.name
         return configuration(file)
+    }
+
+    /**
+     * Attaches the first of the stream's own subtitles that matches the viewer's languages.
+     * False when the title cannot take a side-loaded track, one is already on, or the download failed;
+     * the online lookup is then left to [search].
+     */
+    internal suspend fun attachEmbedded(
+        player: ExoPlayer,
+        entries: List<OnlineSubtitles.Entry>,
+    ): Boolean {
+        if (ref == null || entries.isEmpty() || attached != null) return false
+        val wanted =
+            AppPreferences.language.subtitleLangs() +
+                listOfNotNull(subtitlePrefLanguage(AppPreferences.language.preferredSubtitleLanguage), Locale.getDefault().language, "en")
+        val pick = orderSubtitles(entries, wanted).firstOrNull() ?: return false
+        return attach(player, pick)
     }
 
     /**
@@ -103,8 +133,8 @@ class PlayerOnlineSubtitles internal constructor(
         val file = OnlineSubtitles.download(entry, dir) ?: return false
         val item = player.currentMediaItem ?: return false
         attached = file.name
-        AppPreferences.setTitleOnlineSubtitle(refId, file.name)
-        AppPreferences.addSubtitleLang(entry.language)
+        AppPreferences.playback.setTitleOnlineSubtitle(refId, file.name)
+        AppPreferences.language.addSubtitleLang(entry.language)
         // The merged item names its track groups anew, which drops the audio the viewer was on.
         val audio = playingAudio(player.currentTracks)
         player.addListener(
@@ -150,7 +180,7 @@ class PlayerOnlineSubtitles internal constructor(
     ) {
         val name = attached ?: return
         val mine = tracks.groups.getOrNull(row.groupIndex)?.isFromHere() == true
-        AppPreferences.setTitleOnlineSubtitle(refId, if (mine) name else "")
+        AppPreferences.playback.setTitleOnlineSubtitle(refId, if (mine) name else "")
     }
 
     private fun Tracks.Group.isFromHere() = type == C.TRACK_TYPE_TEXT && getTrackFormat(0).label == label
@@ -202,9 +232,10 @@ internal fun ColumnScope.OnlineSubtitleList(
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val results = online.results
-    LaunchedEffect(online) { online.search() }
-    // Focus sits on the status line until there are rows to hold it.
-    LaunchedEffect(results.isNullOrEmpty()) { suspendRunCatching { focus.awaitFocus() } }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(online, attempt) { online.search() }
+    // Focus sits on the status line until there are rows or a retry to hold it.
+    LaunchedEffect(results.isNullOrEmpty(), online.searchFailed) { suspendRunCatching { focus.awaitFocus() } }
 
     PickerHeader(
         PlayerGlyph.SEARCH,
@@ -218,8 +249,23 @@ internal fun ColumnScope.OnlineSubtitleList(
             },
         ),
     )
+    if (online.searchFailed) {
+        PickerActionRow(
+            PlayerGlyph.SEARCH,
+            stringResource(R.string.catalog_retry),
+            stringResource(R.string.player_subtitles_search_failed),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        ) { attempt++ }
+        return
+    }
     if (results.isNullOrEmpty()) {
-        Box(Modifier.fillMaxWidth().weight(1f).focusRequester(focus).focusable()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .focusRequester(focus)
+                .focusable(),
+        ) {
             Text(
                 stringResource(if (results == null) R.string.player_subtitles_searching else R.string.player_subtitles_none_online),
                 fontSize = ThemeSpec.Type.meta,

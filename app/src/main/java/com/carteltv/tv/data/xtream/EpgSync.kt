@@ -4,16 +4,23 @@ import android.content.Context
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.data.network.OkHttpTransport
 import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.engine.stability.BackgroundWorkScheduler
+import com.carteltv.tv.recording.SeriesRecordings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 /** When to fetch the provider's XMLTV again. A recent failure backs the retry off, and survives restarts. */
 object EpgFreshness {
     const val REFRESH_MS = 6 * 60 * 60_000L
     const val RETRY_MS = 30 * 60_000L
 
-    fun due(nowMs: Long, okMs: Long, failMs: Long): Boolean {
+    fun due(
+        nowMs: Long,
+        okMs: Long,
+        failMs: Long,
+    ): Boolean {
         if (failMs > okMs && nowMs - failMs < RETRY_MS) return false
         return nowMs - okMs >= REFRESH_MS
     }
@@ -22,25 +29,64 @@ object EpgFreshness {
 /**
  * Downloads the provider's `xmltv.php`, streams it into a staging table, and only then replaces the programmes
  * of channels the file actually covers. A failed or empty download leaves the existing guide untouched.
+ *
+ * A scheduled run never shares the line with a stream ([BackgroundWorkScheduler.playbackActive]): it does not
+ * start while a player is up, and one already downloading stops when a player opens, discarding what it staged.
+ * The next scheduled run after playback starts over. A run the viewer asked for is not held back.
  */
 object EpgSync {
     private const val PAST_MS = 24 * 60 * 60_000L
     private const val AHEAD_MS = 7 * 24 * 60 * 60_000L
+    private const val MAX_GUIDE_BYTES = 512L * 1024 * 1024
     private val gate = Mutex()
 
-    suspend fun refreshIfDue(ctx: Context, client: XtreamClient, force: Boolean = false): Boolean {
+    private enum class Outcome { UPDATED, FAILED, YIELDED }
+
+    /** Thrown out of the XMLTV parser's callback, which has no other way to stop it, when a player opens. */
+    private class PlaybackStarted : Exception()
+
+    suspend fun refreshIfDue(
+        ctx: Context,
+        client: XtreamClient,
+        force: Boolean = false,
+    ): Boolean {
         val now = System.currentTimeMillis()
-        if (!force && !EpgFreshness.due(now, AppPreferences.epgSyncOkMs, AppPreferences.epgSyncFailMs)) return false
+        if (!force && !EpgFreshness.due(now, AppPreferences.epg.epgSyncOkMs, AppPreferences.epg.epgSyncFailMs)) return false
+        if (!force && BackgroundWorkScheduler.playbackActive) return false
         // A forced run waits for the one in flight, which may have started before the change that forces this one.
-        if (force) gate.lock() else if (!gate.tryLock()) return false
+        if (force) {
+            gate.lock()
+        } else if (!gate.tryLock()) {
+            return false
+        }
         try {
-            val ok = withContext(Dispatchers.IO) {
-                try { sync(ctx, client, force) }
-                catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-                catch (_: Exception) { false }
+            val outcome =
+                withContext(Dispatchers.IO) {
+                    try {
+                        sync(ctx, client, force)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        Outcome.FAILED
+                    }
+                }
+            when (outcome) {
+                Outcome.UPDATED -> {
+                    AppPreferences.epg.epgSyncOkMs = System.currentTimeMillis()
+                    // The new guide can list airings a series recording has not booked yet.
+                    withContext(Dispatchers.IO) { SeriesRecordings.sync(ctx) }
+                }
+
+                Outcome.FAILED -> {
+                    AppPreferences.epg.epgSyncFailMs = System.currentTimeMillis()
+                }
+
+                // Not a failure: the guide stays due, so the first scheduled run after playback takes it up.
+                Outcome.YIELDED -> {
+                    Unit
+                }
             }
-            if (ok) AppPreferences.epgSyncOkMs = System.currentTimeMillis() else AppPreferences.epgSyncFailMs = System.currentTimeMillis()
-            return ok
+            return outcome == Outcome.UPDATED
         } finally {
             gate.unlock()
         }
@@ -53,8 +99,12 @@ object EpgSync {
      * The guides to read, in priority order: the provider's (or the custom URL that replaces it) first, then the
      * extra guides. Only valid http(s) links, each once, up to [MAX_SOURCES].
      */
-    fun sources(primary: String, extras: List<String>): List<String> =
-        (listOf(primary) + extras).map { it.trim() }
+    fun sources(
+        primary: String,
+        extras: List<String>,
+    ): List<String> =
+        (listOf(primary) + extras)
+            .map { it.trim() }
             .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
             .distinctBy { it.lowercase() }
             .take(MAX_SOURCES)
@@ -66,7 +116,11 @@ object EpgSync {
      * Channels still worth name-matching against the next guide: not settled already (viewer override, platform
      * schedule, or an id-grade match with programmes), and not carrying an id an earlier guide had programmes for.
      */
-    fun pending(own: List<EpgMatcher.Channel>, matched: Map<Long, String>, seenGuideIds: Set<String>): List<EpgMatcher.Channel> =
+    fun pending(
+        own: List<EpgMatcher.Channel>,
+        matched: Map<Long, String>,
+        seenGuideIds: Set<String>,
+    ): List<EpgMatcher.Channel> =
         own.filter { ch ->
             ch.streamId !in matched && (ch.epgId.isNullOrBlank() || ch.epgId.trim().lowercase() !in seenGuideIds)
         }
@@ -75,71 +129,115 @@ object EpgSync {
      * The guide channel to use out of those matched across all guides: only ones that had programmes, strongest
      * evidence first, then the higher score, then the earlier guide.
      */
-    fun choose(found: List<EpgMatcher.Match>, servedIds: Set<String>): String? =
-        found.filter { it.epgId in servedIds }
+    fun choose(
+        found: List<EpgMatcher.Match>,
+        servedIds: Set<String>,
+    ): String? =
+        found
+            .filter { it.epgId in servedIds }
             .minWithOrNull(compareBy<EpgMatcher.Match> { it.tier }.thenByDescending { it.score })
             ?.epgId
 
     private fun matchKey(overrides: Map<Long, String>) = "$MATCH_VERSION:${overrides.toSortedMap()}".hashCode()
 
-    private const val UA = com.carteltv.tv.data.network.OkHttpTransport.USER_AGENT
+    private const val UA = OkHttpTransport.USER_AGENT
 
     /** The validator a server reports for [url] without sending the body, or blank when it offers none. */
     private suspend fun probeValidator(url: String): String {
-        val (code, headers, _) = HttpSupport.requestFull(
-            url, "HEAD",
-            mapOf("User-Agent" to UA),
-            connectMs = 8_000, readMs = 10_000,
-        )
-        return if (code == -1 || code !in 200..299) ""
-        else headers["ETag"]?.firstOrNull() ?: headers["Last-Modified"]?.firstOrNull() ?: ""
+        val (code, headers, _) =
+            HttpSupport.requestFull(
+                url,
+                "HEAD",
+                mapOf("User-Agent" to UA),
+                connectMs = 8_000,
+                readMs = 10_000,
+            )
+        return if (code == -1 || code !in 200..299) {
+            ""
+        } else {
+            headers["ETag"]?.firstOrNull() ?: headers["Last-Modified"]?.firstOrNull() ?: ""
+        }
     }
 
     /** True when every guide reports the validator it had at the last full read, so a download would change nothing. */
-    private suspend fun allUnchanged(urls: List<String>, channels: Int): Boolean {
-        if (urls.isEmpty() || channels != AppPreferences.epgSyncChannels) return false
-        if (matchKey(AppPreferences.epgOverrides) != AppPreferences.epgSyncMatchKey) return false
+    private suspend fun allUnchanged(
+        urls: List<String>,
+        channels: Int,
+    ): Boolean {
+        if (urls.isEmpty() || channels != AppPreferences.epg.epgSyncChannels) return false
+        if (matchKey(AppPreferences.epg.epgOverrides) != AppPreferences.epg.epgSyncMatchKey) return false
         for (url in urls) {
-            val known = AppPreferences.epgValidator(url)
+            val known = AppPreferences.epg.epgValidator(url)
             if (known.isBlank()) return false
-            val current = try { probeValidator(url) }
-            catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-            catch (_: Exception) { "" }
+            val current =
+                try {
+                    probeValidator(url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ""
+                }
             if (current != known) return false
         }
         return true
     }
 
-    private suspend fun sync(ctx: Context, client: XtreamClient, force: Boolean): Boolean {
+    private suspend fun sync(
+        ctx: Context,
+        client: XtreamClient,
+        force: Boolean,
+    ): Outcome {
         val db = EpgIndexDatabase.get(ctx)
         val own = db.channelsForMatching()
-        if (db.epgIdIndex().isEmpty() && own.isEmpty()) return false
-        val urls = sources(guideUrl(client, AppPreferences.customXmltvUrl), AppPreferences.extraGuideUrls)
-        if (!force && allUnchanged(urls, own.size)) return true
-        val overrides = AppPreferences.epgOverrides
-        val aliases = runCatching { ctx.assets.open(EpgAliases.ASSET).bufferedReader().useLines(EpgAliases::parse) }
-            .getOrDefault(EpgAliases.NONE)
+        if (db.epgIdIndex().isEmpty() && own.isEmpty()) return Outcome.FAILED
+        val urls = sources(guideUrl(client, AppPreferences.epg.customXmltvUrl), AppPreferences.epg.extraGuideUrls)
+        if (!force && allUnchanged(urls, own.size)) return Outcome.UPDATED
+        val overrides = AppPreferences.epg.epgOverrides
+        val aliases =
+            runCatching {
+                ctx.assets
+                    .open(EpgAliases.ASSET)
+                    .bufferedReader()
+                    .useLines(EpgAliases::parse)
+            }.getOrDefault(EpgAliases.NONE)
         // Idle event slots start on their platform's schedule; a viewer's choice beats everything.
         val fixed = EventSlots.platformAliases(own) + overrides
         val run = Run(own, aliases, fixed, System.currentTimeMillis())
         var kept = 0
-        db.openStage().use { stage ->
-            for (url in urls) {
-                // One guide failing (offline, bad file) never stops the others.
-                kept += try { readGuide(url, stage, run) }
-                catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-                catch (_: Exception) { 0 }
+        try {
+            db.openStage().use { stage ->
+                for (url in urls) {
+                    // One guide failing (offline, bad file) never stops the others.
+                    kept +=
+                        try {
+                            readGuide(url, stage, run, yieldToPlayback = !force)
+                        } catch (
+                            e: CancellationException,
+                        ) {
+                            throw e
+                        } catch (e: PlaybackStarted) {
+                            throw e
+                        } catch (_: Exception) {
+                            0
+                        }
+                }
             }
+        } catch (_: PlaybackStarted) {
+            db.dropStage()
+            return Outcome.YIELDED
         }
-        if (kept == 0) { db.dropStage(); return false }
+        if (kept == 0) {
+            db.dropStage()
+            return Outcome.FAILED
+        }
         db.replaceAliases(run.aliasesToStore())
         db.replaceGuideChannels(run.guideNames)
         db.applyStage(System.currentTimeMillis() - PAST_MS)
         // A guide that failed or reported no validator is cleared, so the next sync reads it again.
-        urls.forEach { AppPreferences.setEpgValidator(it, run.validators[it].orEmpty()) }
-        AppPreferences.epgSyncChannels = own.size
-        AppPreferences.epgSyncMatchKey = matchKey(overrides)
-        return true
+        urls.forEach { AppPreferences.epg.setEpgValidator(it, run.validators[it].orEmpty()) }
+        AppPreferences.epg.epgSyncChannels = own.size
+        AppPreferences.epg.epgSyncMatchKey = matchKey(overrides)
+        return Outcome.UPDATED
     }
 
     /** What one sync has learnt so far, guide by guide. */
@@ -151,10 +249,16 @@ object EpgSync {
     ) {
         val validators = HashMap<String, String>()
         val guideNames = LinkedHashMap<String, String>() // every declared guide channel, for the viewer's picker
-        val servedIds = HashSet<String>()                // ids that already received programmes: the first guide wins
+        val servedIds = HashSet<String>() // ids that already received programmes: the first guide wins
         val settled = HashMap<Long, String>(fixed)
         private val found = HashMap<Long, MutableList<EpgMatcher.Match>>()
-        private val ownIds = own.mapNotNullTo(HashSet()) { it.epgId?.trim()?.lowercase()?.takeIf(String::isNotEmpty) }
+        private val ownIds =
+            own.mapNotNullTo(HashSet()) {
+                it.epgId
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf(String::isNotEmpty)
+            }
 
         /** Matches one guide's channels and returns every id whose programmes are worth keeping from it. */
         fun match(guide: List<EpgMatcher.MajorEventChannel>): Set<String> {
@@ -170,7 +274,8 @@ object EpgSync {
 
         fun settle() {
             for ((stream, matches) in found) {
-                matches.firstOrNull { it.tier <= EpgMatcher.Tier.CALLSIGN && it.epgId in servedIds }
+                matches
+                    .firstOrNull { it.tier <= EpgMatcher.Tier.CALLSIGN && it.epgId in servedIds }
                     ?.let { settled.putIfAbsent(stream, it.epgId) }
             }
         }
@@ -187,15 +292,21 @@ object EpgSync {
         }
     }
 
-    /** Streams one guide into [stage]; returns the programmes kept. */
-    private suspend fun readGuide(url: String, stage: EpgIndexDatabase.Stage, run: Run): Int {
-        val stream = try {
-            HttpSupport.getStream(url, mapOf("User-Agent" to UA), connectMs = 15_000, readMs = 60_000)
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return 0
-        }
+    /** Streams one guide into [stage]; returns the programmes kept. [yieldToPlayback] stops it when a player opens. */
+    private suspend fun readGuide(
+        url: String,
+        stage: EpgIndexDatabase.Stage,
+        run: Run,
+        yieldToPlayback: Boolean,
+    ): Int {
+        val stream =
+            try {
+                HttpSupport.getStream(url, mapOf("User-Agent" to UA), connectMs = 15_000, readMs = 60_000)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return 0
+            }
 
         if (stream.code !in 200..299) {
             stream.close()
@@ -209,14 +320,23 @@ object EpgSync {
                 val guide = ArrayList<EpgMatcher.MajorEventChannel>()
                 var wanted: Set<String>? = null
                 XmltvReader.parse(
-                    response.body,
+                    LimitedInputStream(response.body, MAX_GUIDE_BYTES),
                     onChannel = { id, names, icon -> guide += EpgMatcher.MajorEventChannel(id, names, icon) },
                     onProgramme = { pr ->
+                        if (yieldToPlayback && BackgroundWorkScheduler.playbackActive) throw PlaybackStarted()
                         // Guides list every channel ahead of the programmes, so the names are all in by now.
                         val keep = wanted ?: run.match(guide).also { wanted = it }
                         val id = pr.channel.lowercase()
                         if (id in keep && id !in run.servedIds && pr.stopMs > run.now - PAST_MS && pr.startMs < run.now + AHEAD_MS) {
-                            stage.add(id, pr.startMs, pr.stopMs, pr.title, pr.desc)
+                            stage.add(
+                                id,
+                                pr.startMs,
+                                pr.stopMs,
+                                pr.title,
+                                pr.desc,
+                                pr.subTitle,
+                                pr.categories.joinToString("|").takeIf { it.isNotEmpty() },
+                            )
                             keptIds += id
                             kept++
                         }
@@ -233,7 +353,10 @@ object EpgSync {
     }
 
     /** The custom URL when it is a valid http(s) link, otherwise the provider's own XMLTV endpoint. */
-    fun guideUrl(client: XtreamClient, custom: String): String {
+    fun guideUrl(
+        client: XtreamClient,
+        custom: String,
+    ): String {
         if (custom.startsWith("http://", true) || custom.startsWith("https://", true)) return custom
         return client.defaultGuideUrl()
     }

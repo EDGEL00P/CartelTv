@@ -1,35 +1,53 @@
 package com.carteltv.tv.engine.stability
 
 import android.os.Process
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Playback- and D-pad-navigation-aware background scheduler.
+ * Background work that yields to the viewer: to D-pad navigation, and to playback.
  *
  * Uses `THREAD_PRIORITY_BACKGROUND - 1` (nice 9) for `quiet` work so imports yield to UI
  * rendering and video decode without falling into Android's harsh background cgroup (nice 10),
  * which stretches large EPG/catalog jobs up to 10x on constrained TV boxes.
  */
 object BackgroundWorkScheduler {
-    internal const val NAV_YIELD_WINDOW_NS = 250_000_000L
-    internal const val SEEK_QUIET_WINDOW_NS = 2_000_000_000L
+    private const val NAV_YIELD_WINDOW_NS = 250_000_000L
 
-    private val playbackCount = MutableStateFlow(0)
-    private val _playbackActive = MutableStateFlow(false)
-
-    val isPlaybackActive: Boolean get() = _playbackActive.value
-
-    @Volatile private var seekQuietUntilNanos = 0L
     @Volatile private var lastNavigationNanos = Long.MIN_VALUE / 2
 
-    val heavyJobs = MutableStateFlow(0)
+    private val startedPlayers = MutableStateFlow(0)
 
-    class PlaybackDeferred : RuntimeException("Background work deferred during active playback")
+    /**
+     * True while a player Activity is on screen. Thread priority cannot protect a stream from a download:
+     * a full XMLTV guide or channel list is megabytes from the same provider, and pulled mid-stream it takes
+     * the stream's bandwidth, so scheduled downloads wait for this to clear.
+     */
+    val playbackActive: Boolean get() = startedPlayers.value > 0
+
+    /** Returns once no player Activity is on screen: at once when none is. */
+    suspend fun awaitNoPlayback() {
+        startedPlayers.first { it == 0 }
+    }
+
+    /** Added to the lifecycle of each Activity that shows a player; playback counts from its start to its stop. */
+    val playerLifecycle: DefaultLifecycleObserver =
+        object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                startedPlayers.update { it + 1 }
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                startedPlayers.update { it - 1 }
+            }
+        }
 
     /** Two low-priority daemon threads for EPG/catalog/alert work nobody is blocking on. */
     val quiet: CoroutineDispatcher by lazy {
@@ -53,22 +71,6 @@ object BackgroundWorkScheduler {
         }.asCoroutineDispatcher()
     }
 
-    fun enterPlayback() {
-        playbackCount.update { it + 1 }
-        _playbackActive.value = true
-    }
-
-    fun exitPlayback() {
-        playbackCount.update { (it - 1).coerceAtLeast(0) }
-        _playbackActive.value = playbackCount.value > 0
-    }
-
-    fun onSeek(nowNanos: Long = System.nanoTime()) {
-        seekQuietUntilNanos = nowNanos + SEEK_QUIET_WINDOW_NS
-    }
-
-    fun isSeekSettling(nowNanos: Long = System.nanoTime()): Boolean = nowNanos < seekQuietUntilNanos
-
     fun onNavigation(nowNanos: Long = System.nanoTime()) {
         lastNavigationNanos = nowNanos
     }
@@ -81,27 +83,5 @@ object BackgroundWorkScheduler {
             return true
         }
         return false
-    }
-
-    /** Unwind a synchronous producer loop at a safe checkpoint when playback starts. */
-    fun importCheckpoint() {
-        if (_playbackActive.value) throw PlaybackDeferred()
-    }
-
-    suspend fun <T> heavy(block: suspend () -> T): T {
-        heavyJobs.update { it + 1 }
-        return try {
-            block()
-        } finally {
-            heavyJobs.update { (it - 1).coerceAtLeast(0) }
-        }
-    }
-
-    internal fun resetForTest() {
-        playbackCount.value = 0
-        _playbackActive.value = false
-        seekQuietUntilNanos = 0L
-        lastNavigationNanos = Long.MIN_VALUE / 2
-        heavyJobs.value = 0
     }
 }

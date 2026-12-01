@@ -1,10 +1,12 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:UnstableApi
 
 package com.carteltv.tv.engine.captions
 
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.StreamKey
+import androidx.media3.common.util.ExperimentalApi
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.exoplayer.LoadingInfo
@@ -118,7 +120,7 @@ class SubtitleTimeShift(
 
         override fun readDiscontinuity(): Long = inner.readDiscontinuity()
 
-        @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
+        @androidx.annotation.OptIn(ExperimentalApi::class)
         override fun setUsesStreamPrerollFlags() = inner.setUsesStreamPrerollFlags()
 
         override fun seekToUs(positionUs: Long): Long = inner.seekToUs(positionUs)

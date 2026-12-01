@@ -1,6 +1,7 @@
 package com.carteltv.tv.data.cleaner
 
 import android.content.Context
+import android.util.Log
 import dadb.AdbAuthException
 import dadb.AdbConnectException
 import dadb.AdbKeyPair
@@ -9,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.security.GeneralSecurityException
 
 /** Where the cleaner stands with the system shell. */
 enum class ShellStatus {
@@ -80,13 +82,13 @@ internal object AdbShell {
                 )
             } catch (e: IOException) {
                 ShellResult.NoShell(failed(e))
-            } catch (e: java.security.GeneralSecurityException) {
+            } catch (e: GeneralSecurityException) {
                 ShellResult.NoShell(failed(e))
             }
         }
 
     private fun failed(e: Exception): ShellStatus {
-        android.util.Log.w(TAG, "shell session failed: ${e.javaClass.simpleName}: ${e.message}")
+        Log.w(TAG, "shell session failed: ${e.javaClass.simpleName}: ${e.message}")
         return ShellStatus.FAILED
     }
 

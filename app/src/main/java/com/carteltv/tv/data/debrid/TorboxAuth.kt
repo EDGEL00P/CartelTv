@@ -49,7 +49,7 @@ object TorboxAuth {
             is Poll.Token -> {
                 val key = TorboxClient.normalizeToken(r.value)
                 TorboxClient(key).user()
-                AppPreferences.torboxToken = key
+                AppPreferences.debrid.torboxToken = key
                 return true
             }
         }

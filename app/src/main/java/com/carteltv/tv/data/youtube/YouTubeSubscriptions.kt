@@ -36,13 +36,13 @@ object YouTubeSubscriptions {
     @Volatile private var subCache = SubCache(null, emptyList())
 
     private fun entries(): List<Sub> {
-        val raw = AppPreferences.youTubeSubsRaw
+        val raw = AppPreferences.youtubeMods.youTubeSubsRaw
         val cur = subCache
         if (cur.raw == raw) return cur.entries
         val parsed =
             raw
                 .takeIf { it.isNotBlank() }
-                ?.let { runCatching { HttpSupport.json.decodeFromString<List<Sub>>(it) }.getOrNull() }
+                ?.let { suspendRunCatching { HttpSupport.json.decodeFromString<List<Sub>>(it) }.getOrNull() }
                 .orEmpty()
         subCache = SubCache(raw, parsed)
         return parsed
@@ -61,12 +61,12 @@ object YouTubeSubscriptions {
             } else {
                 (listOf(sub) + cur).take(MAX_SUBS)
             }
-        AppPreferences.youTubeSubsRaw = HttpSupport.json.encodeToString(now)
+        AppPreferences.youtubeMods.youTubeSubsRaw = HttpSupport.json.encodeToString(now)
         invalidate()
         return now.any { it.id == sub.id }
     }
 
-    @Volatile private var cache: List<YouTubeApiClient.YouTubeVideo> = emptyList()
+    @Volatile private var cache: List<YouTubeVideo> = emptyList()
 
     @Volatile private var cacheAt = 0L
 
@@ -76,7 +76,7 @@ object YouTubeSubscriptions {
         cacheAt = 0L
     }
 
-    suspend fun feed(force: Boolean = false): List<YouTubeApiClient.YouTubeVideo> {
+    suspend fun feed(force: Boolean = false): List<YouTubeVideo> {
         val subs = all()
         val key = (if (YouTubeSession.signedIn()) "signed|" else "") + subs.joinToString(",") { it.id }
         val now = System.currentTimeMillis()
@@ -107,7 +107,7 @@ object YouTubeSubscriptions {
         // channels follow. Falls back to the local merge when the account request fails.
         cache =
             if (YouTubeSession.signedIn()) {
-                val signed = suspendRunCatching { YouTubeApiClient.subscriptionsFeed() }.getOrNull().orEmpty()
+                val signed = suspendRunCatching { YouTubeAccount.subscriptionsFeed() }.getOrNull().orEmpty()
                 if (signed.isNotEmpty()) {
                     val seen = signed.map { it.videoId }.toSet()
                     signed + local.filter { it.videoId !in seen }
@@ -123,7 +123,7 @@ object YouTubeSubscriptions {
     }
 
     /** Newest first, one entry per video, capped. */
-    internal fun merge(lists: List<List<YouTubeApiClient.YouTubeVideo>>): List<YouTubeApiClient.YouTubeVideo> =
+    internal fun merge(lists: List<List<YouTubeVideo>>): List<YouTubeVideo> =
         lists
             .flatten()
             .distinctBy { it.videoId }
@@ -157,11 +157,11 @@ object YouTubeSubscriptions {
 
     private fun parseTime(iso: String?): Long {
         if (iso.isNullOrBlank()) return 0L
-        return runCatching { SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(iso)?.time ?: 0L }.getOrDefault(0L)
+        return suspendRunCatching { SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(iso)?.time ?: 0L }.getOrDefault(0L)
     }
 
     /** Videos in a channel's Atom feed. Shorts are left out: they are links to /shorts/, not full videos. */
-    internal fun parseFeed(xml: String): List<YouTubeApiClient.YouTubeVideo> =
+    internal fun parseFeed(xml: String): List<YouTubeVideo> =
         ENTRY
             .findAll(xml)
             .mapNotNull { m ->
@@ -177,7 +177,7 @@ object YouTubeSubscriptions {
                         ?.let(::unescape)
                 val thumb =
                     THUMB.find(b)?.groupValues?.get(1) ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-                YouTubeApiClient.YouTubeVideo(
+                YouTubeVideo(
                     videoId = id,
                     title = title,
                     channel = author,
@@ -226,11 +226,5 @@ object YouTubeSubscriptions {
             days < 365L -> "${days / 30L} ${if (days / 30L == 1L) "month" else "months"} ago"
             else -> "${days / 365L} ${if (days / 365L == 1L) "year" else "years"} ago"
         }
-    }
-
-    /** "26 Nov 2026 · 14:32" — the exact upload stamp, in the viewer's locale. */
-    fun uploadedAt(publishedMs: Long): String {
-        if (publishedMs <= 0L) return ""
-        return SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()).format(java.util.Date(publishedMs))
     }
 }

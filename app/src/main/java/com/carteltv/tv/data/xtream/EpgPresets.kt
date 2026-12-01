@@ -14,12 +14,18 @@ object EpgPresets {
 
     /**
      * Guides to add on top of the provider's own, chosen by measuring how many of a real provider's guide ids each
-     * one holds (`tools/find_epg_coverage.py`): iptv-epg.org's country files plus EPG Share's Canada guide.
-     * English-speaking regions only. Which of them help depends on the provider, so none is on by default.
+     * one holds: iptv-epg.org's country files plus EPG Share's Canada guide. English-speaking regions only. Which
+     * of them help depends on the provider, so none is on by default.
+     *
+     * The three CartelTV files are assets on this repository's `epg-latest` release, published from outside this
+     * tree: no workflow here builds or uploads them (`.github/workflows/` holds only the release build and the
+     * sports feed). At the last check that release was not published at all — 2026-12-01, the repository listed no
+     * releases and this URL answered 404 — so these three presets fail to download. The third-party guides below
+     * are unaffected.
      */
     private const val OWN = "https://github.com/EDGEL00P/CartelTv/releases/download/epg-latest/"
 
-    /** Built every 6 hours by `.github/workflows/epg.yml`; one file merges every English guide, so it uses one of the [EpgSync.MAX_SOURCES] slots. */
+    /** One asset merges every English guide, so it takes one of the [EpgSync.MAX_SOURCES] slots. */
     val combined = Preset("CartelTV English (all markets, streaming, sports)", OWN + "epg_ENGLISH_ALL.xml.gz")
 
     val extras: List<Preset> = listOf(

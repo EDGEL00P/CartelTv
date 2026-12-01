@@ -1,42 +1,54 @@
 package com.carteltv.tv.ui.settings
 
-import androidx.compose.runtime.Composable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.tv.material3.Text
 import com.carteltv.tv.R
+import com.carteltv.tv.data.apps.IconPackRegistry
+import com.carteltv.tv.data.apps.InstalledAppsCache
 import com.carteltv.tv.data.preferences.AppPreferences
-import com.carteltv.tv.data.preferences.BroadcastThemePreferences
-import com.carteltv.tv.data.preferences.Profiles
+import com.carteltv.tv.data.preferences.PlaybackPreferences
+import com.carteltv.tv.data.preferences.StreamPreferences
+import com.carteltv.tv.data.provider.ChannelRepository
+import com.carteltv.tv.data.provider.Provider
+import com.carteltv.tv.data.provider.ProviderType
+import com.carteltv.tv.data.xtream.LanguageFilter
+import com.carteltv.tv.data.xtream.LiveChannels
+import com.carteltv.tv.data.youtube.YouTubeApiClient
 import com.carteltv.tv.data.youtube.YouTubeCategoryPresets
+import com.carteltv.tv.data.youtube.YouTubeFeedFilter
 import com.carteltv.tv.nav.AppLauncher
+import com.carteltv.tv.recording.HlsCapture
+import com.carteltv.tv.recording.RecordingScheduler
+import com.carteltv.tv.recording.RecordingService
 import com.carteltv.tv.ui.components.TransientStatus
 import com.carteltv.tv.ui.components.TvDialogs
-import com.carteltv.tv.ui.components.clickableNoIndication
+import com.carteltv.tv.ui.components.clickableTv
 import com.carteltv.tv.ui.theme.*
 import com.carteltv.tv.ui.theme.ThemeSemantics
 import com.carteltv.tv.ui.theme.ThemeSpec
-import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 
 internal fun playbackPage(
     scope: LazyListScope,
@@ -44,142 +56,146 @@ internal fun playbackPage(
 ) {
     scope.item {
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_display),
+            stringResource(R.string.settings_section_display),
         )
-        var thumbsOn by remember { mutableStateOf(AppPreferences.seekThumbs) }
+        var thumbsOn by remember { mutableStateOf(AppPreferences.playback.seekThumbs) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_seek_previews),
+                stringResource(R.string.settings_seek_previews),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_seek_previews_desc),
+                stringResource(R.string.settings_seek_previews_desc),
             value = thumbsOn,
             focus = focus,
         ) {
-            AppPreferences.seekThumbs = !AppPreferences.seekThumbs
-            thumbsOn = AppPreferences.seekThumbs
+            AppPreferences.playback.seekThumbs = !AppPreferences.playback.seekThumbs
+            thumbsOn = AppPreferences.playback.seekThumbs
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_seek_previews_caption),
+            stringResource(R.string.settings_seek_previews_caption),
         )
-        var heroPreviews by remember { mutableStateOf(AppPreferences.autoTrailers) }
+        var heroPreviews by remember { mutableStateOf(AppPreferences.player.autoTrailers) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_hero_previews),
+                stringResource(R.string.settings_hero_previews),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_hero_previews_desc),
+                stringResource(R.string.settings_hero_previews_desc),
             value = heroPreviews,
             focus = null,
         ) {
-            AppPreferences.autoTrailers = !AppPreferences.autoTrailers
-            heroPreviews = AppPreferences.autoTrailers
+            AppPreferences.player.autoTrailers = !AppPreferences.player.autoTrailers
+            heroPreviews = AppPreferences.player.autoTrailers
         }
 
         Section(stringResource(R.string.settings_stream_lists))
-        var autoPlay by remember { mutableStateOf(AppPreferences.streamAutoPlay) }
+        var autoPlay by remember { mutableStateOf(AppPreferences.stream.autoPlay) }
         listOf(
-            com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.MANUAL to stringResource(R.string.settings_manual_always_show_the_list),
-            com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.FIRST to stringResource(R.string.settings_auto_play_the_best_source),
-            com.carteltv.tv.data.preferences.StreamPreferences.AutoPlay.REGEX to stringResource(R.string.settings_auto_play_the_first_name_match),
+            StreamPreferences.AutoPlay.MANUAL to stringResource(R.string.settings_manual_always_show_the_list),
+            StreamPreferences.AutoPlay.FIRST to stringResource(R.string.settings_auto_play_the_best_source),
+            StreamPreferences.AutoPlay.REGEX to stringResource(R.string.settings_auto_play_the_first_name_match),
         ).forEach { (mode, label) ->
             ChoiceRow(title = label, selected = autoPlay == mode, focus = null) {
                 autoPlay = mode
-                AppPreferences.streamAutoPlay = mode
+                AppPreferences.stream.autoPlay = mode
             }
         }
         Caption(stringResource(R.string.settings_auto_play_still_offers_the_list))
-        val matchCtx = androidx.compose.ui.platform.LocalContext.current
         val resources = LocalResources.current
         ChoiceRow(
-            title = stringResource(R.string.settings_name_match) + AppPreferences.streamAutoPlayRegex.ifBlank { stringResource(R.string.settings_not_set) },
+            title =
+                stringResource(R.string.settings_name_match) +
+                    AppPreferences.stream.autoPlayRegex.ifBlank { stringResource(R.string.settings_not_set) },
             selected = false,
             focus = null,
         ) {
             TvDialogs.input(
                 resources.getString(R.string.settings_auto_play_name_match),
-                initial = AppPreferences.streamAutoPlayRegex,
+                initial = AppPreferences.stream.autoPlayRegex,
                 hint = "1080p|HEVC|GROUP",
                 message = resources.getString(R.string.settings_a_regular_expression_matched_against_the),
-                onSubmit = { AppPreferences.streamAutoPlayRegex = it },
+                onSubmit = { AppPreferences.stream.autoPlayRegex = it },
             )
         }
-        var reuse by remember { mutableStateOf(AppPreferences.streamReuseLastLink) }
+        var reuse by remember { mutableStateOf(AppPreferences.stream.reuseLastLink) }
         ToggleRow(
             title = stringResource(R.string.settings_reuse_last_link),
             desc = stringResource(R.string.settings_offers_the_source_this_title_played),
             value = reuse,
             focus = null,
         ) {
-            AppPreferences.streamReuseLastLink = !AppPreferences.streamReuseLastLink
-            reuse = AppPreferences.streamReuseLastLink
+            AppPreferences.stream.reuseLastLink = !AppPreferences.stream.reuseLastLink
+            reuse = AppPreferences.stream.reuseLastLink
         }
-        var cached by remember { mutableStateOf(AppPreferences.streamCachedOnly) }
+        var cached by remember { mutableStateOf(AppPreferences.stream.cachedOnly) }
         ToggleRow(
             title = stringResource(R.string.settings_cached_sources_only),
             desc = stringResource(R.string.settings_hides_torrents_the_linked_debrid_account),
             value = cached,
             focus = null,
         ) {
-            AppPreferences.streamCachedOnly = !AppPreferences.streamCachedOnly
-            cached = AppPreferences.streamCachedOnly
+            AppPreferences.stream.cachedOnly = !AppPreferences.stream.cachedOnly
+            cached = AppPreferences.stream.cachedOnly
         }
-        var hdr by remember { mutableStateOf(AppPreferences.streamHdrOnly) }
-        ToggleRow(title = stringResource(R.string.settings_hdr_dolby_vision_only), desc = stringResource(R.string.settings_keeps_only_copies_tagged_hdr_or), value = hdr, focus = null) {
-            AppPreferences.streamHdrOnly = !AppPreferences.streamHdrOnly
-            hdr = AppPreferences.streamHdrOnly
+        var hdr by remember { mutableStateOf(AppPreferences.stream.hdrOnly) }
+        ToggleRow(
+            title = stringResource(R.string.settings_hdr_dolby_vision_only),
+            desc = stringResource(R.string.settings_keeps_only_copies_tagged_hdr_or),
+            value = hdr,
+            focus = null,
+        ) {
+            AppPreferences.stream.hdrOnly = !AppPreferences.stream.hdrOnly
+            hdr = AppPreferences.stream.hdrOnly
         }
         Caption(stringResource(R.string.settings_resolution_and_source_picks_live_on))
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_still_watching),
+            stringResource(R.string.settings_section_still_watching),
         )
-        var passOut by remember { mutableStateOf(AppPreferences.passOutHours) }
-        listOf(0 to stringResource(R.string.settings_off_2), 2 to stringResource(R.string.settings_after_2_hours), 3 to stringResource(R.string.settings_after_3_hours), 4 to stringResource(R.string.settings_after_4_hours), 6 to stringResource(R.string.settings_after_6_hours)).forEach { (h, label) ->
+        var passOut by remember { mutableStateOf(AppPreferences.playback.passOutHours) }
+        listOf(
+            0 to stringResource(R.string.settings_off_2),
+            2 to stringResource(R.string.settings_after_2_hours),
+            3 to stringResource(R.string.settings_after_3_hours),
+            4 to stringResource(R.string.settings_after_4_hours),
+            6 to stringResource(R.string.settings_after_6_hours),
+        ).forEach { (h, label) ->
             ChoiceRow(title = label, selected = passOut == h, focus = null) {
                 passOut = h
-                AppPreferences.passOutHours = h
+                AppPreferences.playback.passOutHours = h
             }
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_still_watching_caption),
+            stringResource(R.string.settings_still_watching_caption),
         )
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_up_next),
+            stringResource(R.string.settings_section_up_next),
         )
-        var upNext by remember { mutableStateOf(AppPreferences.upNextMode) }
-        listOf("early" to stringResource(R.string.settings_30_seconds_before_the_end), "end" to stringResource(R.string.settings_at_the_end_of_the_episode), "off" to stringResource(R.string.settings_disabled)).forEach { (mode, label) ->
+        var upNext by remember { mutableStateOf(AppPreferences.playback.upNextMode) }
+        listOf(
+            "early" to stringResource(R.string.settings_30_seconds_before_the_end),
+            "end" to stringResource(R.string.settings_at_the_end_of_the_episode),
+            "off" to stringResource(R.string.settings_disabled),
+        ).forEach { (mode, label) ->
             ChoiceRow(title = label, selected = upNext == mode, focus = null) {
-                AppPreferences.upNextMode = mode
+                AppPreferences.playback.upNextMode = mode
                 upNext = mode
             }
         }
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_playback_options),
+            stringResource(R.string.settings_section_playback_options),
         )
-        var pClock by remember { mutableStateOf(AppPreferences.playerClock) }
+        var pClock by remember { mutableStateOf(AppPreferences.player.playerClock) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_player_clock),
+                stringResource(R.string.settings_player_clock),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_player_clock_desc),
+                stringResource(R.string.settings_player_clock_desc),
             value = pClock,
             focus = null,
         ) {
-            AppPreferences.playerClock = !AppPreferences.playerClock
-            pClock = AppPreferences.playerClock
+            AppPreferences.player.playerClock = !AppPreferences.player.playerClock
+            pClock = AppPreferences.player.playerClock
         }
     }
 }
@@ -191,221 +207,182 @@ internal fun advancedPage(
 ) {
     scope.item {
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_advanced_caption),
+            stringResource(R.string.settings_advanced_caption),
         )
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_buffering),
+            stringResource(R.string.settings_section_buffering),
         )
-        var buffer by remember { mutableStateOf(AppPreferences.bufferPreset) }
-        AppPreferences.BufferPreset.entries.forEachIndexed { idx, bp ->
+        var buffer by remember { mutableStateOf(AppPreferences.playback.bufferPreset) }
+        PlaybackPreferences.BufferPreset.entries.forEachIndexed { idx, bp ->
             ChoiceRow(
                 title = bp.label,
                 selected = buffer == bp,
                 focus = if (idx == 0) focus else null,
             ) {
                 buffer = bp
-                AppPreferences.bufferPreset = bp
+                AppPreferences.playback.bufferPreset = bp
             }
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_buffer_caption),
+            stringResource(R.string.settings_buffer_caption),
         )
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_display),
+            stringResource(R.string.settings_section_display),
         )
-        var syncRate by remember { mutableStateOf(AppPreferences.refreshSync) }
+        var syncRate by remember { mutableStateOf(AppPreferences.player.refreshSync) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_refresh_sync),
+                stringResource(R.string.settings_refresh_sync),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_refresh_sync_desc),
+                stringResource(R.string.settings_refresh_sync_desc),
             value = syncRate,
             focus = null,
         ) {
-            AppPreferences.refreshSync = !AppPreferences.refreshSync
-            syncRate = AppPreferences.refreshSync
+            AppPreferences.player.refreshSync = !AppPreferences.player.refreshSync
+            syncRate = AppPreferences.player.refreshSync
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_refresh_sync_caption),
+            stringResource(R.string.settings_refresh_sync_caption),
         )
 
-        var tunnelOn by remember { mutableStateOf(AppPreferences.tunneling) }
+        var tunnelOn by remember { mutableStateOf(AppPreferences.player.tunneling) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_tunneled_video),
+                stringResource(R.string.settings_tunneled_video),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_tunneled_video_desc),
+                stringResource(R.string.settings_tunneled_video_desc),
             value = tunnelOn,
             focus = null,
         ) {
-            AppPreferences.tunneling = !AppPreferences.tunneling
-            tunnelOn = AppPreferences.tunneling
+            AppPreferences.player.tunneling = !AppPreferences.player.tunneling
+            tunnelOn = AppPreferences.player.tunneling
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_tunneled_video_caption),
+            stringResource(R.string.settings_tunneled_video_caption),
         )
 
-        var offloadOn by remember { mutableStateOf(AppPreferences.audioOffload) }
+        var offloadOn by remember { mutableStateOf(AppPreferences.player.audioOffload) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_audio_offload),
+                stringResource(R.string.settings_audio_offload),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_audio_offload_desc),
+                stringResource(R.string.settings_audio_offload_desc),
             value = offloadOn,
             focus = null,
         ) {
-            AppPreferences.audioOffload = !AppPreferences.audioOffload
-            offloadOn = AppPreferences.audioOffload
+            AppPreferences.player.audioOffload = !AppPreferences.player.audioOffload
+            offloadOn = AppPreferences.player.audioOffload
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_audio_offload_caption),
+            stringResource(R.string.settings_audio_offload_caption),
         )
 
-        var enhanceOn by remember { mutableStateOf(AppPreferences.videoEnhance) }
+        var enhanceOn by remember { mutableStateOf(AppPreferences.player.videoEnhance) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_video_enhance),
+                stringResource(R.string.settings_video_enhance),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_video_enhance_desc),
+                stringResource(R.string.settings_video_enhance_desc),
             value = enhanceOn,
             focus = null,
         ) {
-            AppPreferences.videoEnhance = !AppPreferences.videoEnhance
-            enhanceOn = AppPreferences.videoEnhance
+            AppPreferences.player.videoEnhance = !AppPreferences.player.videoEnhance
+            enhanceOn = AppPreferences.player.videoEnhance
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_video_enhance_caption),
+            stringResource(R.string.settings_video_enhance_caption),
         )
 
-        var lowLatency by remember { mutableStateOf(AppPreferences.lowLatencyLive) }
+        var lowLatency by remember { mutableStateOf(AppPreferences.player.lowLatencyLive) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_faster_live),
+                stringResource(R.string.settings_faster_live),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_faster_live_desc),
+                stringResource(R.string.settings_faster_live_desc),
             value = lowLatency,
             focus = null,
         ) {
-            AppPreferences.lowLatencyLive = !AppPreferences.lowLatencyLive
-            lowLatency = AppPreferences.lowLatencyLive
+            AppPreferences.player.lowLatencyLive = !AppPreferences.player.lowLatencyLive
+            lowLatency = AppPreferences.player.lowLatencyLive
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_faster_live_caption),
+            stringResource(R.string.settings_faster_live_caption),
         )
 
-        var nativeP7 by remember { mutableStateOf(AppPreferences.dvNativeProfile7) }
+        var nativeP7 by remember { mutableStateOf(AppPreferences.player.dvNativeProfile7) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_dv7),
+                stringResource(R.string.settings_dv7),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_dv7_desc),
+                stringResource(R.string.settings_dv7_desc),
             value = nativeP7,
             focus = null,
         ) {
-            AppPreferences.dvNativeProfile7 = !AppPreferences.dvNativeProfile7
-            nativeP7 = AppPreferences.dvNativeProfile7
+            AppPreferences.player.dvNativeProfile7 = !AppPreferences.player.dvNativeProfile7
+            nativeP7 = AppPreferences.player.dvNativeProfile7
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_dv7_caption),
+            stringResource(R.string.settings_dv7_caption),
         )
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_audio),
+            stringResource(R.string.settings_section_audio),
         )
-        var matOn by remember { mutableStateOf(AppPreferences.matTrueHd) }
+        var matOn by remember { mutableStateOf(AppPreferences.playback.matTrueHd) }
         ToggleRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_truehd),
+                stringResource(R.string.settings_truehd),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_truehd_desc),
+                stringResource(R.string.settings_truehd_desc),
             value = matOn,
             focus = null,
         ) {
-            AppPreferences.matTrueHd = !AppPreferences.matTrueHd
-            matOn = AppPreferences.matTrueHd
+            AppPreferences.playback.matTrueHd = !AppPreferences.playback.matTrueHd
+            matOn = AppPreferences.playback.matTrueHd
         }
         Caption(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_truehd_caption),
+            stringResource(R.string.settings_truehd_caption),
         )
 
         Section(
-            androidx.compose.ui.res
-                .stringResource(com.carteltv.tv.R.string.settings_section_tools),
+            stringResource(R.string.settings_section_tools),
         )
         ValueRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_controls),
+                stringResource(R.string.settings_controls),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_controls_desc),
+                stringResource(R.string.settings_controls_desc),
             value =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_open),
+                stringResource(R.string.settings_open),
             focus = null,
         ) { onOpen(SettingsPage.REMOTE) }
         ValueRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_dns_blocking),
+                stringResource(R.string.settings_dns_blocking),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_dns_blocking_desc),
+                stringResource(R.string.settings_dns_blocking_desc),
             value =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_open),
+                stringResource(R.string.settings_open),
             focus = null,
         ) { onOpen(SettingsPage.DNS) }
         ValueRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_backup_restore),
+                stringResource(R.string.settings_backup_restore),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_backup_restore_desc),
+                stringResource(R.string.settings_backup_restore_desc),
             value =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_open),
+                stringResource(R.string.settings_open),
             focus = null,
         ) { onOpen(SettingsPage.CONFIG) }
         ValueRow(
             title =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_diagnostics),
+                stringResource(R.string.settings_diagnostics),
             desc =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_diagnostics_desc),
+                stringResource(R.string.settings_diagnostics_desc),
             value =
-                androidx.compose.ui.res
-                    .stringResource(com.carteltv.tv.R.string.settings_open),
+                stringResource(R.string.settings_open),
             focus = null,
         ) { onOpen(SettingsPage.DEVICE_CARE) }
     }
@@ -416,12 +393,12 @@ internal fun providerPage(
     focus: FocusRequester,
 ) {
     scope.item {
-        val langCtx = androidx.compose.ui.platform.LocalContext.current
+        val langCtx = LocalContext.current
         val resources = LocalResources.current
         val provScope = rememberCoroutineScope()
         var credTick by remember { mutableIntStateOf(0) }
-        val providers = remember(credTick) { AppPreferences.providers() }
-        val activeId = remember(credTick) { AppPreferences.activeProvider()?.id }
+        val providers = remember(credTick) { AppPreferences.provider.providers() }
+        val activeId = remember(credTick) { AppPreferences.provider.activeProvider()?.id }
         Section(stringResource(R.string.settings_providers, providers.size))
         if (providers.isEmpty()) {
             PlainRow(
@@ -432,18 +409,35 @@ internal fun providerPage(
         }
         providers.forEachIndexed { i, p ->
             ValueRow(
-                title = "${p.name}${if (p.id == activeId) stringResource(R.string.settings_active_2) else ""}",
+                title = "${AppPreferences.provider.displayName(
+                    p,
+                    i,
+                )}${if (p.id == activeId) stringResource(R.string.settings_active_2) else ""}",
                 desc =
-                    when (p.kind) {
-                        com.carteltv.tv.data.provider.ProviderType.XTREAM -> stringResource(R.string.settings_xtream, p.host, p.user)
+                    if (AppPreferences.provider.hideProviderNames) {
+                        stringResource(R.string.settings_provider_details_hidden)
+                    } else {
+                        when (p.kind) {
+                            ProviderType.XTREAM -> {
+                                stringResource(R.string.settings_xtream, p.host, p.user)
+                            }
 
-                        com.carteltv.tv.data.provider.ProviderType.M3U -> "M3U · ${com.carteltv.tv.data.provider.Provider.hostLabel(
-                            p.host,
-                        )}"
+                            ProviderType.M3U -> {
+                                "M3U · ${Provider.hostLabel(
+                                    p.host,
+                                )}"
+                            }
 
-                        com.carteltv.tv.data.provider.ProviderType.STALKER -> stringResource(R.string.settings_stalker, com.carteltv.tv.data.provider.Provider.hostLabel(
-                            p.host,
-                        ), p.user)
+                            ProviderType.STALKER -> {
+                                stringResource(
+                                    R.string.settings_stalker,
+                                    Provider.hostLabel(
+                                        p.host,
+                                    ),
+                                    p.user,
+                                )
+                            }
+                        }
                     },
                 value = stringResource(R.string.settings_manage),
                 focus = if (i == 0) focus else null,
@@ -456,7 +450,7 @@ internal fun providerPage(
             focus = if (providers.isEmpty()) focus else null,
         ) { addProvider(langCtx) }
         if (providers.isNotEmpty()) {
-            var failoverOn by remember { mutableStateOf(AppPreferences.providerFailover) }
+            var failoverOn by remember { mutableStateOf(AppPreferences.provider.providerFailover) }
             ToggleRow(
                 title = stringResource(R.string.settings_automatic_failover),
                 desc = stringResource(R.string.settings_switch_to_the_next_provider_in),
@@ -464,9 +458,9 @@ internal fun providerPage(
                 focus = null,
             ) {
                 failoverOn = !failoverOn
-                AppPreferences.providerFailover = failoverOn
+                AppPreferences.provider.providerFailover = failoverOn
             }
-            var deepBuf by remember(credTick) { mutableStateOf(AppPreferences.deepBufferActive) }
+            var deepBuf by remember(credTick) { mutableStateOf(AppPreferences.provider.deepBufferActive) }
             ToggleRow(
                 title = stringResource(R.string.settings_deep_buffer),
                 desc = stringResource(R.string.settings_hold_a_larger_live_buffer_so),
@@ -474,7 +468,17 @@ internal fun providerPage(
                 focus = null,
             ) {
                 deepBuf = !deepBuf
-                AppPreferences.deepBufferActive = deepBuf
+                AppPreferences.provider.deepBufferActive = deepBuf
+            }
+            var hideNames by remember(credTick) { mutableStateOf(AppPreferences.provider.hideProviderNames) }
+            ToggleRow(
+                title = stringResource(R.string.settings_hide_provider_names),
+                desc = stringResource(R.string.settings_hide_provider_names_desc),
+                value = hideNames,
+                focus = null,
+            ) {
+                hideNames = !hideNames
+                AppPreferences.provider.hideProviderNames = hideNames
             }
             ValueRow(
                 title = stringResource(R.string.settings_channel_groups),
@@ -483,8 +487,8 @@ internal fun providerPage(
                 focus = null,
             ) { showGroupManager(langCtx, provScope) }
         }
-        var langOn by remember { mutableStateOf(AppPreferences.englishOnly) }
-        var langs by remember { mutableStateOf(AppPreferences.contentLanguages) }
+        var langOn by remember { mutableStateOf(AppPreferences.language.englishOnly) }
+        var langs by remember { mutableStateOf(AppPreferences.language.contentLanguages) }
         Section(stringResource(R.string.settings_content_languages))
         ToggleRow(
             title = stringResource(R.string.settings_hide_other_languages),
@@ -493,9 +497,8 @@ internal fun providerPage(
             focus = null,
         ) {
             langOn = !langOn
-            AppPreferences.englishOnly = langOn
-            com.carteltv.tv.data.xtream.LiveChannels
-                .invalidate()
+            AppPreferences.language.englishOnly = langOn
+            LiveChannels.invalidate()
         }
         ValueRow(
             title = stringResource(R.string.settings_languages_to_keep),
@@ -503,7 +506,7 @@ internal fun providerPage(
             value = stringResource(R.string.settings_choose),
             focus = null,
         ) {
-            val all = com.carteltv.tv.data.xtream.LanguageFilter.Lang.selectable
+            val all = LanguageFilter.Lang.selectable
             TvDialogs.multiChoice(
                 resources.getString(R.string.settings_languages_to_keep),
                 all.map { it.label },
@@ -513,91 +516,23 @@ internal fun providerPage(
                     all
                         .filterIndexed { i, _ -> i in picked }
                         .toSet()
-                        .ifEmpty { setOf(com.carteltv.tv.data.xtream.LanguageFilter.Lang.EN) }
-                AppPreferences.contentLanguages = chosen
+                        .ifEmpty { setOf(LanguageFilter.Lang.EN) }
+                AppPreferences.language.contentLanguages = chosen
                 langs = chosen
-                com.carteltv.tv.data.xtream.LiveChannels
-                    .invalidate()
+                LiveChannels.invalidate()
             }
         }
         Caption(stringResource(R.string.settings_titles_whose_language_is_unknown_are))
-    }
-}
-
-@Composable
-private fun BroadcastThemeSelector(focus: FocusRequester) {
-    val context = LocalContext.current.applicationContext
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val selectedId = BroadcastThemes.chosen.value
-    val moment = remember(BroadcastThemes.current.value) { deviceMoment() }
-
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
-    ) {
-        BroadcastThemes.choices.forEachIndexed { index, choice ->
-            val theme = BroadcastThemes.themeFor(choice, moment)
-            val selected = selectedId == choice
-            var focused by remember(choice) { mutableStateOf(false) }
-            val shape = RoundedCornerShape(ThemeSpec.Card.cornerSm)
-            Column(
-                Modifier
-                    .width(152.dp)
-                    .then(if (index == 0) Modifier.focusRequester(focus) else Modifier)
-                    .onFocusChanged { focused = it.isFocused }
-                    .clip(shape)
-                    .background(if (selected) ThemeSemantics.surfaceSelected else ThemeSemantics.surfaceRest)
-                    .border(
-                        if (focused) 2.dp else 1.dp,
-                        when {
-                            focused -> theme.focusRingTint
-                            selected -> theme.accentPrimary
-                            else -> ThemeSemantics.hairline
-                        },
-                        shape,
-                    ).clickableNoIndication {
-                        BroadcastThemes.select(choice)
-                        scope.launch {
-                            try {
-                                BroadcastThemePreferences.setSelectedId(context, choice)
-                            } catch (_: java.io.IOException) {
-                                TransientStatus.show(resources.getString(R.string.settings_theme_is_active_but_could_not))
-                            }
-                        }
-                    }.padding(ThemeSpec.Space.sm),
-                verticalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
-            ) {
-                BroadcastThemePreview(theme)
-                Text(
-                    if (choice == BroadcastThemes.SEASONAL) "Auto · ${theme.label}" else theme.label,
-                    fontSize = ThemeSpec.Type.label,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** The scheme as it will look: its photo over its ground, with the accent and secondary it brings. */
-@Composable
-private fun BroadcastThemePreview(theme: BroadcastTheme) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(ThemeSpec.Card.cornerSm))
-            .background(Brush.linearGradient(listOf(theme.signature, theme.canvasPrimary))),
-    ) {
-        ThemeAmbience(theme, Modifier.matchParentSize(), card = true)
-        Row(
-            Modifier.align(Alignment.BottomStart).padding(ThemeSpec.Space.xs),
-            horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.xs),
+        var hideGenres by remember { mutableStateOf(AppPreferences.general.hideGenres) }
+        Section(stringResource(R.string.settings_catalogue))
+        ToggleRow(
+            title = stringResource(R.string.settings_hide_genres),
+            desc = stringResource(R.string.settings_hide_genres_desc),
+            value = hideGenres,
+            focus = null,
         ) {
-            listOf(theme.accentPrimary, theme.secondary).forEach { Box(Modifier.size(10.dp).background(it, CircleShape)) }
+            hideGenres = !hideGenres
+            AppPreferences.general.hideGenres = hideGenres
         }
     }
 }
@@ -608,7 +543,7 @@ private fun BroadcastThemePreview(theme: BroadcastTheme) {
  */
 @Composable
 private fun TypeScaleSelector(focus: FocusRequester) {
-    var percent by remember { mutableIntStateOf(AppPreferences.textScalePercent) }
+    var percent by remember { mutableIntStateOf(AppPreferences.launcher.textScalePercent) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -616,27 +551,23 @@ private fun TypeScaleSelector(focus: FocusRequester) {
             .padding(vertical = ThemeSpec.Space.xs),
         horizontalArrangement = Arrangement.spacedBy(ThemeSpec.Space.sm),
     ) {
-        AppPreferences.launcherTextScaleChoices().forEachIndexed { index, choice ->
+        AppPreferences.launcher.textScaleChoices.forEachIndexed { index, choice ->
             val selected = choice == percent
             var lit by remember { mutableStateOf(false) }
+            val shape = RoundedCornerShape(ThemeSpec.Card.corner)
             Box(
                 Modifier
                     .width(152.dp)
                     .then(if (index == 0) Modifier.focusRequester(focus) else Modifier)
+                    .focusLift(focusScaleState(lit, ThemeSpec.Focus.liftCompact))
                     .onFocusChanged { lit = it.isFocused }
-                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                    .background(if (selected) ThemeSemantics.surfaceSelected else ThemeSemantics.surfaceRest)
-                    .border(
-                        if (lit) 2.dp else 1.dp,
-                        when {
-                            lit -> ThemeSemantics.focusRing
-                            selected -> ThemeSemantics.accent
-                            else -> ThemeSemantics.hairline
-                        },
-                        RoundedCornerShape(ThemeSpec.Card.corner),
-                    ).clickableNoIndication {
+                    .clip(shape)
+                    .background(if (selected) ThemeSemantics.surfaceRaised else ThemeSemantics.surfaceRest)
+                    .focusRing(lit, shape, idle = if (selected) ThemeSemantics.accent else ThemeSemantics.hairline)
+                    .clickableTv {
                         percent = choice
-                        AppPreferences.textScalePercent = choice
+                        AppPreferences.launcher.textScalePercent = choice
+                        ThemeTypography.setTextScalePercent(choice)
                     }.padding(ThemeSpec.Space.md),
                 contentAlignment = Alignment.Center,
             ) {
@@ -654,7 +585,7 @@ private fun TypeScaleSelector(focus: FocusRequester) {
                         fontSize = ThemeSpec.Type.scaled(choice / 20f),
                         color = if (selected) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -686,24 +617,20 @@ private fun TypeFaceSelector(focus: FocusRequester) {
         faces.forEachIndexed { index, (id, preview) ->
             val selected = id == face
             var lit by remember { mutableStateOf(false) }
+            val shape = RoundedCornerShape(ThemeSpec.Card.corner)
             Box(
                 Modifier
                     .width(152.dp)
                     .then(if (index == 0) Modifier.focusRequester(focus) else Modifier)
+                    .focusLift(focusScaleState(lit, ThemeSpec.Focus.liftCompact))
                     .onFocusChanged { lit = it.isFocused }
-                    .clip(RoundedCornerShape(ThemeSpec.Card.corner))
-                    .background(if (selected) ThemeSemantics.surfaceSelected else ThemeSemantics.surfaceRest)
-                    .border(
-                        if (lit) 2.dp else 1.dp,
-                        when {
-                            lit -> ThemeSemantics.focusRing
-                            selected -> ThemeSemantics.accent
-                            else -> ThemeSemantics.hairline
-                        },
-                        RoundedCornerShape(ThemeSpec.Card.corner),
-                    ).clickableNoIndication {
+                    .clip(shape)
+                    .background(if (selected) ThemeSemantics.surfaceRaised else ThemeSemantics.surfaceRest)
+                    .focusRing(lit, shape, idle = if (selected) ThemeSemantics.accent else ThemeSemantics.hairline)
+                    .clickableTv {
                         face = id
-                        AppPreferences.textFace = id
+                        AppPreferences.launcher.textFace = id
+                        ThemeTypography.setTextFace(id)
                     }.padding(ThemeSpec.Space.md),
                 contentAlignment = Alignment.Center,
             ) {
@@ -721,7 +648,7 @@ private fun TypeFaceSelector(focus: FocusRequester) {
                         fontWeight = FontWeight.Bold,
                         color = if (selected) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         stringResource(R.string.settings_text_face_sample),
@@ -729,7 +656,7 @@ private fun TypeFaceSelector(focus: FocusRequester) {
                         fontFamily = if (id == ThemeTypography.FACE_MONO) ThemeSpec.Font.display else preview,
                         color = if (selected) ThemeSemantics.textEmphatic else ThemeSemantics.textSecondary,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -742,43 +669,13 @@ internal fun launcherPage(
     focus: FocusRequester,
 ) {
     scope.item {
-        Section(stringResource(R.string.settings_color_theme))
-        BroadcastThemeSelector(focus)
-        if (Profiles.active()?.kids != true) {
-            var glamour by remember { mutableStateOf(AppPreferences.glamourHolidayPhotos) }
-            ToggleRow(
-                title = stringResource(R.string.settings_glamour_photos),
-                desc = stringResource(R.string.settings_glamour_photos_desc),
-                value = glamour,
-                focus = null,
-            ) {
-                glamour = !glamour
-                setGlamourPhotos(glamour)
-            }
-        }
-
         Section(stringResource(R.string.settings_text))
         TypeScaleSelector(focus)
         TypeFaceSelector(focus)
 
-        Section(stringResource(R.string.settings_glass))
-        var solidGlass by remember { mutableStateOf(AppPreferences.reduceTransparency) }
-        val systemHighContrast = ThemeAccessibility.systemHighContrast
-        ToggleRow(
-            title = stringResource(R.string.settings_reduce_transparency),
-            desc = if (systemHighContrast) stringResource(R.string.settings_required_by_android_high_text_contrast) else stringResource(R.string.settings_use_mostly_solid_charcoal_surfaces_for),
-            value = ThemeAccessibility.reduceTransparency,
-            focus = null,
-            enabled = !systemHighContrast,
-        ) {
-            solidGlass = !solidGlass
-            AppPreferences.reduceTransparency = solidGlass
-            ThemeAccessibility.reduceTransparency = solidGlass
-        }
-
         Section(stringResource(R.string.settings_security))
         var doorTick by remember { mutableIntStateOf(0) }
-        val armed = remember(doorTick) { AppPreferences.settingsPinOn && AppPreferences.settingsPinIsSet() }
+        val armed = remember(doorTick) { AppPreferences.pin.settingsPinOn && AppPreferences.pin.settingsPinIsSet() }
         ToggleRow(
             title = stringResource(R.string.settings_parent_pin_2),
             desc =
@@ -792,17 +689,17 @@ internal fun launcherPage(
         ) {
             when {
                 armed -> {
-                    AppPreferences.settingsPinOn = false
+                    AppPreferences.pin.settingsPinOn = false
                     doorTick++
                 }
 
-                AppPreferences.settingsPinIsSet() -> {
-                    AppPreferences.settingsPinOn = true
+                AppPreferences.pin.settingsPinIsSet() -> {
+                    AppPreferences.pin.settingsPinOn = true
                     doorTick++
                 }
 
                 else -> {
-                    com.carteltv.tv.ui.settings.PinRequests.requestSet
+                    PinRequests.requestSet
                         ?.invoke()
                 }
             }
@@ -814,7 +711,7 @@ internal fun launcherPage(
                 value = stringResource(R.string.settings_edit_2),
                 focus = null,
             ) {
-                com.carteltv.tv.ui.settings.PinRequests.requestSet
+                PinRequests.requestSet
                     ?.invoke()
             }
             ToggleRow(
@@ -823,18 +720,17 @@ internal fun launcherPage(
                 value = false,
                 focus = null,
             ) {
-                AppPreferences.settingsPinClear()
-                AppPreferences.settingsPinOn = false
-                com.carteltv.tv.ui.settings.PinLatch
-                    .close("settings")
+                AppPreferences.pin.settingsPinClear()
+                AppPreferences.pin.settingsPinOn = false
+                PinLatch.close("settings")
                 doorTick++
             }
         }
-        Caption(stringResource(R.string.settings_apps_locked_with_a_pin_hold, AppPreferences.appPins().size))
+        Caption(stringResource(R.string.settings_apps_locked_with_a_pin_hold, AppPreferences.pin.appPins().size))
 
         Section(stringResource(R.string.settings_channels_and_deep_links))
-        val layoutCtx = androidx.compose.ui.platform.LocalContext.current
-        var appChannelsOn by remember { mutableStateOf(AppPreferences.showAppChannels) }
+        val layoutCtx = LocalContext.current
+        var appChannelsOn by remember { mutableStateOf(AppPreferences.launcher.showAppChannels) }
         ToggleRow(
             title = stringResource(R.string.settings_app_preview_channels),
             desc = stringResource(R.string.settings_show_the_channel_rows_that_installed),
@@ -842,13 +738,12 @@ internal fun launcherPage(
             focus = null,
         ) {
             appChannelsOn = !appChannelsOn
-            AppPreferences.showAppChannels = appChannelsOn
+            AppPreferences.launcher.showAppChannels = appChannelsOn
             if (appChannelsOn) {
-                com.carteltv.tv.data.provider.ChannelRepository
-                    .start(layoutCtx)
+                ChannelRepository.start(layoutCtx)
             }
         }
-        var deepLinkOn by remember { mutableStateOf(AppPreferences.playInStreamingApp) }
+        var deepLinkOn by remember { mutableStateOf(AppPreferences.launcher.playInStreamingApp) }
         ToggleRow(
             title = stringResource(R.string.settings_play_in_streaming_apps),
             desc = stringResource(R.string.settings_open_discovery_titles_directly_in_netflix),
@@ -856,52 +751,49 @@ internal fun launcherPage(
             focus = null,
         ) {
             deepLinkOn = !deepLinkOn
-            AppPreferences.playInStreamingApp = deepLinkOn
+            AppPreferences.launcher.playInStreamingApp = deepLinkOn
         }
 
         Section(stringResource(R.string.settings_icon_pack))
         val packs =
             remember {
-                com.carteltv.tv.data.apps.IconPackRegistry
-                    .installed(layoutCtx)
+                IconPackRegistry.installed(layoutCtx)
             }
-        var activePack by remember { mutableStateOf(AppPreferences.iconPack) }
+        var activePack by remember { mutableStateOf(AppPreferences.launcher.iconPack) }
         ChoiceRow(title = stringResource(R.string.settings_default_icons), selected = activePack.isBlank(), focus = null) {
-            AppPreferences.iconPack = ""
+            AppPreferences.launcher.iconPack = ""
             activePack = ""
-            com.carteltv.tv.data.apps.InstalledAppsCache
-                .reload(layoutCtx)
+            InstalledAppsCache.reload(layoutCtx)
         }
         packs.forEach { pack ->
             ChoiceRow(title = pack.label, selected = activePack == pack.packageName, focus = null) {
-                AppPreferences.iconPack = pack.packageName
+                AppPreferences.launcher.iconPack = pack.packageName
                 activePack = pack.packageName
-                com.carteltv.tv.data.apps.InstalledAppsCache
-                    .reload(layoutCtx)
+                InstalledAppsCache.reload(layoutCtx)
             }
         }
         if (packs.isEmpty()) Caption(stringResource(R.string.settings_install_an_icon_pack_to_change))
 
         Section(stringResource(R.string.settings_sound))
-        var focusSnd by remember { mutableStateOf(AppPreferences.focusSounds) }
+        var focusSnd by remember { mutableStateOf(AppPreferences.general.focusSounds) }
         ToggleRow(
             title = stringResource(R.string.settings_focus_sounds),
             desc = stringResource(R.string.settings_play_a_soft_click_as_focus),
             value = focusSnd,
             focus = null,
         ) {
-            AppPreferences.focusSounds = !AppPreferences.focusSounds
-            focusSnd = AppPreferences.focusSounds
+            AppPreferences.general.focusSounds = !AppPreferences.general.focusSounds
+            focusSnd = AppPreferences.general.focusSounds
         }
 
         Section(stringResource(R.string.settings_time_format))
-        var clock24 by remember { mutableStateOf(AppPreferences.clock24) }
+        var clock24 by remember { mutableStateOf(AppPreferences.general.clock24) }
         ChoiceRow(title = stringResource(R.string.settings_clock_12h), selected = !clock24, focus = null) {
-            AppPreferences.clock24 = false
+            AppPreferences.general.clock24 = false
             clock24 = false
         }
         ChoiceRow(title = stringResource(R.string.settings_clock_24h), selected = clock24, focus = null) {
-            AppPreferences.clock24 = true
+            AppPreferences.general.clock24 = true
             clock24 = true
         }
     }
@@ -912,6 +804,7 @@ internal fun addonsPage(
     focus: FocusRequester,
 ) {
     scope.item { ManageAddonsPane(focus) }
+    scope.item { BadgePacksPane() }
 }
 
 internal fun youtubePage(
@@ -919,21 +812,56 @@ internal fun youtubePage(
     focus: FocusRequester,
 ) {
     scope.item {
-        var sbOn by remember { mutableStateOf(AppPreferences.youTubeSponsorBlock) }
-        var catIdx by remember { mutableStateOf(AppPreferences.youTubeCategoryPreset) }
-        var qualIdx by remember { mutableStateOf(AppPreferences.youTubeQuality) }
-        var codec by remember { mutableStateOf(AppPreferences.youTubeCodec) }
-        var speed by remember { mutableStateOf(AppPreferences.youTubeSpeed) }
-        var dislikes by remember { mutableStateOf(AppPreferences.youTubeDislikes) }
-        var watched by remember { mutableStateOf(AppPreferences.youTubeHideWatched) }
-        var minSecs by remember { mutableStateOf(AppPreferences.youTubeMinSeconds) }
-        var words by remember { mutableStateOf(AppPreferences.youTubeBlockWords) }
-        var chans by remember { mutableStateOf(AppPreferences.youTubeBlockChannels) }
-        var editing by remember { mutableStateOf(0) }
+        var sbOn by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeSponsorBlock) }
+        var catIdx by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeCategoryPreset) }
+        var qualIdx by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeQuality) }
+        var codec by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeCodec) }
+        var speed by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeSpeed) }
+        var dislikes by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeDislikes) }
+        var watched by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeHideWatched) }
+        var minSecs by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeMinSeconds) }
+        var words by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeBlockWords) }
+        var chans by remember { mutableStateOf(AppPreferences.youtubeMods.youTubeBlockChannels) }
         val qualities = listOf(stringResource(R.string.settings_up_to_8k), "720p", stringResource(R.string.settings_360p_single))
-        val codecLabels = com.carteltv.tv.data.youtube.YouTubeApiClient.CODEC_LABELS
+        val codecLabels = YouTubeApiClient.CODEC_LABELS
         val minSteps = listOf(0, 61, 180, 300, 600)
         val speedSteps = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+        val blockedWordsTitle = stringResource(R.string.settings_blocked_words_separated_by_commas)
+        val blockedChannelsTitle = stringResource(R.string.settings_blocked_channels_exact_names_separated_by)
+        val saveLabel = stringResource(R.string.common_save)
+        val clearLabel = stringResource(R.string.settings_clear)
+        // Blocked lists are an input dialog, not a Page: the 680 pane keeps the one dialog contract and
+        // still offers Clear beside Save.
+        fun editBlocked(isWords: Boolean) {
+            TvDialogs.input(
+                title = if (isWords) blockedWordsTitle else blockedChannelsTitle,
+                initial = if (isWords) words else chans,
+                confirmLabel = saveLabel,
+                extraLabel = clearLabel,
+                onExtra = {
+                    if (isWords) {
+                        AppPreferences.youtubeMods.youTubeBlockWords = ""
+                        words = ""
+                    } else {
+                        AppPreferences.youtubeMods.youTubeBlockChannels = ""
+                        chans = ""
+                    }
+                    TvDialogs.close()
+                },
+                onSubmit = { typed ->
+                    if (typed.isNotBlank()) {
+                        val clean = YouTubeFeedFilter.parseList(typed).joinToString(", ")
+                        if (isWords) {
+                            AppPreferences.youtubeMods.youTubeBlockWords = clean
+                            words = clean
+                        } else {
+                            AppPreferences.youtubeMods.youTubeBlockChannels = clean
+                            chans = clean
+                        }
+                    }
+                },
+            )
+        }
 
         Section(stringResource(R.string.settings_playback))
         ValueRow(
@@ -942,8 +870,8 @@ internal fun youtubePage(
             value = qualities[qualIdx.coerceIn(0, 2)],
             focus = focus,
         ) {
-            AppPreferences.youTubeQuality = (AppPreferences.youTubeQuality + 1) % 3
-            qualIdx = AppPreferences.youTubeQuality
+            AppPreferences.youtubeMods.youTubeQuality = (AppPreferences.youtubeMods.youTubeQuality + 1) % 3
+            qualIdx = AppPreferences.youtubeMods.youTubeQuality
         }
         ValueRow(
             title = stringResource(R.string.settings_preferred_codec),
@@ -952,7 +880,7 @@ internal fun youtubePage(
             focus = null,
         ) {
             codec = (codec + 1) % codecLabels.size
-            AppPreferences.youTubeCodec = codec
+            AppPreferences.youtubeMods.youTubeCodec = codec
         }
         ValueRow(
             title = stringResource(R.string.settings_default_speed),
@@ -961,7 +889,7 @@ internal fun youtubePage(
             focus = null,
         ) {
             speed = speedSteps[(speedSteps.indexOfFirst { it >= speed - 0.01f }.coerceAtLeast(0) + 1) % speedSteps.size]
-            AppPreferences.youTubeSpeed = speed
+            AppPreferences.youtubeMods.youTubeSpeed = speed
         }
         ToggleRow(
             title = stringResource(R.string.settings_dislike_count),
@@ -969,8 +897,8 @@ internal fun youtubePage(
             value = dislikes,
             focus = null,
         ) {
-            AppPreferences.youTubeDislikes = !AppPreferences.youTubeDislikes
-            dislikes = AppPreferences.youTubeDislikes
+            AppPreferences.youtubeMods.youTubeDislikes = !AppPreferences.youtubeMods.youTubeDislikes
+            dislikes = AppPreferences.youtubeMods.youTubeDislikes
         }
 
         Section(stringResource(R.string.settings_segment_bypass))
@@ -980,8 +908,8 @@ internal fun youtubePage(
             value = sbOn,
             focus = null,
         ) {
-            AppPreferences.youTubeSponsorBlock = !AppPreferences.youTubeSponsorBlock
-            sbOn = AppPreferences.youTubeSponsorBlock
+            AppPreferences.youtubeMods.youTubeSponsorBlock = !AppPreferences.youtubeMods.youTubeSponsorBlock
+            sbOn = AppPreferences.youtubeMods.youTubeSponsorBlock
         }
         ValueRow(
             title = stringResource(R.string.settings_category_filter),
@@ -989,8 +917,9 @@ internal fun youtubePage(
             value = YouTubeCategoryPresets.label(catIdx),
             focus = null,
         ) {
-            AppPreferences.youTubeCategoryPreset = (AppPreferences.youTubeCategoryPreset + 1) % YouTubeCategoryPresets.size()
-            catIdx = AppPreferences.youTubeCategoryPreset
+            AppPreferences.youtubeMods.youTubeCategoryPreset =
+                (AppPreferences.youtubeMods.youTubeCategoryPreset + 1) % YouTubeCategoryPresets.size()
+            catIdx = AppPreferences.youtubeMods.youTubeCategoryPreset
         }
 
         Section(stringResource(R.string.settings_feed_filters))
@@ -1000,8 +929,8 @@ internal fun youtubePage(
             value = watched,
             focus = null,
         ) {
-            AppPreferences.youTubeHideWatched = !AppPreferences.youTubeHideWatched
-            watched = AppPreferences.youTubeHideWatched
+            AppPreferences.youtubeMods.youTubeHideWatched = !AppPreferences.youtubeMods.youTubeHideWatched
+            watched = AppPreferences.youtubeMods.youTubeHideWatched
         }
         ValueRow(
             title = stringResource(R.string.settings_minimum_length),
@@ -1015,63 +944,20 @@ internal fun youtubePage(
             focus = null,
         ) {
             minSecs = minSteps[(minSteps.indexOf(minSecs).coerceAtLeast(0) + 1) % minSteps.size]
-            AppPreferences.youTubeMinSeconds = minSecs
+            AppPreferences.youtubeMods.youTubeMinSeconds = minSecs
         }
         ValueRow(
             title = stringResource(R.string.settings_blocked_words),
             desc = words.ifBlank { stringResource(R.string.settings_hide_videos_whose_titles_contain_any) },
             value = if (words.isNotBlank()) stringResource(R.string.settings_edit_2) else stringResource(R.string.settings_add),
             focus = null,
-        ) { editing = 1 }
+        ) { editBlocked(true) }
         ValueRow(
             title = stringResource(R.string.settings_blocked_channels),
             desc = chans.ifBlank { stringResource(R.string.settings_hide_videos_from_these_channels_the) },
             value = if (chans.isNotBlank()) stringResource(R.string.settings_edit_2) else stringResource(R.string.settings_add),
             focus = null,
-        ) { editing = 2 }
-        if (editing != 0) {
-            val isWords = editing == 1
-            androidx.compose.ui.window.Dialog(
-                onDismissRequest = { editing = 0 },
-                properties =
-                    androidx.compose.ui.window
-                        .DialogProperties(usePlatformDefaultWidth = false),
-            ) {
-                SettingsCodeDialog(
-                    heading = if (isWords) stringResource(R.string.settings_blocked_words_separated_by_commas) else stringResource(R.string.settings_blocked_channels_exact_names_separated_by),
-                    initial = if (isWords) words else chans,
-                    readOnly = false,
-                    primary = stringResource(R.string.common_save),
-                    onClear = {
-                        if (isWords) {
-                            AppPreferences.youTubeBlockWords = ""
-                            words = ""
-                        } else {
-                            AppPreferences.youTubeBlockChannels = ""
-                            chans =
-                                ""
-                        }
-                        editing = 0
-                    },
-                ) { typed ->
-                    if (typed.isNotBlank()) {
-                        val clean =
-                            com.carteltv.tv.data.youtube.YouTubeFeedFilter
-                                .parseList(typed)
-                                .joinToString(", ")
-                        if (isWords) {
-                            AppPreferences.youTubeBlockWords = clean
-                            words = clean
-                        } else {
-                            AppPreferences.youTubeBlockChannels =
-                                clean
-                            chans = clean
-                        }
-                    }
-                    editing = 0
-                }
-            }
-        }
+        ) { editBlocked(false) }
     }
 }
 
@@ -1080,60 +966,60 @@ internal fun recordingsPage(
     focus: FocusRequester,
 ) {
     scope.item {
-        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val ctx = LocalContext.current
         val resources = LocalResources.current
-        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+        val locale = LocalConfiguration.current.locales[0]
         var rev by remember { mutableIntStateOf(0) }
         val recs =
             remember(rev) {
-                com.carteltv.tv.recording.RecordingService
-                    .listRecordings(ctx)
+                RecordingService.listRecordings(ctx)
             }
         val scheds =
             remember(rev) {
-                com.carteltv.tv.recording.RecordingScheduler
-                    .all()
+                RecordingScheduler.all()
             }
         val total = remember(recs) { recs.sumOf { it.length() } / 1e6 }
+        // Only the rows the list shows are read — each one opens a sidecar — and a failed flush or write is labelled
+        // there instead of passing for a clean recording.
+        val shown = recs.take(6)
+        val incomplete = stringResource(R.string.settings_recording_incomplete)
+        val failed = remember(shown) { shown.filterTo(HashSet()) { HlsCapture.endedInError(it) } }
         if (recs.isEmpty()) {
-            PlainRow(title = stringResource(R.string.settings_recordings), desc = stringResource(R.string.settings_no_recordings_yet_start_one_from), focus = focus)
+            PlainRow(
+                title = stringResource(R.string.settings_recordings),
+                desc = stringResource(R.string.settings_no_recordings_yet_start_one_from),
+                focus = focus,
+            )
         } else {
             Section(stringResource(R.string.settings_recordings_1f_mb, recs.size).format(total))
-            recs.take(6).forEachIndexed { idx, f ->
+            shown.forEachIndexed { idx, f ->
                 ValueRow(
                     title = f.nameWithoutExtension,
                     desc =
                         "%.1f MB · %s".format(
                             f.length() / 1e6,
-                            java.text.SimpleDateFormat("MMM d HH:mm", locale).format(java.util.Date(f.lastModified())),
-                        ),
+                            SimpleDateFormat("MMM d HH:mm", locale).format(Date(f.lastModified())),
+                        ) + if (f in failed) " · $incomplete" else "",
                     value = stringResource(R.string.settings_open),
                     focus = if (idx == 0) focus else null,
                 ) {
-                    runCatching {
-                        val uri =
-                            androidx.core.content.FileProvider.getUriForFile(
-                                ctx,
-                                "com.carteltv.tv.fileprovider",
-                                f,
-                            )
-                        AppLauncher.player(ctx, uri.toString(), f.nameWithoutExtension, "recording:${f.name}")
-                    }
+                    // listRecordings only returns files under the provider's Movies/Recordings path, so this cannot throw.
+                    val uri = FileProvider.getUriForFile(ctx, "com.carteltv.tv.fileprovider", f)
+                    AppLauncher.player(ctx, uri.toString(), f.nameWithoutExtension, "recording:${f.name}")
                 }
             }
         }
         if (scheds.isNotEmpty()) {
             Section(stringResource(R.string.settings_scheduled, scheds.size))
             scheds.sortedBy { it.startMs }.take(8).forEach { job ->
-                val when_ = java.text.SimpleDateFormat("EEE d MMM HH:mm", locale).format(java.util.Date(job.startMs))
+                val when_ = SimpleDateFormat("EEE d MMM HH:mm", locale).format(Date(job.startMs))
                 ValueRow(
                     title = job.title,
                     desc = stringResource(R.string.settings_0f_min, when_).format(job.durationMs / 60000.0),
                     value = stringResource(R.string.common_cancel),
                     focus = null,
                 ) {
-                    com.carteltv.tv.recording.RecordingScheduler
-                        .cancel(ctx, job.id)
+                    RecordingScheduler.cancel(ctx, job.id)
                     rev++
                     TransientStatus.show(resources.getString(R.string.settings_cancelled, job.title))
                 }
@@ -1142,8 +1028,8 @@ internal fun recordingsPage(
     }
     scope.item {
         val padSteps = intArrayOf(0, 1, 2, 5, 10)
-        var padBefore by remember { mutableIntStateOf(AppPreferences.recPadBeforeMin) }
-        var padAfter by remember { mutableIntStateOf(AppPreferences.recPadAfterMin) }
+        var padBefore by remember { mutableIntStateOf(AppPreferences.general.recPadBeforeMin) }
+        var padAfter by remember { mutableIntStateOf(AppPreferences.general.recPadAfterMin) }
 
         fun nextPad(current: Int): Int {
             val at = padSteps.indexOf(current).let { if (it < 0) 0 else it }
@@ -1157,7 +1043,7 @@ internal fun recordingsPage(
             focus = null,
         ) {
             padBefore = nextPad(padBefore)
-            AppPreferences.recPadBeforeMin = padBefore
+            AppPreferences.general.recPadBeforeMin = padBefore
         }
         ValueRow(
             title = stringResource(R.string.settings_end_later),
@@ -1166,7 +1052,7 @@ internal fun recordingsPage(
             focus = null,
         ) {
             padAfter = nextPad(padAfter)
-            AppPreferences.recPadAfterMin = padAfter
+            AppPreferences.general.recPadAfterMin = padAfter
         }
     }
 }

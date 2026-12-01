@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 /** Least-recently-used map that keeps at most [max] entries. */
 class BucketCache<V : Any>(private val max: Int) {
@@ -34,6 +35,8 @@ class FailureBreaker(private val limit: Int = 3) {
  */
 class SeekThumbnails(
     private val url: String,
+    /** What the stream's host asks for on every request: an authenticated link reads nothing without them. */
+    private val headers: Map<String, String> = emptyMap(),
     private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
 ) {
     private val cache = BucketCache<Bitmap>(CACHE_FRAMES)
@@ -57,7 +60,7 @@ class SeekThumbnails(
 
     private fun extract(positionMs: Long): Bitmap? = runCatching {
         val r = retriever ?: MediaMetadataRetriever().also {
-            it.setDataSource(url, HashMap())
+            it.setDataSource(url, HashMap(headers))
             retriever = it
         }
         r.getScaledFrameAtTime(positionMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, WIDTH, HEIGHT)
@@ -75,6 +78,12 @@ class SeekThumbnails(
         const val HEIGHT = 180
         private const val CACHE_FRAMES = 24
         private const val FETCH_TIMEOUT_MS = 6_000L
+
+        /** A frame can be cut from a file; a playlist is not one, so HLS and DASH links are left alone. */
+        fun extractable(url: String): Boolean {
+            val path = url.substringBefore('?').lowercase(Locale.ROOT)
+            return !path.endsWith(".m3u8") && !path.endsWith(".mpd")
+        }
 
         fun bucket(positionMs: Long): Long = positionMs.coerceAtLeast(0L) / BUCKET_MS * BUCKET_MS
     }

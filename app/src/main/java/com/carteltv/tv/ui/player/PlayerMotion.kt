@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.carteltv.tv.ui.theme.ThemeSpec
+import com.carteltv.tv.ui.theme.focusElevation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,7 +103,7 @@ internal fun Modifier.glideTarget(
 internal fun Modifier.glideHost(glide: FocusGlide): Modifier = onGloballyPositioned { glide.attachHost(it) }
 
 /**
- * The travelling light itself, drawn behind the keys: a solid capsule with the focus halo. It springs to
+ * The travelling light itself, drawn behind the keys: a solid key in [PlayerKeyShape] with the focus shadow. It springs to
  * the new key with a little give, appears in place (it never flies in from a corner) and fades out when
  * focus leaves the row.
  */
@@ -111,7 +111,7 @@ internal fun Modifier.glideHost(glide: FocusGlide): Modifier = onGloballyPositio
 internal fun BoxScope.GlideLight(glide: FocusGlide) {
     val shown = glide.owner != null
     val target = glide.bounds
-    val alpha by animateFloatAsState(if (shown) 1f else 0f, ThemeSpec.Motion.tweenMid(), label = "glideAlpha")
+    val alpha = animateFloatAsState(if (shown) 1f else 0f, ThemeSpec.Motion.tweenMid(), label = "glideAlpha")
     val left = remember { Animatable(0f) }
     val top = remember { Animatable(0f) }
     val width = remember { Animatable(0f) }
@@ -139,7 +139,8 @@ internal fun BoxScope.GlideLight(glide: FocusGlide) {
             }
         }
     }
-    if (alpha <= 0f || width.value <= 0f) return
+    // Always composed: the fade and the spring are read in the draw and layout phases, so moving the
+    // light never recomposes this node.
     Box(
         Modifier
             .offset { IntOffset(left.value.roundToInt(), top.value.roundToInt()) }
@@ -148,9 +149,9 @@ internal fun BoxScope.GlideLight(glide: FocusGlide) {
                 val h = height.value.roundToInt()
                 val placeable = measurable.measure(Constraints.fixed(w, h))
                 layout(w, h) { placeable.place(0, 0) }
-            }.graphicsLayer { this.alpha = alpha }
-            .playerHalo(true, CircleShape)
-            .background(PlayerChrome.focusFill, CircleShape),
+            }.graphicsLayer { this.alpha = alpha.value }
+            .focusElevation(true, PlayerKeyShape)
+            .background(PlayerChrome.focusFill, PlayerKeyShape),
     )
 }
 
@@ -163,7 +164,7 @@ internal fun Modifier.deckRise(step: Int): Modifier {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         delay(step * DECK_RISE_STAGGER_MS)
-        progress.animateTo(1f, tween(ThemeSpec.Motion.DUR_SLOW + 120, easing = ThemeSpec.Motion.easeEnter))
+        progress.animateTo(1f, tween(ThemeSpec.Motion.DUR_SLOW, easing = ThemeSpec.Motion.easeEnter))
     }
     return graphicsLayer {
         alpha = progress.value

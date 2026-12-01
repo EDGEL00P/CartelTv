@@ -2,6 +2,7 @@ package com.carteltv.tv.recording
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.carteltv.tv.data.espn.EspnDateMapper
 import com.carteltv.tv.data.espn.EspnScoreboardClient
 import com.carteltv.tv.data.espn.GameChannelFinder
@@ -56,12 +57,7 @@ object GameRecordings {
         if (jobFor(feed, g) != null || RecordingService.capturingGame == "$feed|${g.name}") return Result.ALREADY
         val now = System.currentTimeMillis()
         val (start, duration) = GameRecordingPolicy.slot(LeagueCatalog.pathFor(feed), g.startMs, now)
-        val end = start + duration
-        val clashes = RecordingScheduler.all().any {
-            val from = RecordingScheduler.armTime(it)
-            GameRecordingPolicy.overlaps(start, end, from, from + RecordingScheduler.captureDuration(it))
-        }
-        if (clashes || (RecordingService.capturing && start < RecordingService.captureEndsAt)) return Result.CONFLICT
+        if (RecordingScheduler.clashes(start, start + duration)) return Result.CONFLICT
         RecordingScheduler.schedule(ctx, "$channel · ${g.name}", url, start, duration, feed, g.name)
         val kept = booked(ctx).filter { (it.substringAfterLast('|').toLongOrNull() ?: 0L) > now - KEEP_BOOKED_MS }
         sp(ctx).edit().putStringSet(KEY_BOOKED, kept.toSet() + bookedKey(feed, g)).apply()
@@ -97,7 +93,7 @@ object GameRecordings {
             throw e
         } catch (e: Exception) {
             // The channel list or guide can be unreachable at launch; the next sync tries again.
-            android.util.Log.w("GameRecordings", "sync failed", e)
+            Log.w("GameRecordings", "sync failed", e)
         }
     }
 }

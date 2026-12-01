@@ -25,9 +25,9 @@ private const val SHRINK_STEP = 0.92f
 private const val MIN_FITTED_SP = 16f
 
 /**
- * One line of text that shrinks until it fits the width it is given, never below [minScale] of [fontSize]
- * and never below the 16sp floor; only then does it ellipsize. Use it wherever text sits in a box whose
- * size the screen decides.
+ * Text that shrinks until it fits the width it is given, never below [minScale] of [fontSize] and never below the
+ * 16sp floor; only then does it ellipsize. One line unless [maxLines] says otherwise: with more, it wraps first and
+ * shrinks only when the lines run out. Use it wherever text sits in a box whose size the screen decides.
  */
 @Composable
 internal fun AutoSizeText(
@@ -42,6 +42,7 @@ internal fun AutoSizeText(
     fontFeatureSettings: String? = null,
     textAlign: TextAlign? = null,
     minScale: Float = 0.55f,
+    maxLines: Int = 1,
 ) {
     // A clock's digits are all the same width, so its fitted size holds as it ticks; any other text is fitted afresh.
     val key: Any = if (text.all { it.isDigit() || it == ':' || it == ' ' || it == '-' }) text.length else text
@@ -52,7 +53,7 @@ internal fun AutoSizeText(
     Box(modifier) {
         Text(
             text, fontSize = size, color = color, fontWeight = fontWeight, fontFamily = fontFamily, fontStyle = fontStyle,
-            letterSpacing = letterSpacing, style = TextStyle(fontFeatureSettings = fontFeatureSettings), textAlign = textAlign, maxLines = 1, softWrap = false,
+            letterSpacing = letterSpacing, style = TextStyle(fontFeatureSettings = fontFeatureSettings), textAlign = textAlign, maxLines = maxLines, softWrap = maxLines > 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (it.hasVisualOverflow && scale > effectiveMin) scale = (scale * SHRINK_STEP).coerceAtLeast(effectiveMin) },
         )

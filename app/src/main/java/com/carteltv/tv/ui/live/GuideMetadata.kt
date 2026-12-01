@@ -1,13 +1,22 @@
 package com.carteltv.tv.ui.live
 
+import com.carteltv.tv.core.suspendRunCatching
+import com.carteltv.tv.data.discovery.DiscoveryFeeds
+import com.carteltv.tv.data.discovery.Rating
+import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.arr
+import com.carteltv.tv.data.network.str
+import com.carteltv.tv.data.preferences.AppPreferences
+import com.carteltv.tv.data.stremio.AddonLibrary
+import com.carteltv.tv.data.watch.MediaTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Rich metadata for a guide programme, matched by title.
@@ -26,24 +35,19 @@ object GuideMetadata {
         val poster: String? = null,
         val backdrop: String? = null,
         val year: String? = null,
-        val rating: String? = null,
+        val rating: Rating? = null,
         val genres: String = "",
         val overview: String? = null,
     )
 
     private const val FRESH_MS = 24 * 60 * 60_000L
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Rich?>>()
+    private val cache = ConcurrentHashMap<String, Pair<Long, Rich?>>()
     private val gate = Semaphore(2)
-    private val json get() = com.carteltv.tv.data.network.HttpSupport.lenientJson
-
-    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.content
-    private fun JsonObject.arr(key: String): JsonArray = this[key] as? JsonArray ?: JsonArray(emptyList())
+    private val json get() = HttpSupport.lenientJson
 
     private val YEAR_SUFFIX = Regex("\\s*\\((?:19|20)\\d{2}\\)\\s*$")
     private val SEPARATOR_TAIL = Regex("\\s*[|\u2022\u2013]\\s.*$")
     private val QUALITY_SUFFIX = Regex("\\s*\\b(?:HD|SD|4K|UHD|FHD|HQ)\\b\\s*$")
-    private val LANGUAGE_PREFIX = Regex("^(?:[A-Z]{2}\\s+)+")
-    private val EPISODE_TAIL = Regex("\\s+[sS]\\d{1,2}\\s*[eE]\\s*\\d{1,3}.*$")
 
     /** Strips EPG noise: a parenthesised year, separator tails and quality tags. */
     internal fun cleanTitle(raw: String): String =
@@ -52,13 +56,9 @@ object GuideMetadata {
             .replace(QUALITY_SUFFIX, "")
             .trim()
 
-    /** The query title for continue-watching art: drops the EPG language prefix ("EN ") and the
-        season/episode tail, so "EN My Name Is Earl S1 E2" searches as "My Name Is Earl". */
-    internal fun cwLookupTitle(raw: String): String = cleanTitle(
-        raw.trim()
-            .replace(LANGUAGE_PREFIX, "")
-            .replace(EPISODE_TAIL, ""),
-    )
+    /** The query title for continue-watching art: the name [MediaTitle] reads out of a stored title, so
+        "EN My Name Is Earl S1 E2" and "Madden - 2026 [MULTI-SUB]" search as "My Name Is Earl" and "Madden". */
+    internal fun cwLookupTitle(raw: String): String = cleanTitle(MediaTitle.parse(raw).name)
 
     /** Lookup key for continue-watching art: [cwLookupTitle] reduced to letters and digits. */
     internal fun cwArtKey(raw: String): String =
@@ -81,25 +81,25 @@ object GuideMetadata {
         lookup(cwLookupTitle(rawTitle))?.takeIf { cwArtKey(it.title) == cwArtKey(rawTitle) }
 
     private fun get(url: String, headers: Map<String, String> = mapOf("Accept" to "application/json")): JsonObject? =
-        runCatching {
-            json.parseToJsonElement(com.carteltv.tv.data.network.HttpSupport.getBlocking(url, headers)) as? JsonObject
+        suspendRunCatching {
+            json.parseToJsonElement(HttpSupport.getBlocking(url, headers)) as? JsonObject
         }.getOrNull()
 
     /** The first hit from an installed addon's search catalog, movies before series; hits carry everything we show. */
     private suspend fun addonSearch(q: String): Rich? {
-        val addons = com.carteltv.tv.data.stremio.StremioAddons.refresh()
+        val addons = AddonLibrary.refresh()
         for (type in listOf("movie", "series")) {
             for (addon in addons) {
-                val catalog = addon.manifest.catalogs.firstOrNull { c -> c.type == type && c.extra.any { it.name == "search" } }
+                val catalog = addon.manifest.catalogs.firstOrNull { c -> c.type == type && c.isSearchable }
                     ?: continue
-                val hit = com.carteltv.tv.core.suspendRunCatching { addon.client.catalog(type, catalog.id, search = q) }
+                val hit = suspendRunCatching { addon.client.catalog(type, catalog.id, search = q) }
                     .getOrNull()?.firstOrNull { it.name.isNotBlank() } ?: continue
                 return Rich(
                     title = hit.name,
                     poster = hit.poster,
                     backdrop = hit.background,
                     year = hit.releaseInfo?.take(4)?.takeIf { it.isNotBlank() },
-                    rating = hit.imdbRating?.takeIf { it.isNotBlank() && it != "0" },
+                    rating = hit.score,
                     genres = hit.genres.joinToString(" · "),
                     overview = hit.description?.takeIf { it.isNotBlank() },
                 )
@@ -110,10 +110,10 @@ object GuideMetadata {
 
     /** TMDB multi-search, the fallback when no addon matches and a key is vaulted. */
     private fun tmdb(q: String): Rich? {
-        val key = com.carteltv.tv.data.preferences.AppPreferences.tmdbKey.trim()
+        val key = AppPreferences.debrid.tmdbKey.trim()
         if (key.isBlank()) return null
-        val enc = java.net.URLEncoder.encode(q, "UTF-8")
-        val (url, headers) = com.carteltv.tv.data.discovery.DiscoveryFeeds.tmdbRequest(
+        val enc = URLEncoder.encode(q, "UTF-8")
+        val (url, headers) = DiscoveryFeeds.tmdbRequest(
             key, "search/multi?query=$enc&include_adult=false",
         )
         val results = get(url, headers)?.arr("results")?.mapNotNull { it as? JsonObject } ?: return null
@@ -124,13 +124,13 @@ object GuideMetadata {
         val isTv = hit.str("media_type") == "tv"
         return Rich(
             title = (hit.str("title") ?: hit.str("name")).orEmpty(),
-            poster = com.carteltv.tv.data.discovery.DiscoveryFeeds.posterUrl(hit.str("poster_path")),
-            backdrop = com.carteltv.tv.data.discovery.DiscoveryFeeds.backdropUrl(hit.str("backdrop_path")),
-            year = (hit.str("release_date") ?: hit.str("first_air_date"))?.take(4)?.takeIf { it.isNotBlank() },
-            rating = hit.str("vote_average")?.toFloatOrNull()?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.1f", it) },
+            poster = DiscoveryFeeds.posterUrl(hit.str("poster_path")),
+            backdrop = DiscoveryFeeds.backdropUrl(hit.str("backdrop_path")),
+            year = (hit.str("release_date") ?: hit.str("first_air_date"))?.take(4),
+            rating = Rating.parse(hit.str("vote_average")),
             genres = hit.arr("genre_ids").mapNotNull { it.jsonPrimitive.content.toIntOrNull() }
                 .mapNotNull { (if (isTv) TV_GENRES else MOVIE_GENRES)[it] }.joinToString(" \u00b7 "),
-            overview = hit.str("overview")?.takeIf { it.isNotBlank() },
+            overview = hit.str("overview"),
         )
     }
 

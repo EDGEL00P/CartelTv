@@ -28,11 +28,6 @@ private const val PLATINUM_HUE = 250f
 private const val PLATINUM_LIGHTNESS = 0.84f
 private const val PLATINUM_CHROMA = 0.025f
 
-private const val HUE_BINS = 24
-
-/** Near-black pixels carry a hue the eye never sees. */
-private const val SEEN_LIGHTNESS = 0.25f
-
 /** An sRGB colour from OKLCH: lightness 0–1, chroma, hue in degrees. */
 internal fun oklch(
     lightness: Float,
@@ -64,26 +59,4 @@ internal fun luxeHue(color: Color): Float {
     val lab = color.convert(ColorSpaces.Oklab)
     val hue = hueOf(lab.green, lab.blue)
     return if (isCool(hue)) hue else PLATINUM_HUE
-}
-
-/** The colour that leads a picture: the mean of its heaviest hue, weighted by chroma. Null for a grey picture. */
-internal fun leadingColor(pixels: IntArray): Color? {
-    val weight = FloatArray(HUE_BINS)
-    val sumL = FloatArray(HUE_BINS)
-    val sumA = FloatArray(HUE_BINS)
-    val sumB = FloatArray(HUE_BINS)
-    for (pixel in pixels) {
-        val lab = Color(pixel).convert(ColorSpaces.Oklab)
-        val chroma = hypot(lab.green, lab.blue)
-        if (chroma < GREY_CHROMA || lab.red < SEEN_LIGHTNESS) continue
-        val bin = (hueOf(lab.green, lab.blue) / (360f / HUE_BINS)).toInt().coerceIn(0, HUE_BINS - 1)
-        weight[bin] += chroma
-        sumL[bin] += lab.red * chroma
-        sumA[bin] += lab.green * chroma
-        sumB[bin] += lab.blue * chroma
-    }
-    val best = weight.indices.maxBy { weight[it] }
-    val total = weight[best]
-    if (total == 0f) return null
-    return Color(sumL[best] / total, sumA[best] / total, sumB[best] / total, 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
 }

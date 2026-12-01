@@ -3,6 +3,8 @@ package com.carteltv.tv.data.espn
 import com.carteltv.tv.data.network.HttpSupport
 import com.carteltv.tv.core.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +19,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /** The weather at a game's ground: at kick-off for an upcoming game, right now for a live one. */
 data class MatchConditions(val tempC: Double, val label: String, val rainChance: Int?, val windKmh: Double?, val code: Int)
@@ -36,6 +39,10 @@ object MatchConditionsSource {
 
     private data class Cached(val atMs: Long, val value: MatchConditions?)
     private val cache = ConcurrentHashMap<String, Cached>()
+
+    // One lock per game and per place: the hero and the board ask about the same fixture on the same tick.
+    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val placeLocks = ConcurrentHashMap<String, Mutex>()
     private const val TTL_MS = 10 * 60_000L
 
     /** Geocodes the venue and returns kick-off (or current) conditions; indoor/finished games skip the request. */
@@ -45,16 +52,19 @@ object MatchConditionsSource {
         val targetMs = if (live) nowMs else game.startMs
         val key = "${game.leaguePath}|${game.name}|${game.location}|${if (live) 0 else targetMs / 300_000}"
         cache[key]?.takeIf { nowMs - it.atMs < TTL_MS }?.let { return@withContext it.value }
-        val result = suspendRunCatching {
-            val place = place(game.location.orEmpty()) ?: return@suspendRunCatching null
-            val forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
-                "&current=temperature_2m,weather_code,wind_speed_10m" +
-                "&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m" +
-                "&timezone=UTC&forecast_days=8"
-            parseForecast(HttpSupport.get(forecastUrl, connectMs = 8_000, readMs = 15_000), targetMs, live)
-        }.getOrNull()
-        cache[key] = Cached(nowMs, result)
-        result
+        return@withContext locks.getOrPut(key) { Mutex() }.withLock {
+            cache[key]?.takeIf { nowMs - it.atMs < TTL_MS }?.let { return@withLock it.value }
+            val result = suspendRunCatching {
+                val place = place(game.location.orEmpty()) ?: return@suspendRunCatching null
+                val forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}" +
+                    "&current=temperature_2m,weather_code,wind_speed_10m" +
+                    "&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m" +
+                    "&timezone=UTC&forecast_days=8"
+                parseForecast(HttpSupport.get(forecastUrl, connectMs = 8_000, readMs = 15_000), targetMs, live)
+            }.getOrNull()
+            cache[key] = Cached(System.currentTimeMillis(), result)
+            result
+        }
     }
 
     /**
@@ -71,12 +81,16 @@ object MatchConditionsSource {
 
     private suspend fun place(location: String): GeoResult? {
         places[location]?.let { return it }
-        val (city, _) = splitLocation(location)
-        if (city.isBlank()) return null
-        val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=" +
-            URLEncoder.encode(city, "UTF-8")
-        return pickPlace(parseGeo(HttpSupport.get(geoUrl, connectMs = 6_000, readMs = 10_000)), location)
-            ?.also { places[location] = it }
+        return placeLocks.getOrPut(location) { Mutex() }.withLock {
+            places[location] ?: run {
+                val (city, _) = splitLocation(location)
+                if (city.isBlank()) return@withLock null
+                val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=" +
+                    URLEncoder.encode(city, "UTF-8")
+                pickPlace(parseGeo(HttpSupport.get(geoUrl, connectMs = 6_000, readMs = 10_000)), location)
+                    ?.also { places[location] = it }
+            }
+        }
     }
 
     private val US_STATES = mapOf(
@@ -132,7 +146,7 @@ object MatchConditionsSource {
         return sameName.maxByOrNull { score(it) }?.takeIf { score(it) > 0 }
     }
 
-    fun parseGeo(json: String): List<GeoResult> = runCatching {
+    fun parseGeo(json: String): List<GeoResult> = suspendRunCatching {
         (HttpSupport.lenientJson.parseToJsonElement(json).jsonObject["results"] as? JsonArray ?: JsonArray(emptyList())).mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             GeoResult(
@@ -161,12 +175,12 @@ object MatchConditionsSource {
     }
 
     private fun hourMs(iso: String): Long? =
-        runCatching { LocalDateTime.parse(iso).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
+        suspendRunCatching { LocalDateTime.parse(iso).toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
 
     /** Index of the hourly slot nearest [targetMs], or null if none is within 90 minutes. */
     fun nearestHour(times: List<String>, targetMs: Long): Int? {
-        val best = times.indices.minByOrNull { kotlin.math.abs((hourMs(times[it]) ?: Long.MAX_VALUE / 2) - targetMs) } ?: return null
-        val gap = kotlin.math.abs((hourMs(times[best]) ?: return null) - targetMs)
+        val best = times.indices.minByOrNull { abs((hourMs(times[it]) ?: Long.MAX_VALUE / 2) - targetMs) } ?: return null
+        val gap = abs((hourMs(times[best]) ?: return null) - targetMs)
         return best.takeIf { gap <= 90 * 60_000L }
     }
 
@@ -174,7 +188,7 @@ object MatchConditionsSource {
      * Conditions from an Open-Meteo forecast fetched with `timezone=UTC`: the hour of [targetMs] when [live] is false,
      * the current block otherwise. Null if the forecast does not reach that time.
      */
-    fun parseForecast(json: String, targetMs: Long, live: Boolean): MatchConditions? = runCatching {
+    fun parseForecast(json: String, targetMs: Long, live: Boolean): MatchConditions? = suspendRunCatching {
         val root = HttpSupport.lenientJson.parseToJsonElement(json).jsonObject
         val hourly = root["hourly"]?.jsonObject ?: return null
         val times = hourly["time"]?.jsonArray?.map { it.jsonPrimitive.content } ?: return null

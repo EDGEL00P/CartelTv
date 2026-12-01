@@ -91,7 +91,9 @@ internal object ReleaseQuality {
             .find(name.trim())
             ?.groupValues
             ?.get(1)
-            ?.takeUnless { it.lowercase() in NOT_A_GROUP || RESOLUTIONS.any { r -> r.second.matches(it) } }
+            ?.takeUnless { it.lowercase() in NOT_A_GROUP || YEAR.matches(it) || RESOLUTIONS.any { r -> r.second.matches(it) } }
+
+    private val YEAR = Regex("""(19|20)\d{2}""")
 
     /** Tails of hyphenated format words ("WEB-DL", "Blu-ray", "DTS-HD") that the group pattern would otherwise pick up. */
     private val NOT_A_GROUP = setOf("dl", "ray", "hd", "rip", "ma", "x", "hdr", "dv")

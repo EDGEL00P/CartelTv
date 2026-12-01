@@ -1,21 +1,24 @@
 package com.carteltv.tv.data.scrape
 
 import com.carteltv.tv.data.network.HttpSupport
+import com.carteltv.tv.data.network.arr
+import com.carteltv.tv.data.network.obj
+import com.carteltv.tv.data.network.str
 import com.carteltv.tv.data.stremio.matchesSeries
-import java.net.URLEncoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import java.net.URLEncoder
 
-private fun parseRoot(body: String): JsonElement? = runCatching { HttpSupport.lenientJson.parseToJsonElement(body) }.getOrNull()
-private fun JsonElement?.obj(key: String): JsonElement? = (this as? JsonObject)?.get(key)
-private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.content
-private fun JsonElement?.int(): Int = text()?.toIntOrNull() ?: 0
-private fun JsonElement?.long(): Long = text()?.toLongOrNull() ?: 0L
+/** A body the mirror could not serve as the API's JSON is a failure, not an empty result. */
+private fun parseRoot(body: String): JsonElement = HttpSupport.lenientJson.parseToJsonElement(body)
 
 private fun encode(text: String) = URLEncoder.encode(text, "UTF-8")
-private fun episodeTag(season: Int, episode: Int) = "S%02dE%02d".format(season, episode)
+
+private fun episodeTag(
+    season: Int,
+    episode: Int,
+) = "S%02dE%02d".format(season, episode)
 
 object YtsSource : ScrapeSource {
     override val id = "YTS"
@@ -27,15 +30,17 @@ object YtsSource : ScrapeSource {
         parse(MirrorHttp.get(id, MIRRORS, "/api/v2/list_movies.json?query_term=${encode(request.imdbId)}&limit=5"))
 
     internal fun parse(body: String): List<Release> {
-        val movies = parseRoot(body).obj("data").obj("movies") as? JsonArray ?: return emptyList()
-        return movies.flatMap { movie ->
-            val title = movie.obj("title").text().orEmpty()
-            val year = movie.obj("year").text().orEmpty()
-            (movie.obj("torrents") as? JsonArray).orEmpty().mapNotNull { t ->
-                val hash = cleanHash(t.obj("hash").text()) ?: return@mapNotNull null
-                val name = listOf(title, year, t.obj("quality").text(), t.obj("type").text(), t.obj("video_codec").text())
-                    .filterNot { it.isNullOrBlank() }.joinToString(" ")
-                Release(hash, name, t.obj("seeds").int(), t.obj("size_bytes").long(), id)
+        val movies = (parseRoot(body) as? JsonObject).obj("data").arr("movies")
+        return movies.filterIsInstance<JsonObject>().flatMap { movie ->
+            val title = movie.str("title").orEmpty()
+            val year = movie.str("year").orEmpty()
+            movie.arr("torrents").filterIsInstance<JsonObject>().mapNotNull { t ->
+                val hash = cleanHash(t.str("hash")) ?: return@mapNotNull null
+                val name =
+                    listOf(title, year, t.str("quality"), t.str("type"), t.str("video_codec"))
+                        .filterNot { it.isNullOrBlank() }
+                        .joinToString(" ")
+                Release(hash, name, t.str("seeds")?.toIntOrNull() ?: 0, t.str("size_bytes")?.toLongOrNull() ?: 0L, id)
             }
         }
     }
@@ -62,11 +67,11 @@ object EztvSource : ScrapeSource {
     }
 
     internal fun parse(body: String): List<Release> {
-        val torrents = parseRoot(body).obj("torrents") as? JsonArray ?: return emptyList()
-        return torrents.mapNotNull { t ->
-            val hash = cleanHash(t.obj("hash").text()) ?: return@mapNotNull null
-            val name = (t.obj("title").text() ?: t.obj("filename").text()).orEmpty()
-            Release(hash, name, t.obj("seeds").int(), t.obj("size_bytes").long(), id)
+        val torrents = (parseRoot(body) as? JsonObject).arr("torrents")
+        return torrents.filterIsInstance<JsonObject>().mapNotNull { t ->
+            val hash = cleanHash(t.str("hash")) ?: return@mapNotNull null
+            val name = (t.str("title") ?: t.str("filename")).orEmpty()
+            Release(hash, name, t.str("seeds")?.toIntOrNull() ?: 0, t.str("size_bytes")?.toLongOrNull() ?: 0L, id)
         }
     }
 }
@@ -78,19 +83,20 @@ object PirateBaySource : ScrapeSource {
     override fun applies(request: ScrapeRequest) = true
 
     override suspend fun search(request: ScrapeRequest): List<Release> {
-        val query = if (request.isSeries && request.season != null && request.episode != null) {
-            "${request.title} ${episodeTag(request.season, request.episode)}"
-        } else {
-            listOfNotNull(request.title, request.year).joinToString(" ")
-        }
+        val query =
+            if (request.isSeries && request.season != null && request.episode != null) {
+                "${request.title} ${episodeTag(request.season, request.episode)}"
+            } else {
+                listOfNotNull(request.title, request.year).joinToString(" ")
+            }
         return parse(MirrorHttp.get(id, MIRRORS, "/q.php?q=${encode(query)}&cat=200"))
     }
 
     internal fun parse(body: String): List<Release> {
         val rows = parseRoot(body) as? JsonArray ?: return emptyList()
-        return rows.mapNotNull { r ->
-            val hash = cleanHash(r.obj("info_hash").text()) ?: return@mapNotNull null
-            Release(hash, r.obj("name").text().orEmpty(), r.obj("seeders").int(), r.obj("size").long(), id)
+        return rows.filterIsInstance<JsonObject>().mapNotNull { r ->
+            val hash = cleanHash(r.str("info_hash")) ?: return@mapNotNull null
+            Release(hash, r.str("name").orEmpty(), r.str("seeders")?.toIntOrNull() ?: 0, r.str("size")?.toLongOrNull() ?: 0L, id)
         }
     }
 }

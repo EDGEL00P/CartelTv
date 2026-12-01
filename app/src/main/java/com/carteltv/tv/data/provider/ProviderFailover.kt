@@ -20,14 +20,14 @@ object ProviderFailover {
 
     /** Returns the provider switched to, or null when nothing changed (healthy, off, or nothing better). */
     suspend fun check(): Provider? {
-        if (!AppPreferences.providerFailover) return null
+        if (!AppPreferences.provider.providerFailover) return null
         // With no internet every provider looks dead; switching then would only strand the user on the wrong one.
         if (!Connectivity.isOnline) return null
-        val active = AppPreferences.activeProvider() ?: return null
+        val active = AppPreferences.provider.activeProvider() ?: return null
         if (alive(active)) return null
-        for (p in candidates(AppPreferences.providers(), active.id)) {
+        for (p in candidates(AppPreferences.provider.providers(), active.id)) {
             if (alive(p)) {
-                AppPreferences.activeProviderId = p.id
+                AppPreferences.provider.activeProviderId = p.id
                 ProviderSession.reload()
                 return p
             }

@@ -2,7 +2,6 @@ package com.carteltv.tv.data.espn
 
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.Locale
 
 /**
@@ -55,7 +54,4 @@ object TimeZoneCatalog {
         val zone = SportsTimeZone.parseZone(id) ?: return id
         return "${cityOf(id)} (${offsetLabel(offsetAt(zone, nowMs))})"
     }
-
-    /** Fixed offset used only to prove [offsetLabel] is zone-independent in tests. */
-    internal fun utc(): ZoneOffset = ZoneOffset.UTC
 }
